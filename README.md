@@ -4,11 +4,23 @@
 
 # Oxpecker
 
-**An open-source MVP: the shopfloor edge agent that watches your machines and explains what it sees.**
+**Measure with code. Explain with an LLM. Refuse when the data can't be trusted.**
 
-**Oxpecker（啄牛鸟）：一个开源 MVP —— 停在车间边缘、日夜守望设备、诚实报告的 Agent。**
+**啄牛鸟：先算清楚，再解释；数据不可信时，诚实拒绝。**
+*The shopfloor edge agent that watches your machines and explains what it sees.*
 
-[中文说明](docs/README.zh-CN.md) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Screenshots](#-system-screenshots) · [CLI](#-cli-reference) · [Deployment](#-deployment) · [Design notes](DESIGN.md)
+[中文说明](docs/README.zh-CN.md) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Screenshots](#system-screenshots) · [CLI](#cli-reference) · [Deployment](#deployment) · [Design notes](DESIGN.md)
+
+<!-- Badge code (shields.io): see also the standalone copy-paste block in the release notes.
+     NOTE: the "tests" badge resolves once a GitHub Actions workflow named ci.yml exists. -->
+[![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](oxpecker/server/app.py)
+[![HMI](https://img.shields.io/badge/HMI-Vue%203-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](hmi/)
+[![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](deploy/README.md)
+[![Tests](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?label=tests&style=flat-square)](../../actions)
 
 </div>
 
@@ -19,18 +31,51 @@
 
 ## Why Oxpecker
 
-Industrial telemetry fails in a specific way: the data is incomplete, stale, or
-intermittent, and an LLM asked "how is this machine doing?" will happily invent
-a confident answer anyway. Oxpecker is designed to limit that risk by keeping
-measurements deterministic, carrying data-quality metadata, and making missing
-or stale reads explicit.
+Most industrial LLM demos fail the same way: raw time series go straight into the
+prompt, the model answers confidently, and nobody can tell whether the data behind
+the answer was complete, fresh, or even present.
 
-**The oxpecker bird rides the rhino and warns it.** It doesn't steer the
-rhino — it watches, and when danger approaches, it is the first to call out.
-That is the contract this agent keeps with your equipment: observed facts,
-explicit data-quality signals, and alarms that operators can inspect.
+Oxpecker decouples **facts** from **interpretation**:
 
-### What the agent actually does
+- **Facts are computed, not generated.** A deterministic numpy engine turns every
+  collection window into an auditable `AnalyticsSnapshot` — statistics, threshold
+  runs, trends, coverage, freshness. No model touches the numbers.
+- **The LLM only explains.** Interpretation reads the snapshot; it can never write,
+  edit, or invent a measurement.
+- **Data quality gates the model.** Missing or stale data stops the model call
+  *before* it happens, with the reason recorded. **Honest refusal is the feature** —
+  an agent that says "I don't have trustworthy data right now" is worth more on a
+  shopfloor than one that always answers.
+
+**The oxpecker bird rides the rhino and warns it.** It doesn't steer the rhino —
+it watches, and when danger approaches, it is the first to call out. That is the
+contract this agent keeps with your equipment: observed facts, explicit
+data-quality signals, and alarms that operators can inspect.
+
+## Who this is for / Who this is NOT for
+
+**For:**
+
+- Automation and process engineers who want plain-language status lines and daily
+  reports on top of existing plant telemetry (OPC UA / Modbus / MQTT / REST).
+- Edge-AI developers building LLM agents for manufacturing and OT environments,
+  where a hallucinated measurement is worse than no answer.
+- Operations teams that need **auditable** observability — snapshot JSON as the
+  fact source, an append-only runlog, and versioned knowledge — not a black box.
+- Developers of industrial observability platforms evaluating a connector →
+  deterministic-analysis → gated-LLM → HMI architecture on modest edge hardware.
+
+**NOT for:**
+
+- **Safety-critical control.** Oxpecker never writes to PLCs and must never
+  replace interlocks, protective trips, or emergency stops.
+- **High-speed closed-loop control.** The loop is window-based analysis plus LLM
+  interpretation, not millisecond-level control.
+- **Compliance-grade measurement.** Generated prose is interpretation to be
+  reviewed; the snapshot is the fact source, and qualified personnel validate
+  both.
+
+## What the agent actually does
 
 Oxpecker runs a closed loop on an edge host, per monitored asset:
 
@@ -42,10 +87,10 @@ connect → collect → analyze (deterministic) → gate (trust decision) → in
    five built-in connectors: `simulator`, `REST`, `MQTT`, `OPC UA`, `Modbus TCP`.
 2. **Analyze, deterministically** — a numpy engine turns the raw window into an
    `AnalyticsSnapshot`: statistics, band-exceedance runs, trends, coverage,
-   sample counts, data freshness. **Every source metric and data-scope value
-   in the snapshot is computed by this code, never generated by a model.**
-   The narrative is model-generated and must still be checked against the
-   snapshot and qualified personnel's judgment.
+   sample counts, data freshness. **Every source metric and data-scope value in
+   the snapshot is computed by this code, never generated by a model.** The
+   narrative is model-generated and must still be checked against the snapshot
+   and qualified personnel's judgment.
 3. **Classify data quality and gate reads** — deterministic analysis records
    sample sufficiency, coverage, freshness, and consecutive-empty state in each
    snapshot. Before Q&A or report interpretation, a read gate refuses when the
@@ -65,24 +110,21 @@ connect → collect → analyze (deterministic) → gate (trust decision) → in
    log, per-asset detail, configuration editor), plus a CLI for scripted
    operation and a demo mode that runs fully offline.
 
-### Honest refusal is the feature
-
-Most LLM-industrial demos answer every question. Oxpecker is built around the
-opposite behavior:
+### What happens when data can't be trusted
 
 | Data condition | Behavior |
 |---|---|
-| Fresh snapshot with sufficient samples and coverage | Deterministic analysis + interpretation with the snapshot's data-scope metadata |
-| Fresh snapshot with low coverage or insufficient samples | Quality status and coverage remain visible to the model; the learning gate applies its configured soft/strict policy |
-| No snapshot or stale latest snapshot | Q&A and deep-report read gates **refuse before a model call** and record the reason |
+| Fresh snapshot, sufficient samples and coverage | Deterministic analysis + interpretation, with the snapshot's data-scope metadata attached |
+| Fresh snapshot, low coverage or insufficient samples | Quality status and coverage stay visible to the model; the learning gate applies its configured soft/strict policy |
+| No snapshot, or latest snapshot is stale | Q&A and deep-report read gates **refuse before a model call** and record the reason |
 
-Consecutive empty windows are classified as insufficient/offline and recorded
-as such. They are not equivalent to a missing/stale read-gate result: operators
+Consecutive empty windows are classified as insufficient/offline and recorded as
+such. They are not equivalent to a missing/stale read-gate result: operators
 should review the explicit state and confidence metadata before acting. This is
 what makes outputs auditable: the snapshot JSON is the source of truth for
 measurements, and report data-scope metadata is stamped by code. Review
-model-written explanations against those facts; generated prose is not itself
-a validated measurement.
+model-written explanations against those facts; generated prose is not itself a
+validated measurement.
 
 ### Performance and cost by design
 
@@ -106,28 +148,57 @@ choice, Oxpecker's performance story is structural and verifiable in code:
 
 ## ✨ Features
 
-- **5 connectors**: Simulator (drift + fault injection), REST pull, MQTT,
-  OPC UA, Modbus TCP — unified async collection interface.
-- **Deterministic fact layer**: per-window snapshots with statistics,
-  threshold runs, trends, coverage, freshness.
-- **Trust classification and read gates**: sample/coverage/freshness and
-  empty-window state classification, stale/missing-read refusals with recorded
-  reasons, and planned-downtime awareness.
-- **AI orchestration via [nanobot](https://github.com/HKUDS/nanobot)**: task-level
-  provider routing, timeout-wrapped degradation, structured failure handling.
-- **Closed loop**: recurring collection, cron-scheduled deep reports and
-  learning, optional retrospective evaluation, operator feedback, alert
-  acknowledgement, and an audit runlog.
-- **Git-versioned knowledge**: each asset's `MEMORY.md` is a revisable,
-  auditable knowledge asset.
-- **Browser HMI**: Vue 3 SPA served by FastAPI (REST + SSE), PIN-protectable,
-  desktop and mobile layouts.
-- **Two deployment shapes**: single-container Docker Compose, or bare-metal
-  systemd (hardened unit included).
-- **Offline demo mode**: seeded workspace + mock gateway, no model account
-  needed to evaluate the product surface.
-- **Offline test coverage** for the pipeline, gates, trust, security, server,
-  and end-to-end flow.
+**Protocol & ingestion**
+
+- Connect to plant data through **5 built-in connectors** — `simulator`
+  (drift + fault injection), `REST` pull, `MQTT`, `OPC UA`, `Modbus TCP` —
+  behind one unified async collection interface.
+- Add a custom source by implementing `DataSource.pull(window_start, window_end)`
+  and `aclose()` and registering it in the source factory.
+
+**Deterministic observation & trust gates**
+
+- Compute per-window snapshots with statistics, threshold-band exceedance runs,
+  trends, coverage, sample counts, and freshness — entirely in numpy.
+- Classify every window: `healthy / partial / insufficient / unknown / offline /
+  planned_downtime`, with trust levels derived deterministically (not LLM-judged).
+- Refuse Q&A and deep reports on missing or stale snapshots **before** a model
+  call, and record the refusal reason in the audit runlog.
+- Recognize configured planned-downtime windows so an expected empty window is
+  not reported as a fault.
+
+**AI orchestration (via [nanobot](https://github.com/HKUDS/nanobot))**
+
+- Route each task to the right provider tier: routine monitoring on a local
+  model, deep reports on a stronger online model.
+- Degrade automatically on timeout or API failure, stamping the output with
+  `degraded: true` and the provider actually used.
+- Inject bounded context only: compressed snapshot JSON, asset profile, and a
+  capped slice of retrieved knowledge — never the raw time series.
+
+**Serving & operations**
+
+- Serve a browser HMI from FastAPI (REST + SSE): fleet overview, asset detail,
+  alert center with acknowledgement, audit log, configuration editor — PIN
+  protectable, desktop and mobile layouts.
+- Operate from the CLI: one-shot collect/monitor/report/learn/ask/feedback
+  commands for scripting, commissioning, and CI.
+- Schedule deep reports, learning, and (optional) retrospective evaluation by
+  cron; run headless with `oxpecker serve` when no HMI is wanted.
+- Deploy as a single Docker Compose container or bare-metal systemd (hardened
+  unit included); retention-capped storage fits fanless industrial PCs.
+
+**Auditable knowledge loop**
+
+- Distill each asset's observed behavior into a git-versioned `MEMORY.md`
+  knowledge base — observed limits, fault precursors, maintenance outcomes.
+- Record operator feedback and alert acknowledgements into the learning loop.
+- Keep low-quality input out of verified knowledge with the configurable
+  soft/strict learn gate.
+- Score whether learned knowledge actually improves answers with the optional
+  retrospective evaluation loop.
+- Evaluate the full product surface offline: demo mode seeds a workspace and
+  uses a mock gateway — no model account, no plant network.
 
 ## 🚀 Quick Start
 
@@ -135,6 +206,15 @@ Requirements: Python 3.11+. For interpretation tasks, configure an online
 model provider or [Ollama](https://ollama.com) with a local model. Collection
 and deterministic analysis work without a model account. Install Node.js/npm
 only when building or developing the HMI.
+
+### Try it offline in 60 seconds
+
+```bash
+oxpecker web config.demo.json --demo
+```
+
+Demo mode seeds a workspace and uses a mock gateway — no model account, no
+plant network. Evaluate the full product surface, then swap in real config.
 
 ### 1. Install
 
@@ -162,25 +242,25 @@ their asset by ID):
 ```jsonc
 {
   "workspace": "workspace",
-  "monitor_interval_s": 30,
-  "data_freshness_s": 1800,
-  "coverage_threshold": 0.8,
+  "monitor_interval_s": 30,        // collection cadence, per asset
+  "data_freshness_s": 1800,        // older snapshots fail the read gate
+  "coverage_threshold": 0.8,       // below this a fresh snapshot is "partial"
   "hmi_pin": "replace-with-a-strong-pin",
   "assets": [
     {
       "asset_id": "pump1",
       "name": "Feed pump",
       "kind": "pump",
-      "window_s": 60,
+      "window_s": 60,              // analysis window
       "metrics": [
         {
-          "key": "temperature",
+          "key": "temperature",    // must match the field name your source emits
           "unit": "degC",
           "norm_max": 70,
           "warn_max": 75,
           "crit_max": 85,
-          "persist": 5,
-          "min_samples": 30
+          "persist": 5,            // consecutive out-of-band samples before it counts
+          "min_samples": 30        // below this the metric is INSUFFICIENT, never "nominal"
         }
       ]
     }
@@ -214,16 +294,7 @@ an LLM. The web command starts the recurring collector, cron jobs, API, and
 HMI. Open `http://localhost:8000` to use the fleet overview, asset details,
 alerts, engineering Q&A, audit log, and settings. The SPA must be built first
 for this production-serving mode. Set a non-default `hmi_pin` and terminate
-TLS before exposing the service to a network; see [Deployment](#-deployment).
-
-### Try it offline in 60 seconds
-
-```bash
-oxpecker web config.demo.json --demo
-```
-
-Demo mode seeds a workspace and uses a mock gateway — no model account, no
-plant network. Evaluate the full product surface, then swap in real config.
+TLS before exposing the service to a network; see [Deployment](#deployment).
 
 ## 🖥 System screenshots
 
@@ -331,6 +402,9 @@ configured cron slots are due. Manual collection, report, and learning actions
 share the per-asset lock with the scheduler to prevent overlapping runs;
 read-only Q&A uses the latest-snapshot freshness gate.
 
+<details>
+<summary><strong>Expand: sequence diagram</strong></summary>
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -387,6 +461,8 @@ sequenceDiagram
     API-->>UI: REST response + task SSE
   end
 ```
+
+</details>
 
 The classification and read-gate decisions are deterministic. Missing or stale
 snapshots stop Q&A and deep-report generation before a model call, with the
@@ -474,19 +550,23 @@ cd hmi && npm run dev
 ## 🗺 Roadmap
 
 Oxpecker is an **idea-first MVP**: the architecture and trust-first contract
-are complete, and the following are next:
+are complete, and the following are next — not commitments or timelines:
 
 - More plant protocols (Siemens S7, EtherNet/IP, MQTT Sparkplug B)
 - Streaming/edge case coverage in the trust gate; per-metric gate policies
 - Expanded evaluation datasets and interpretation-quality tracking
 - Authentication beyond the shared HMI PIN (per-user roles and audit identities)
 
-Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+## 🤝 Contributing & Community
 
-## 🤝 Contributing
-
-Bug reports, reproduction cases, use cases, and suggestions: please open an
-issue first. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
+- **Bug reports, reproduction cases, use cases, suggestions:** please open an
+  issue first — see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
+- **Good first issues:** issues labeled [`good first issue`](../../issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  are scoped for new contributors.
+- **Questions and ideas:** [GitHub Discussions](../../discussions).
+- **Find Oxpecker useful?** Submitting it to relevant Awesome lists
+  (edge computing, industrial AI, LLM agents) with a one-line entry helps other
+  builders discover the project — PRs welcome.
 
 ## 📄 License
 

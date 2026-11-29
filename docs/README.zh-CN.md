@@ -1,27 +1,67 @@
 <div align="center">
 
-<img src="docs/oxpecker.svg" alt="Oxpecker" width="140"/>
+<img src="../docs/oxpecker.svg" alt="Oxpecker" width="140"/>
 
 # Oxpecker 中文说明
 
-**停在你设备边缘、日夜守望、诚实报警的小鸟。**
+**先用代码测量，再让 LLM 解释；数据不可信时，诚实拒绝。**
+*Measure with code. Explain with an LLM. Refuse when the data can't be trusted.*
+车间边缘观测 Agent：守望你的设备，并解释它看到的一切。
 
 [English](../README.md) · [架构](#技术架构) · [快速开始](#快速开始) · [系统截图](#系统截图) · [CLI](#cli-参考) · [部署](#部署) · [设计文档](../DESIGN.md)
+
+[![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
+[![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
+[![HMI](https://img.shields.io/badge/HMI-Vue%203-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](../hmi/)
+[![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](../deploy/README.md)
+[![Tests](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?label=tests&style=flat-square)](../../actions)
 
 </div>
 
 > [!IMPORTANT]
 > Oxpecker 用于辅助分析与观测，**不是安全控制器**。请由专业人员验证结果，并保持 PLC 联锁、保护跳闸和现场安全规程独立有效。
 
-## 为什么叫 Oxpecker
+## 为什么是 Oxpecker
 
-牛椋鸟（oxpecker）停在犀牛、水牛背上：整日啄食皮毛里的寄生虫，危险靠近时
-第一个尖叫报警。**它不操控宿主，而是呈现观测事实、标注数据质量并发出可检查的告警**
-——这正是本 Agent 对设备扮演的角色。
+大多数工业 LLM 演示以同样的方式失败：原始时序直接进提示词，模型自信作答，
+却没人能分辨答案背后的数据是否完整、新鲜、甚至是否存在。
 
-工业数据有一种典型的失败方式：数据不完整、过期、时断时续，而如果你直接问
-LLM"这台设备现在怎么样"，它可能会自信地给出并无数据支撑的答案。Oxpecker 通过
-确定性计算测量事实、附带数据质量元信息，并明确标识缺失或过期数据，尽量降低这种风险。
+Oxpecker 把**事实**与**解释**解耦：
+
+- **事实由计算产生，不由生成产生。** 确定性 numpy 引擎把每个采集窗口转化为
+  可审计的 `AnalyticsSnapshot`——统计量、超限区间、趋势、覆盖率、新鲜度。
+  数字不经任何模型之手。
+- **LLM 只负责解释。** 解释读取快照；它永远不能改写、编造或"生成"测量值。
+- **数据质量门禁模型调用。** 缺失或过期数据在模型调用**之前**就中止流程，
+  并记录原因。**诚实拒绝是特性**——在车间里，一个会说"我现在没有可信数据"
+  的 Agent，比一个永远有答案的 Agent 更有价值。
+
+**啄牛鸟停在犀牛背上，替它守望。** 它不操控犀牛——它观察，危险来临时第一个
+尖叫。这正是本 Agent 对设备保持的契约：呈现观测事实、标注数据质量信号、
+发出可检查的告警。
+
+## 适合谁 / 不适合谁
+
+**适合：**
+
+- 自动化与工艺工程师：希望在现有厂内遥测（OPC UA / Modbus / MQTT / REST）之上
+  获得自然语言状态行和每日报告。
+- 边缘 AI 开发者：在制造与 OT 环境构建 LLM Agent——在这里，幻觉出的测量值
+  比"没有答案"更危险。
+- 运维团队：需要**可审计**的观测能力——快照 JSON 作为事实依据、追加式审计
+  账本、版本化知识——而不是黑盒。
+- 工业观测平台开发者：想在普通边缘硬件上评估"连接器 → 确定性分析 →
+  门禁 LLM → HMI"架构的团队。
+
+**不适合：**
+
+- **安全关键控制**。Oxpecker 永远不写 PLC，绝不能替代联锁、保护跳闸或急停。
+- **高速闭环控制**。本系统是"窗口分析 + LLM 解读"，不是毫秒级控制回路。
+- **合规级计量**。模型生成的叙述是需要人工复核的解释；快照才是事实依据，
+  两者都应由专业人员验证。
 
 ## Agent 实际做什么
 
@@ -50,9 +90,7 @@ Oxpecker 在边缘主机上按资产运行一个闭环：
 6. **服务** —— FastAPI REST + SSE + 浏览器 HMI（总览、告警、审计、资产详情、
    配置编辑），外加 CLI 和完全离线的演示模式。
 
-### 诚实拒绝是特性，不是缺陷
-
-多数 LLM+工业的演示对每个问题都给出答案。Oxpecker 恰恰相反：
+### 数据不可信时会发生什么
 
 | 数据状况 | 行为 |
 |---|---|
@@ -80,28 +118,68 @@ Oxpecker 在边缘主机上按资产运行一个闭环：
 - **跑得动普通边缘硬件。** 纯 Python + numpy，事实层无需 GPU；有界事件总线、
   按保留上限归档的快照存储，为无风扇工控机设计。
 
-## 功能一览
+## ✨ 功能一览
 
-- **5 种连接器**：Simulator（漂移+故障注入）、REST 拉取、MQTT、OPC UA、
-  Modbus TCP —— 统一的异步采集接口。
-- **确定性事实层**：按窗口生成快照，含统计量、阈值区间、趋势、覆盖率、新鲜度。
-- **可信度分类与读取门禁**：对样本/覆盖率/新鲜度和空窗口进行状态分类；缺失或
-  过期快照的读取拒绝会记录原因，并识别计划停机。
-- **AI 编排（基于 [nanobot](https://github.com/HKUDS/nanobot)）**：任务级
-  Provider 路由、超时包裹降级、结构化失败处理。
-- **运行闭环**：周期采集、按 cron 生成深度报告和学习结果、可选回顾评估、操作员反馈、告警确认与审计账本。
-- **git 版本化知识**：每个资产的 `MEMORY.md` 是可修订、可审计的知识资产。
-- **浏览器 HMI**：FastAPI 承载的 Vue 3 单页应用（REST + SSE），可设 PIN 保护，
-  桌面/移动布局。
-- **两种部署形态**：单容器 Docker Compose，或裸机 systemd（含加固 unit）。
-- **离线演示模式**：预置工作区 + 模拟网关，无需模型账号即可评估产品面。
-- **离线测试覆盖**：涵盖管线、门禁、可信度、安全、服务端与端到端流程。
+**协议与采集**
 
-## 快速开始
+- 通过 **5 种内置连接器**接入厂数据——`simulator`（漂移+故障注入）、`REST`
+  拉取、`MQTT`、`OPC UA`、`Modbus TCP`——共用统一的异步采集接口。
+- 自定义数据源只需实现 `DataSource.pull(window_start, window_end)` 和
+  `aclose()`，并在工厂中注册。
+
+**确定性观测与信任闸门**
+
+- 全部在 numpy 中完成：按窗口计算统计量、阈值区间超限、趋势、覆盖率、
+  样本数与新鲜度。
+- 每个窗口都有状态判定：`healthy / partial / insufficient / unknown / offline /
+  planned_downtime`，可信度等级由确定性逻辑推导（不由 LLM 判断）。
+- 缺失或过期快照的问答与深度报告，在调用模型**之前**即拒绝，拒绝原因写入
+  审计账本。
+- 识别配置的计划停机窗口——预期中的空窗口不会被误报为故障。
+
+**AI 编排（基于 [nanobot](https://github.com/HKUDS/nanobot)）**
+
+- 按任务路由到正确的模型层级：例行监控走本地模型，深度报告走更强的在线模型。
+- 超时或 API 失败时自动降级，输出盖 `degraded: true` 章并标记实际使用的
+  Provider。
+- 只注入有边界的上下文：压缩后的快照 JSON、设备档案、有上限的知识片段——
+  永远不是原始时序。
+
+**服务与运维**
+
+- FastAPI 承载浏览器 HMI（REST + SSE）：设备总览、资产详情、可确认的告警
+  中心、审计日志、配置编辑——可设 PIN 保护，桌面/移动布局。
+- CLI 运维：一次性采集/巡检/报告/学习/问答/反馈命令，覆盖脚本化、现场联调
+  与 CI 场景。
+- 深度报告、学习与（可选）回顾评估按 cron 调度；不需要界面时用
+  `oxpecker serve` 无头运行。
+- 单容器 Docker Compose 或裸机 systemd（含加固 unit）部署；按保留上限管控
+  存储，适配无风扇工控机。
+
+**可审计知识闭环**
+
+- 把每台设备的实际运行行为蒸馏进 git 版本化的 `MEMORY.md` 知识库——实际上下限、
+  故障先兆、维护效果。
+- 操作员反馈与告警确认记录进学习闭环。
+- 通过可配置的 soft/strict 学习门禁，把低质量输入挡在"已验证知识"之外。
+- 可选的回顾评估循环，量化学到的知识是否真的改善了回答。
+- 离线评估完整产品面：演示模式预置工作区并使用模拟网关——无需模型账号，
+  无需厂内网络。
+
+## 🚀 快速开始
 
 环境要求：Python 3.11+；只有需要 LLM 解读时才需要在线模型账号或本地
 [Ollama](https://ollama.com)。采集、确定性分析和离线演示不需要模型账号。
 只有构建或开发 HMI 时才需要 Node.js/npm。
+
+### 60 秒离线体验
+
+```bash
+oxpecker web config.demo.json --demo
+```
+
+演示模式预置工作区并使用模拟网关——不需要模型账号，也不需要厂内网络。
+先评估完整产品面，再换入真实配置。
 
 ### 1. 安装
 
@@ -128,25 +206,25 @@ oxpecker setup config.json
 ```jsonc
 {
   "workspace": "workspace",
-  "monitor_interval_s": 30,
-  "data_freshness_s": 1800,
-  "coverage_threshold": 0.8,
+  "monitor_interval_s": 30,        // 采集周期，按资产
+  "data_freshness_s": 1800,        // 超过此年龄的快照将无法通过读取门禁
+  "coverage_threshold": 0.8,       // 低于此值的新鲜快照被标为 "partial"
   "hmi_pin": "请替换为高强度 PIN",
   "assets": [
     {
       "asset_id": "pump1",
       "name": "给料泵",
       "kind": "pump",
-      "window_s": 60,
+      "window_s": 60,              // 分析窗口
       "metrics": [
         {
-          "key": "temperature",
+          "key": "temperature",    // 必须与数据源输出的字段名一致
           "unit": "degC",
           "norm_max": 70,
           "warn_max": 75,
           "crit_max": 85,
-          "persist": 5,
-          "min_samples": 30
+          "persist": 5,            // 连续越限样本数达到该值才计数
+          "min_samples": 30        // 低于此值该指标判 INSUFFICIENT，绝不报"正常"
         }
       ]
     }
@@ -179,16 +257,7 @@ oxpecker web config.json --host 0.0.0.0 --port 8000
 网络开放前，必须配置非默认 `hmi_pin` 并在前置反向代理终止 TLS，详见
 [部署章节](#部署)。
 
-### 60 秒离线体验
-
-```bash
-oxpecker web config.demo.json --demo
-```
-
-演示模式预置工作区并使用模拟网关——不需要模型账号，也不需要厂内网络。
-先评估完整产品面，再换入真实配置。
-
-## 系统截图
+## 🖥 系统截图
 
 以下截图来自预置的离线演示工作区。设备数值和告警均为模拟数据，仅用于展示
 HMI 布局，不代表真实生产现场。
@@ -200,7 +269,7 @@ HMI 布局，不代表真实生产现场。
 总览集中呈现设备状态、数据覆盖率、趋势与待处理事项；告警中心支持筛选和确认，
 确认备注会作为操作员反馈保留。
 
-## CLI 参考
+## 📖 CLI 参考
 
 所有命令的第一个参数都是配置文件路径：
 
@@ -217,7 +286,7 @@ HMI 布局，不代表真实生产现场。
 | `oxpecker serve config.json` | 调度循环（无 HMI） |
 | `oxpecker web config.json [--demo]` | 调度 + FastAPI HMI |
 
-## 技术架构
+## 🏗 技术架构
 
 ```mermaid
 flowchart LR
@@ -288,6 +357,9 @@ workspace/
 各自配置的 cron 时隙触发。HMI 手动采集、报告和学习任务与调度器共享每资产
 互斥锁，避免任务重叠；只读问答则使用最新快照新鲜度门禁。
 
+<details>
+<summary><strong>展开：任务执行时序图</strong></summary>
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -345,12 +417,14 @@ sequenceDiagram
   end
 ```
 
+</details>
+
 状态分类与读取门禁判断都是确定性的。快照缺失或过期时，问答和深度报告会在
 调用模型前停止并记录原因。其他新鲜但可信度低的快照仍保留其状态、覆盖率和
 可信度信息；默认学习策略可以将低质量输入标注为低可信，而非当作已验证知识。
 执行解读时，模型收到压缩快照及受限上下文，而不是原始时序数据。
 
-## 部署
+## ☁️ 部署
 
 **Docker Compose**（有容器运行时的网关/工控机推荐）：
 
@@ -375,7 +449,7 @@ Compose 将 `deploy/data` 挂载到容器 `/data`，并把 `OXPECKER_WORKSPACE` 
 [部署与联调指南](../deploy/README.md)包含健康检查、连接器联调、TLS/SSE 代理、
 升级和恢复步骤。
 
-## 开发
+## 🧪 开发
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
@@ -416,18 +490,27 @@ cd hmi && npm run dev
 - **保持可审计性：** 拒绝和失败都记录原因；通过模拟器与 mock gateway 覆盖行为。
   详见 [`CONTRIBUTING.md`](../CONTRIBUTING.md) 的架构约束。
 
-## 路线图
+## 🗺 路线图
 
-Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完成，接下来：
+Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完成。以下是
+接下来的方向——是计划，不是承诺，也不附带时间表：
 
 - 更多现场协议（Siemens S7、EtherNet/IP、MQTT Sparkplug B）
 - 门禁的流式/边界场景覆盖；按指标的门禁策略
 - 扩大评估数据集并持续跟踪解读质量
 - HMI PIN 之外的认证模型（按用户角色、审计身份）
 
-欢迎提交 issue 与 PR，见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
+## 🤝 参与贡献与社区
 
-## 许可
+- **缺陷报告、复现案例、使用场景与建议：** 请先提交 issue，流程见
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
+- **新手任务：** 打了 [`good first issue`](../../issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+  标签的 issue 为新贡献者准备了入门范围。
+- **提问与想法：** [GitHub Discussions](../../discussions)。
+- **觉得 Oxpecker 有用？** 向相关 Awesome 列表（边缘计算、工业 AI、LLM Agent）
+  投递一行条目，能帮更多构建者发现本项目——欢迎 PR。
+
+## 📄 许可
 
 MIT —— 见 [LICENSE](../LICENSE)。
 
