@@ -78,6 +78,20 @@ class ContextBuilder:
         return out
 
     def prev_report_conclusion(self, asset_id: str) -> str:
+        snapshot_files = sorted(
+            self.store.reports_dir(asset_id).glob("*/snapshot.json")
+        )
+        for p in reversed(snapshot_files):
+            try:
+                doc = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if doc.get("numbers_verified") is False or \
+                    doc.get("conclusion_verified") is False:
+                continue
+            conclusion = str(doc.get("conclusion", "")).strip()
+            if conclusion:
+                return conclusion[:1000]
         p: Path | None = None
         files = sorted(self.store.reports_dir(asset_id).glob("*/report.md"))
         if files:

@@ -506,3 +506,60 @@ def test_eval_config_fields_load_and_default(tmp_path: Path) -> None:
     assert c2.eval_cron == ""          # empty = loop off
     assert c2.eval_cases_per_asset == 5
     assert c2.eval_reviewer_role == "routine"
+
+
+# --------------------------------------------------------------------------- #
+# v0.8 trust-chain config fields + enum validation
+# --------------------------------------------------------------------------- #
+def test_trust_chain_config_fields_load_and_default(tmp_path: Path) -> None:
+    from oxpecker.config.loader import load_config
+
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({
+        "workspace": str(tmp_path / "ws"),
+        "assets": [],
+        "sources": [],
+        "learn_validation": "off",
+        "memory_conflict_policy": "flag",
+        "read_gate": "off",
+        "report_number_check": "strict",
+        "learn_validate_max_untraceable": 5,
+    }), encoding="utf-8")
+    c = load_config(p)
+    assert c.learn_validation == "off"
+    assert c.memory_conflict_policy == "flag"      # legacy opt-in preserved
+    assert c.read_gate == "off"
+    assert c.report_number_check == "strict"
+    assert c.learn_validate_max_untraceable == 5
+
+    # defaults carry the v0.8 safer behavior
+    p2 = tmp_path / "legacy.json"
+    p2.write_text(json.dumps({
+        "workspace": str(tmp_path / "ws2"),
+        "assets": [],
+        "sources": [],
+    }), encoding="utf-8")
+    c2 = load_config(p2)
+    assert c2.learn_validation == "on"
+    assert c2.memory_conflict_policy == "conservative"
+    assert c2.read_gate == "strict"
+    assert c2.report_number_check == "stamp"
+    assert c2.learn_trace_tol_abs == 0.5
+    assert c2.learn_trace_tol_rel == 0.05
+
+
+def test_trust_chain_config_rejects_unknown_enum_values(tmp_path: Path) -> None:
+    from oxpecker.config.loader import load_config
+
+    base = {"workspace": str(tmp_path / "ws"), "assets": [], "sources": []}
+    for field, bad in [
+        ("learn_validation", "maybe"),
+        ("memory_conflict_policy", "auto"),
+        ("report_number_check", "verify"),
+        ("read_gate", "loose"),
+        ("learn_gate", "warn"),
+    ]:
+        p = tmp_path / f"bad_{field}.json"
+        p.write_text(json.dumps({**base, field: bad}), encoding="utf-8")
+        with pytest.raises(ValueError, match=field):
+            load_config(p)

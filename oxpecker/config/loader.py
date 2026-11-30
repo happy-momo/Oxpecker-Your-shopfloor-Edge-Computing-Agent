@@ -86,6 +86,21 @@ def load_config(path: str | Path) -> AdviserConfig:
     if max_runlog_rows < 100:
         raise ValueError(f"max_runlog_rows must be >= 100, got {max_runlog_rows}")
 
+    # v0.8 trust-chain switches: validate enum-valued fields at load time so a
+    # typo fails fast instead of silently disabling a safety gate
+    _ENUM_FIELDS = {
+        "learn_validation": ("on", "off"),
+        "memory_conflict_policy": ("off", "flag", "conservative"),
+        "report_number_check": ("off", "stamp", "strict"),
+        "read_gate": ("strict", "off"),
+        "learn_gate": ("off", "soft", "strict"),
+    }
+    for field_name, allowed in _ENUM_FIELDS.items():
+        v = raw.get(field_name, None)
+        if v is not None and v not in allowed:
+            raise ValueError(
+                f"{field_name} must be one of {allowed}, got {v!r}")
+
     sources: list[SourceSpec] = []
     for d in raw.get("sources", []):
         sources.append(SourceSpec(
@@ -117,9 +132,23 @@ def load_config(path: str | Path) -> AdviserConfig:
         coverage_threshold=raw.get("coverage_threshold", 0.8),
         max_empty_windows=raw.get("max_empty_windows", 3),
         analysis_regime=raw.get("analysis_regime", "clean"),
+        read_gate=raw.get("read_gate", "strict"),
+        report_number_check=raw.get("report_number_check", "stamp"),
         learn_gate=raw.get("learn_gate", "soft"),
+        learn_validation=raw.get("learn_validation", "on"),
+        learn_evidence_snapshots=int(raw.get("learn_evidence_snapshots", 6)),
+        learn_snapshot_limit=int(raw.get("learn_snapshot_limit", 12)),
+        learn_validate_max_untraceable=int(
+            raw.get("learn_validate_max_untraceable", 3)),
+        learn_validate_max_untraceable_ratio=float(
+            raw.get("learn_validate_max_untraceable_ratio", 0.15)),
+        learn_validate_max_section_deletion=float(
+            raw.get("learn_validate_max_section_deletion", 0.34)),
+        learn_validate_max_growth=float(raw.get("learn_validate_max_growth", 3.0)),
+        learn_trace_tol_abs=float(raw.get("learn_trace_tol_abs", 0.5)),
+        learn_trace_tol_rel=float(raw.get("learn_trace_tol_rel", 0.05)),
         memory_index=raw.get("memory_index", "off"),
-        memory_conflict_policy=raw.get("memory_conflict_policy", "flag"),
+        memory_conflict_policy=raw.get("memory_conflict_policy", "conservative"),
         memory_decay_s=raw.get("memory_decay_s", 7776000),
         runlog_enabled=raw.get("runlog_enabled", True),
         max_snapshots=max_snapshots,

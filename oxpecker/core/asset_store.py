@@ -77,6 +77,24 @@ class AssetStore:
         """Append-only alert ledger (written by the alert emitter / web loop)."""
         return self.asset_dir(asset_id) / "alerts.jsonl"
 
+    def learn_state_path(self, asset_id: str) -> Path:
+        """Small per-asset learning state (e.g. feedback consumption cursor)."""
+        return self.asset_dir(asset_id) / "learn_state.json"
+
+    def read_learn_state(self, asset_id: str) -> dict[str, Any]:
+        p = self.learn_state_path(asset_id)
+        if not p.exists():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (json.JSONDecodeError, OSError):
+            return {}  # corrupt state = epoch: re-include, never crash
+
+    def write_learn_state(self, asset_id: str, state: dict[str, Any]) -> None:
+        _atomic_write(self.learn_state_path(asset_id),
+                      json.dumps(state, ensure_ascii=False, indent=2))
+
     def read_alerts(self, asset_id: str) -> list[dict[str, Any]]:
         """All alert records for an asset, oldest first (acked flag included)."""
         p = self.alerts_path(asset_id)
@@ -217,8 +235,17 @@ class AssetStore:
                 continue
             day_md = day / "report.md"
             day_json = day / "snapshot.json"
-            entry: dict[str, Any] = {"date": day.name, "report_md": None, "meta": {},
-                                     "snapshot": None, "degraded": False, "provider": ""}
+            entry: dict[str, Any] = {
+                "date": day.name,
+                "report_md": None,
+                "meta": {},
+                "snapshot": None,
+                "degraded": False,
+                "provider": "",
+                "conclusion": "",
+                "numbers_verified": True,
+                "conclusion_verified": True,
+            }
             if day_md.exists():
                 entry["report_md"] = day_md.read_text(encoding="utf-8")
             if day_json.exists():
@@ -228,6 +255,11 @@ class AssetStore:
                     entry["snapshot"] = doc.get("snapshot")
                     entry["degraded"] = bool(doc.get("degraded"))
                     entry["provider"] = doc.get("provider", "")
+                    entry["conclusion"] = str(doc.get("conclusion", "") or "")
+                    if "numbers_verified" in doc:
+                        entry["numbers_verified"] = bool(doc["numbers_verified"])
+                    if "conclusion_verified" in doc:
+                        entry["conclusion_verified"] = bool(doc["conclusion_verified"])
                 except json.JSONDecodeError:
                     pass
             out.append(entry)

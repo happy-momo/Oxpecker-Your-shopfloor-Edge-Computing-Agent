@@ -331,6 +331,19 @@ class Supervisor:
             asset, snap, result.content or "(empty)",
             source="", degraded=result.degraded, provider=result.used_provider,
         )
+        if outdir is None:
+            log_run_event(
+                self.store,
+                asset.asset_id,
+                "deep_report",
+                "numbers_unverified",
+                reason="strict report number verification rejected archive",
+            )
+            return {
+                "asset_id": asset.asset_id,
+                "error": "numbers_unverified",
+                "state": gate.state.value,
+            }
         return {"asset_id": asset.asset_id, "report_dir": str(outdir),
                 "degraded": result.degraded, "error": result.error}
 

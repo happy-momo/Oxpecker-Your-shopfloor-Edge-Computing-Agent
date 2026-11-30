@@ -46,6 +46,7 @@ def make_config(**kw) -> AdviserConfig:
         data_freshness_s=100,
         max_empty_windows=3,
         analysis_regime="clean",
+        read_gate="off",
     )
     for k, v in kw.items():
         setattr(base, k, v)
