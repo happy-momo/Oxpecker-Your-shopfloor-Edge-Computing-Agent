@@ -174,8 +174,16 @@ class MemoryConflictLedger:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-    def record_claims(self, memory_md: str, *, source_window: str = "") -> None:
+    def record_claims(
+        self,
+        memory_md: str,
+        *,
+        source_window: str = "",
+        evidence_values: set[float] | frozenset[float] | None = None,
+        policy: str = "flag",
+    ) -> None:
         """Break a newly-learned MEMORY.md into claims and append them."""
+        evidence = frozenset(float(v) for v in (evidence_values or set()))
         for sec in split_sections(memory_md):
             rec = {
                 "id": _claim_id(sec.title),
@@ -184,11 +192,17 @@ class MemoryConflictLedger:
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "source_window": source_window,
                 "status": "active",
+                "evidence_values": sorted(evidence) if evidence else [],
             }
             self._append(self.claims_path, rec)
-        self._check_conflicts()
+        self._check_conflicts(evidence=evidence, policy=policy)
 
-    def _check_conflicts(self) -> None:
+    def _check_conflicts(
+        self,
+        *,
+        evidence: frozenset[float] | set[float] = frozenset(),
+        policy: str = "flag",
+    ) -> None:
         claims = self._read(self.claims_path)
         active: dict[str, dict] = {}
         for claim in claims:
@@ -200,19 +214,35 @@ class MemoryConflictLedger:
                 _extract_numeric_claims(prev.get("text", "")),
                 _extract_numeric_claims(claim.get("text", "")),
             ):
-                prev["status"] = "superseded"
+                contested = False
+                if policy == "conservative":
+                    from ..core.numeric_evidence import matches
+                    claim_numbers = re.findall(
+                        r"-?\d+(?:\.\d+)?", claim.get("text", "")
+                    )
+                    corroborated = bool(claim_numbers) and all(
+                        matches(float(v), evidence) for v in claim_numbers
+                    )
+                    contested = not corroborated
+                if policy == "conservative" and contested:
+                    claim["status"] = "contested"
+                else:
+                    prev["status"] = "superseded"
                 self._append(self.conflicts_path, {
                     "id": f"{prev['id']}->{claim['id']}",
                     "heading": claim.get("heading", ""),
                     "old": prev.get("text", ""),
                     "new": claim.get("text", ""),
                     "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "status": "contested" if contested else "superseded",
                 })
             active[key] = claim
-        # rewrite claims with superseded statuses so the file reflects reality
-        with open(self.claims_path, "w", encoding="utf-8") as f:
+        # atomic rewrite: readers never observe a partially rewritten claim ledger
+        tmp = self.claims_path.with_suffix(".jsonl.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
             for claim in claims:
                 f.write(json.dumps(claim, ensure_ascii=False) + "\n")
+        tmp.replace(self.claims_path)
 
     def conflicts_for(self, heading: str) -> list[dict]:
         return [c for c in self._read(self.conflicts_path) if heading in c.get("heading", "")]
@@ -264,7 +294,12 @@ class MemoryService:
     def read(self) -> str:
         return self._nb.read_memory()
 
-    def write(self, content: str) -> None:
+    def write(
+        self,
+        content: str,
+        *,
+        evidence_values: set[float] | frozenset[float] | None = None,
+    ) -> None:
         # route through nanobot so MEMORY.md is git-versioned
         self._nb.write_memory(content)
         # keep the legacy root file in sync for any old reader (non-authoritative)
@@ -273,7 +308,11 @@ class MemoryService:
         except OSError:
             pass
         if self._conflict_policy != "off":
-            self._ledger.record_claims(content)
+            self._ledger.record_claims(
+                content,
+                evidence_values=evidence_values,
+                policy=self._conflict_policy,
+            )
 
     def _memory_path(self) -> Path:
         return self.asset_dir / "memory" / "MEMORY.md"
@@ -297,9 +336,15 @@ class MemoryService:
         out: list[str] = []
         chars = 0
         staled = set()
-        if self._conflict_policy != "off" and self._index_mode == "keywords":
-            claims = {c.get("heading", ""): c for c in self._ledger._read(self._ledger.claims_path)}
-            for heading, c in claims.items():
+        excluded = set()
+        if self._conflict_policy != "off":
+            claims = self._ledger._read(self._ledger.claims_path)
+            for c in claims:
+                heading = c.get("heading", "")
+                if c.get("status") in ("contested", "superseded"):
+                    excluded.add(heading)
+                if c.get("status") == "stale":
+                    staled.add(heading)
                 age = 0.0
                 try:
                     created = datetime.fromisoformat(c.get("created_at", ""))
@@ -317,6 +362,8 @@ class MemoryService:
             sections = self._index.get(path)[1] if self._index_mode == "keywords" \
                 else split_sections(path.read_text(encoding="utf-8"))
             sec = sections[idx]
+            if sec.title in excluded:
+                continue
             label = f"## {sec.title}"
             if self._conflict_policy != "off" and title in staled:
                 label += " [stale]"

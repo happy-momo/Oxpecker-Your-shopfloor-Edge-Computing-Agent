@@ -251,16 +251,50 @@ class AdviserConfig:
     # N9: regime label injected by the scheduler (replaces the hardcoded
     # "degrade"); a transport label, not the simulator's internal regime.
     analysis_regime: str = "clean"
+    # v0.8: read gate strictness. "strict" (default) = the read gate also
+    # rejects snapshots whose state classifies as offline/unknown/insufficient
+    # or whose coverage is below the threshold — only trustworthy data reaches
+    # the LLM. "off" = legacy freshness-only check.
+    read_gate: str = "strict"
+    # v0.8: report number verification. "stamp" (default) = a report whose
+    # numbers don't match the snapshot is archived with a machine stamp and its
+    # conclusion is withheld from the learning loop; "strict" = refuse to
+    # archive; "off" = legacy unconditional archive.
+    report_number_check: str = "stamp"
     # N7: learn input gate. off = legacy unconditional; soft = inject a
     # deterministic [confidence: low] declaration and write back; strict = skip
     # the learn pass (no LLM, no MEMORY.md write) on untrustworthy input.
     learn_gate: str = "soft"
+    # v0.8: learn output validation gate — deterministic checks on the LLM's
+    # returned MEMORY.md before persistence (structure, growth, section
+    # deletion, numeric traceability against the injected evidence). "off"
+    # restores the legacy zero-validation write.
+    learn_validation: str = "on"
+    # how many recent snapshot windows are rendered into the learner's
+    # evidence block (and form the allowed-number set for validation)
+    learn_evidence_snapshots: int = 6
+    # disk-fallback depth when the in-memory snapshot buffer is empty
+    learn_snapshot_limit: int = 12
+    # validation caps: numbers not traceable to injected evidence
+    learn_validate_max_untraceable: int = 3
+    learn_validate_max_untraceable_ratio: float = 0.15
+    # old sections missing from the new memory beyond this ratio → reject
+    learn_validate_max_section_deletion: float = 0.34
+    # new memory may not exceed max(old * growth, 4000) characters
+    learn_validate_max_growth: float = 3.0
+    # numeric traceability tolerance (shared by learn validator and the
+    # report number verifier): |v-a| <= max(tol_abs, tol_rel * |v|)
+    learn_trace_tol_abs: float = 0.5
+    learn_trace_tol_rel: float = 0.05
     # N6: memory retrieval. off = legacy "most recent" retrieval; keywords = a
     # lightweight stdlib relevance index (query-driven top-k).
     memory_index: str = "off"
     # N8: memory conflict/staleness handling. off = ignore; flag = track claims
     # and mark numeric contradictions + expired facts for the retriever.
-    memory_conflict_policy: str = "flag"
+    # v0.8 default "conservative": a new claim contradicting an old one stays
+    # "contested" (excluded from retrieval) unless its value is corroborated by
+    # snapshot evidence — hallucinated corrections can no longer auto-win.
+    memory_conflict_policy: str = "conservative"
     # N8: a claim older than this (seconds) is considered stale during retrieval.
     memory_decay_s: int = 7776000  # 90 days
     # P2: record append-only runlog.jsonl for every asset.

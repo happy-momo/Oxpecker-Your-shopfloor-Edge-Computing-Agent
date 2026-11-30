@@ -103,7 +103,7 @@ class ReportGenerator:
     def archive(self, asset: AssetSpec, snapshot: dict[str, Any],
                 report_md: str, *, source: str = "", degraded: bool = False,
                 provider: str = "", generated_at: str | None = None,
-                day: str | None = None) -> Path:
+                day: str | None = None) -> Path | None:
         """Write report.md + snapshot.json into the dated report folder.
         Returns the report directory.
 
@@ -112,6 +112,18 @@ class ReportGenerator:
         `day` overrides the archive date (YYYY-MM-DD) — used by the demo seeder to
         backdate reports; defaults to today.
         """
+        from .verify import verify_report_numbers
+
+        mode = getattr(self.config, "report_number_check", "stamp")
+        verification = verify_report_numbers(
+            report_md,
+            snapshot,
+            tol_abs=getattr(self.config, "learn_trace_tol_abs", 0.5),
+            tol_rel=getattr(self.config, "learn_trace_tol_rel", 0.05),
+        )
+        if mode == "strict" and not verification.ok:
+            return None
+
         day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
         out = self.store.reports_dir(asset.asset_id) / day
         out.mkdir(parents=True, exist_ok=True)
@@ -126,6 +138,13 @@ class ReportGenerator:
             f"{'--- end data-scope ---'}\n\n"
             f"{report_md}\n"
         )
+        if mode != "off":
+            md = (
+                "<!-- numbers_verified: "
+                f"{str(verification.ok).lower()} "
+                f"untraceable: {','.join(f'{v:g}' for v in verification.untraceable_numbers)} -->\n"
+                f"{md}"
+            )
         (out / "report.md").write_text(md, encoding="utf-8")
 
         # Persist the extracted one-line conclusion so the learn loop's
@@ -137,7 +156,17 @@ class ReportGenerator:
             "provider": provider,
             "degraded": degraded,
             "source": source,
-            "conclusion": _extract_conclusion(report_md),
+            "conclusion": (
+                _extract_conclusion(report_md)
+                if mode == "off" or verification.ok
+                else ""
+            ),
+            "numbers_verified": (
+                True if mode == "off" else verification.ok
+            ),
+            "conclusion_verified": (
+                True if mode == "off" else verification.ok
+            ),
             "meta": meta.to_dict(),
             "snapshot": snapshot,
         }

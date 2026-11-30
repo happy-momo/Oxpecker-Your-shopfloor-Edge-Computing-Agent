@@ -169,4 +169,18 @@ def gate_snapshot_for_read(
         st = AssetState(state) if state else AssetState.UNKNOWN
     except ValueError:
         st = AssetState.UNKNOWN  # fail closed: unrecognized status ≠ healthy
+    if getattr(config, "read_gate", "strict") == "strict":
+        if st in (
+            AssetState.OFFLINE,
+            AssetState.UNKNOWN,
+            AssetState.INSUFFICIENT,
+            AssetState.PLANNED_DOWNTIME,
+        ):
+            return GateResult(False, snap, st, st.value)
+        try:
+            coverage = float(snap.get("coverage", 0.0))
+        except (TypeError, ValueError):
+            coverage = 0.0
+        if coverage < float(config.coverage_threshold):
+            return GateResult(False, snap, st, "low_coverage")
     return GateResult(True, snap, st, "")

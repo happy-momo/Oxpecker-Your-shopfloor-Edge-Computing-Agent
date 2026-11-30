@@ -3,13 +3,19 @@ knowledge (`MEMORY.md`) per asset using nanobot's Dream-style memory machinery.
 
 The learner consumes:
   * the asset's MEMORY.md (existing knowledge),
-  * operator feedback (feedback.jsonl),
-  * a set of recent snapshots,
-  * the latest report conclusion,
+  * operator feedback (feedback.jsonl, consumed via a cursor so corrections
+    are not re-distilled forever),
+  * a set of recent snapshots (rendered as a deterministic evidence block —
+    the same numbers the output validator allows),
+  * the latest report conclusion (skipped when its numbers failed snapshot
+    verification — an unverified conclusion must not become knowledge),
 and asks the LLM to refine MEMORY.md into a living knowledge base for that asset.
-New knowledge is appended (or existing sections amended); old or contradicted
-facts are flagged. Everything is written back versioned so it is an auditable,
-revisable knowledge asset.
+
+v0.8 trust chain: the model's full-memory rewrite is validated deterministically
+(`validator.validate_memory`) before persistence. On failure nothing is written
+and the run is audited as `validation_failed`. The `[confidence: low]` prefix
+demanded by the soft gate is stamped by Oxpecker itself, never trusted to the
+model.
 """
 
 from __future__ import annotations
@@ -24,16 +30,18 @@ from ..config.model import AdviserConfig, AssetSpec, AssetState, ModelRole
 from ..core.asset_store import AssetStore
 from ..core.runlog import log_run_event
 from ..llm.gateway import LLMGateway, LLMResult
+from .validator import EvidencePack, build_evidence_pack, validate_memory
 
 _LEARN_PROMPT = """You maintain the long-term domain knowledge base for an industrial
 asset. Below is the current knowledge (MEMORY.md), recent operator feedback, and
-a snapshot of recent data readings. Update the knowledge base:
+deterministic evidence (machine-generated snapshot facts). Update the knowledge base:
 
 - Add new operational insights (observed limits, failure precursor signals,
   effective maintenance actions, correlations between metrics).
 - Correct anything contradicted by the feedback/data.
 - Keep entries concise, evidence-grounded, and prioritized by importance.
-- Do NOT invent measurement values that are not in the data.
+- Every number you write MUST come from the EVIDENCE block, the EXISTING
+  MEMORY, the FEEDBACK notes, or the PREVIOUS CONCLUSION. Never invent values.
 
 Under NO circumstances return commentary. Return the ENTIRE new MEMORY.md
 content (markdown) as your final message.
@@ -46,12 +54,13 @@ content (markdown) as your final message.
 ## Recent operator feedback
 {feedback}
 
-## Recent analytics snapshot (summary)
-{snapshot_summary}
+{evidence}
 
 ## Latest report conclusion
 {prev_conclusion}
 """
+
+_CONFIDENCE_PREFIX = "[confidence: low]\n"
 
 
 class Learner:
@@ -73,11 +82,12 @@ class Learner:
 
         The gateway input is gated so untrustworthy data (offline / stale /
         insufficient) never gets written back into MEMORY.md as if it were
-        learned knowledge (N7).
+        learned knowledge (N7); the gateway output is validated so fabricated
+        numbers never reach MEMORY.md either (v0.8).
         """
         asset_id = asset.asset_id
         # N6/N8: when the keyword index / conflict ledger is enabled, write back
-        # through MemoryService so MEMORY.md is git-versioned and claims tracked.
+        # through MemoryService so MEMORY.md is versioned and claims tracked.
         from ..core.memory_service import MemoryService
         use_mem_svc = (self.config.memory_index == "keywords"
                        or self.config.memory_conflict_policy != "off")
@@ -88,15 +98,16 @@ class Learner:
             decay_s=self.config.memory_decay_s,
         ) if use_mem_svc else None
         memory = mem_svc.read() if mem_svc else self.store.read_memory_md(asset_id)
-        feedback = self.store.read_feedback(asset_id)
-        snapshots = self._buffer.get(asset_id, []) or self._read_recent_snapshots(asset_id)
+        feedback, cursor_ts = self._pending_feedback(asset_id)
+        snapshots = list(self._buffer.get(asset_id, [])) or \
+            self._read_recent_snapshots(asset_id)
         prev_conclusion = self._prev_conclusion(asset_id)
         if not snapshots:
             logger.info("learn: no snapshots for {asset}; skipping", asset=asset_id)
             log_run_event(self.store, asset_id, "learn", "no_data", reason="no_snapshots")
             return LLMResult(content="", error="no snapshots to learn from")
 
-        # ---- N7 gate ---- #
+        # ---- N7 input gate ---- #
         gate_state, confidence_note = self._learn_gate(asset, snapshots[-1])
         if gate_state == "skip":
             log_run_event(self.store, asset_id, "learn", "gated",
@@ -107,12 +118,18 @@ class Learner:
                           reason=confidence_note, state=confidence_note)
             return LLMResult(content="", error=f"insufficient_data: {confidence_note}")
 
-        feedback_text = _fmt_feedback(feedback) or "(none)"
-        snap_text = _fmt_snapshot_summary(snapshots)
+        # ---- v0.8 evidence pack: same numbers prompt + validator share ---- #
+        pack = build_evidence_pack(
+            snapshots=snapshots,
+            old_memory=memory,
+            feedback=feedback,
+            prev_conclusion=prev_conclusion,
+            max_snapshots=self.config.learn_evidence_snapshots,
+        )
         prompt = _LEARN_PROMPT.format(
             memory=memory or "(empty knowledge base)",
-            feedback=feedback_text,
-            snapshot_summary=snap_text,
+            feedback=_fmt_feedback(feedback) or "(none)",
+            evidence=pack.text,
             prev_conclusion=prev_conclusion or "(no previous report)",
             confidence_note=confidence_note,
         )
@@ -126,15 +143,70 @@ class Learner:
             log_run_event(self.store, asset_id, "learn", "provider_failed",
                           reason=(res.error or "empty output")[:200])
             return res
-        # persist new knowledge, versioned (only reached when the gate passed)
+
+        # ---- v0.8 output validation gate ---- #
+        if self.config.learn_validation != "off":
+            result = validate_memory(
+                res.content,
+                old_md=memory or "",
+                pack=pack,
+                tol_abs=self.config.learn_trace_tol_abs,
+                tol_rel=self.config.learn_trace_tol_rel,
+                max_untraceable=self.config.learn_validate_max_untraceable,
+                max_untraceable_ratio=self.config.learn_validate_max_untraceable_ratio,
+                max_section_deletion=self.config.learn_validate_max_section_deletion,
+                max_growth=self.config.learn_validate_max_growth,
+            )
+            if not result.ok:
+                codes = "; ".join(dict.fromkeys(i.code for i in result.issues))
+                detail = result.issues[0].detail[:200] if result.issues else ""
+                logger.warning("learn: validation failed for {asset}: {codes}",
+                               asset=asset_id, codes=codes)
+                log_run_event(self.store, asset_id, "learn", "validation_failed",
+                              reason=codes, detail=detail)
+                return LLMResult(content="", error=f"learn_validation_failed: {codes}")
+
+        # persist validated knowledge. Oxpecker stamps the low-confidence
+        # prefix itself — the soft gate's instruction is never trusted to the
+        # model (the stamp is added after validation so it isn't checked).
         new_memory = res.content.strip() + "\n"
+        if gate_state == "soft" and not new_memory.startswith("[confidence: low]"):
+            new_memory = _CONFIDENCE_PREFIX + new_memory
         if mem_svc:
-            mem_svc.write(new_memory)  # versioned + claims recorded (N6/N8)
+            mem_svc.write(new_memory, evidence_values=set(pack.allowed))  # claims + conflicts
         else:
             self.store.write_memory_md(asset_id, new_memory)
+        # feedback cursor advances only after a successful validated write so
+        # operator corrections re-inject on every failed pass until they land
+        if cursor_ts:
+            self.store.write_learn_state(asset_id, {"last_feedback_ts": cursor_ts})
         log_run_event(self.store, asset_id, "learn", "ok", reason="")
         logger.info("learn: updated MEMORY.md for {asset}", asset=asset_id)
         return res
+
+    def _pending_feedback(self, asset_id: str) -> tuple[list[dict[str, Any]], str]:
+        """Feedback rows past the consumption cursor + the new cursor value.
+
+        Rows without a parseable timestamp are always included (fail safe:
+        never silently drop an operator correction). The cursor only advances
+        to the max timestamp seen among included rows, and only after a
+        successful validated write.
+        """
+        rows = self.store.read_feedback(asset_id)
+        state = self.store.read_learn_state(asset_id)
+        last_ts = str(state.get("last_feedback_ts", "") or "")
+        pending: list[dict[str, Any]] = []
+        max_ts = last_ts
+        for row in rows:
+            ts = str(row.get("timestamp", "") or "")
+            if not ts or _parse_iso(ts) is None:
+                pending.append(row)                       # no timestamp: always in
+                continue
+            if not last_ts or ts > last_ts:
+                pending.append(row)
+                if ts > max_ts:
+                    max_ts = ts
+        return pending, max_ts
 
     def _learn_gate(self, asset: AssetSpec, latest: dict) -> tuple[str, str]:
         """Return (verdict, confidence_note) for the learn gate (N7).
@@ -175,37 +247,60 @@ class Learner:
         return "go", ""
 
     def _read_recent_snapshots(self, asset_id: str) -> list[dict[str, Any]]:
+        """Recent snapshots in CHRONOLOGICAL order (oldest first).
+
+        AssetStore.list_snapshots returns newest-first paths; the caller
+        contract throughout this module treats snapshots[-1] as the LATEST
+        (the learn gate gates on it), so the disk fallback must reverse.
+        """
+        import json
         out: list[dict[str, Any]] = []
-        for p in self.store.list_snapshots(asset_id, limit=12):
+        for p in self.store.list_snapshots(asset_id,
+                                           limit=self.config.learn_snapshot_limit):
             try:
-                import json
                 out.append(json.loads(p.read_text(encoding="utf-8")))
             except Exception:
                 continue
+        out.reverse()  # newest-first paths → oldest-first chronology
         return out
 
     def _prev_conclusion(self, asset_id: str) -> str:
-        # iterate reports dir newest; fall back to extracting from report.md for
-        # archives written before the conclusion was persisted into snapshot.json
+        """Latest verified report conclusion.
+
+        Archives whose numbers failed snapshot verification carry
+        ``numbers_verified: false`` — their conclusion (and their report.md
+        fallback, which would resurrect the same unverified text) is excluded
+        from learning so a hallucinated summary can never become knowledge.
+        """
+        import json
         files = sorted(self.store.reports_dir(asset_id).glob("*/snapshot.json"))
-        if not files:
-            return ""
-        try:
-            import json
-            doc = json.loads(files[-1].read_text(encoding="utf-8"))
+        for f in reversed(files):                      # newest first
+            try:
+                doc = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if doc.get("numbers_verified") is False:
+                continue                               # blocked conclusion
             conclusion = str(doc.get("conclusion", ""))[:500]
             if conclusion:
                 return conclusion
-        except Exception:
-            pass
-        try:
-            from ..report.generator import _extract_conclusion
-            report_md = files[-1].parent / "report.md"
-            if report_md.exists():
-                return _extract_conclusion(report_md.read_text(encoding="utf-8"))[:500]
-        except Exception:
-            pass
+            # legacy archive without the flag: fall back to report.md
+            try:
+                from ..report.generator import _extract_conclusion
+                report_md = f.parent / "report.md"
+                if report_md.exists():
+                    return _extract_conclusion(
+                        report_md.read_text(encoding="utf-8"))[:500]
+            except Exception:
+                pass
         return ""
+
+
+def _parse_iso(s: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 
 def _fmt_feedback(feedback: list[dict[str, Any]], limit: int = 10) -> str:
@@ -214,12 +309,4 @@ def _fmt_feedback(feedback: list[dict[str, Any]], limit: int = 10) -> str:
     lines = []
     for f in feedback[-limit:]:
         lines.append(f"- [{f.get('timestamp','?')}] {f.get('note','')}")
-    return "\n".join(lines)
-
-
-def _fmt_snapshot_summary(snapshots: list[dict[str, Any]], limit: int = 6) -> str:
-    lines = []
-    for s in snapshots[-limit:]:
-        lines.append(f"- {s.get('window_start','?')}~{s.get('window_end','?')} "
-                     f"level={s.get('overall_level')}: {s.get('headline','')}")
     return "\n".join(lines)

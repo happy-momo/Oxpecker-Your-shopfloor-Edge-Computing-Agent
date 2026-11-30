@@ -4,6 +4,38 @@
 
 ---
 
+## 0.8.0 — 2026-11-30（可信事实链：模型产物可验证、冲突知识可保守固化）
+
+本版本将“模型解释”收紧为可审计的信任链：确定性证据、学习产物校验、报告数字回验和读取门禁共同工作。后端测试 304 项全绿。
+
+### 学习可信链
+
+- 新增 `oxpecker/core/numeric_evidence.py`：统一数字提取、绝对/相对容差、百分比与符号等价匹配，以及快照证据集/提示证据块生成。
+- 新增 `oxpecker/learn/validator.py`：学习产物落盘前检查最短长度、`##` 结构、重复标题、尺寸膨胀、旧知识删除比例和不可追溯数字。
+- `Learner` 接入证据注入、确定性低可信前缀、反馈消费游标和学习产物校验；校验失败不覆盖 `MEMORY.md`，并以 `validation_failed` 入审计账本。
+- 磁盘快照回退按时间从旧到新排序，`snapshots[-1]` 始终表示最新窗口，修复冷启动门禁。
+- 未带可解析时间戳的历史反馈始终重注入，避免静默丢失操作员纠偏。
+
+### 保守知识冲突
+
+- `MemoryService.write()` 接收机器证据值；冲突账本支持 `off | flag | conservative`。
+- `conservative` 策略中，新 claim 只有数字能得到快照证据佐证时才可覆盖旧 claim，否则标记 `contested` 并排除检索。
+- claim ledger 采用原子重写，检索同时过滤 `contested`、`superseded` 和过期/陈旧 claim。
+
+### 报告与读取门禁
+
+- 新增 `oxpecker/report/verify.py`：报告数字与快照证据集确定性回验。
+- `report_number_check=stamp` 在归档结果中写入 `numbers_verified/conclusion_verified`；未通过结论不回流学习。
+- `report_number_check=strict` 拒绝归档未通过数字回验的报告；`off` 保留旧行为。
+- `read_gate=strict` 默认拒绝缺失、过期、offline、unknown、insufficient、planned_downtime 和低覆盖快照；`read_gate=off` 保留旧的新鲜度优先行为。
+
+### 配置与兼容
+
+- 新增学习证据深度、快照回退深度、验证阈值、报告回验和读门禁字段，枚举值加载时校验。
+- `config.sample.json` 默认启用严格读门禁、保守冲突策略、学习产物校验和报告数字回验。
+
+---
+
 ## 0.7.0 — 2026-11-26（回顾式评估环：让"越用越准"可度量）
 
 学习闭环的最后一环补齐：每日自动评估"当前知识库能否让回答更准"，产出准确率时间序列。设计文档 `docs/specs/2026-11-26-retrospective-eval-loop-design.md`。后端测试 221 → **254**。
