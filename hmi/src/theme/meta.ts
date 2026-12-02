@@ -19,6 +19,7 @@ export type AssetState =
   | 'offline'
   | 'stale'
   | 'planned_downtime'
+  | 'partial'
 export type TrustLevel = 'high' | 'medium' | 'low'
 export type AlertLevel = 'ok' | 'warn' | 'crit'
 
@@ -31,6 +32,9 @@ export const stateMeta: Record<AssetState, { color: string; label: string; glow?
   planned_downtime: { color: '#273043', label: '计划停机' }, // 不计告警
   insufficient:     { color: '#273043', label: '数据不足' },
   unknown:          { color: '#273043', label: '未知' },
+  // backend PARTIAL: data present but coverage below threshold — same dim
+  // tone as insufficient (it IS the insufficient family), never a fault color
+  partial:          { color: '#273043', label: '数据不足' },
 }
 
 export const levelMeta: Record<AlertLevel, { color: string; label: string }> = {

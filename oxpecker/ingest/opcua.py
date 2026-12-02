@@ -178,6 +178,17 @@ class OpcUaSource(DataSource):
             try:
                 client = await self._connect()
                 async with client:
+                    # Deadline-anchored cadence: sleep-until-the-next-deadline,
+                    # NOT sleep-after-read. A sleep-after-read loop has an
+                    # effective period of poll_interval_s + read latency; against
+                    # a device updating exactly every poll_interval_s that drift
+                    # accumulates (~1.5%) and silently skips one device update
+                    # per window — a permanent 59/60 coverage on a healthy
+                    # device. Anchoring the schedule to fixed deadlines makes
+                    # the average period exact; residual jitter reads an update
+                    # twice (same SourceTimestamp → deduped downstream) instead
+                    # of skipping one.
+                    next_at = asyncio.get_running_loop().time() + self._poll_interval_s
                     while not self._closed:
                         sample = await self._read_sample(client)
                         self._samples.append((
@@ -186,7 +197,15 @@ class OpcUaSource(DataSource):
                         ))
                         self._connected.set()
                         delay_s = 1.0
-                        await asyncio.sleep(self._poll_interval_s)
+                        now = asyncio.get_running_loop().time()
+                        sleep_for = next_at - now
+                        if sleep_for <= 0:
+                            # fell behind (slow read / pause): resynchronize
+                            # to the next full interval instead of bursting
+                            next_at = now + self._poll_interval_s
+                            sleep_for = self._poll_interval_s
+                        await asyncio.sleep(sleep_for)
+                        next_at += self._poll_interval_s
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

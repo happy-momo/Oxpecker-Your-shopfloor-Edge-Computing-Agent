@@ -94,6 +94,7 @@ def load_config(path: str | Path) -> AdviserConfig:
         "report_number_check": ("off", "stamp", "strict"),
         "read_gate": ("strict", "off"),
         "learn_gate": ("off", "soft", "strict"),
+        "window_assembly": ("legacy", "watermark"),
     }
     for field_name, allowed in _ENUM_FIELDS.items():
         v = raw.get(field_name, None)
@@ -121,6 +122,7 @@ def load_config(path: str | Path) -> AdviserConfig:
         assets=assets,
         sources=sources,
         monitor_interval_s=raw.get("monitor_interval_s", 60.0),
+        window_assembly=raw.get("window_assembly", "legacy"),
         deep_report_cron=raw.get("deep_report_cron", "0 6 * * *"),
         learn_cron=raw.get("learn_cron", "0 3 * * *"),
         eval_cron=raw.get("eval_cron", ""),

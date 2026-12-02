@@ -1,6 +1,7 @@
 {
   "workspace": "workspace",
   "monitor_interval_s": 30,
+  "window_assembly": "watermark",
   "deep_report_cron": "0 6 * * *",
   "learn_cron": "0 3 * * *",
   "eval_cron": "0 4 * * *",

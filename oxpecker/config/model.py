@@ -225,6 +225,15 @@ class AdviserConfig:
     sources: list[SourceSpec] = field(default_factory=list)
 
     monitor_interval_s: float = 60.0
+    # v0.8.1: how the scheduler turns periodic pulls into analysis windows.
+    # "legacy" (default) = pull the full [now-window_s, now) window every tick;
+    # behavior unchanged. "watermark" = pull only [last_pull_end, now) each tick
+    # and assemble the analysis window in the scheduler — for buffered
+    # connectors (MQTT / OPC UA) whose `pull` is a destructive drain, the legacy
+    # mode double-counts the overlap when interval < window_s (every overlapping
+    # sample is consumed by the first pull that covers it, halving coverage);
+    # the watermarked assembly hands every sample to exactly one window.
+    window_assembly: str = "legacy"
     deep_report_cron: str = "0 6 * * *"  # daily 6am deep report
     learn_cron: str = "0 3 * * *"        # daily 3am history learning
     # v0.7: retrospective evaluation loop (measures whether the learned

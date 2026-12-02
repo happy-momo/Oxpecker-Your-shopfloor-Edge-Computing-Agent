@@ -4,6 +4,28 @@
 
 ---
 
+## 0.8.1 — 2026-12-02（水位线排水与窗口装配：采样与刷新节奏不再互相吃掉覆盖率）
+
+根因：缓冲型连接器（MQTT/OPC UA）的 `pull` 是破坏性排水；legacy 模式每 tick 请求完整分析窗口，当 `monitor_interval_s < window_s` 时相邻窗口重叠，重叠样本被前一次拉取消费，覆盖率恒定不足。窗口端点秒截断、模拟器窗口重锚、OPC UA 轮询漂移三个暗 bug 叠加放大了该现象。后端测试 319 项全绿。
+
+### 水位线排水 + 窗口装配（`window_assembly` 配置，默认 `legacy` 不变）
+
+- 新增 `oxpecker/core/window_assembly.py`：`compute_pull_bounds`（每 tick 只拉 `[last_pull_end, now)`，不重叠不遗漏）+ `WindowBuffer`（有界缓冲，水位线用观察到的最大样本时间戳推进，`assemble` 半开区间装配 + 同时间戳去重）。排水区间与分析窗口彻底解耦：拉多少与用多少不再耦合，任何 `sample_freq_s`/`monitor_interval_s`/`window_s` 组合下每样本恰被消费一次。
+- `Supervisor._run_once_locked`：`window_assembly="watermark"` 时走水位线分支；pull 失败水位线不动，失败区间下 tick 自动重试（故障恢复无数据缺口）；`remove_source` 同步清缓冲。
+- 配置加载校验枚举 `window_assembly: legacy | watermark`（fail-fast，与 read_gate/learn_gate 同惯例）。
+
+### 三个叠加暗 bug 修复（`legacy` 模式同样受益）
+
+- Scheduler 窗口端点改全精度 isoformat：原 `timespec="seconds"` 秒截断丢截断带内最后样本。
+- Simulator 改 epoch 锚定格点网格 + ceil 格点计数：原按窗口起点重锚丢分数端点样本，floor 计数漏最新一格点。
+- OPC UA `_consume` 改 deadline-anchored 轮询节奏：原读后 sleep 使有效周期 = poll_interval + 读取耗时，累计漂移每窗口恒漏 1 拍；重读（同 SourceTimestamp 下游去重）优于漏读。
+
+### 实机验证
+
+- 真实 OPC UA 设备（1 Hz，`window_s=60`、`monitor_interval_s=30`，即采样周期两倍于刷新周期的原事故组合）：`cov=0.983 partial` → **`cov=1.0 healthy`**，不再依赖人工把 window_s 对齐到调度周期。
+
+---
+
 ## 0.8.0 — 2026-11-30（可信事实链：模型产物可验证、冲突知识可保守固化）
 
 本版本将“模型解释”收紧为可审计的信任链：确定性证据、学习产物校验、报告数字回验和读取门禁共同工作。后端测试 304 项全绿。
