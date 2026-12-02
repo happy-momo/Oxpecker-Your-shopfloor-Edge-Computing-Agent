@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">Oxpecker mark for dark backgrounds</title>
+  <desc id="desc">A light geometric rhino with a cyan measurement horn and rising data marks, representing deterministic industrial observation.</desc>
+  <path fill="#E9F2FC" d="M17 76l8-21 26-15 24 2 17 13 18 2 11 10-15 8-7 20h-9l-3-15-39 1-4 14h-9l-1-18-17-1z"/>
+  <path fill="#3BE0D8" d="M83 47l24-11-12 24z"/>
+  <path fill="#04070D" d="M32 59l17-12 4 14-14 8-12-2z"/>
+  <circle cx="84" cy="57" r="2.8" fill="#04070D"/>
+  <path d="M29 79h67" stroke="#04070D" stroke-linecap="square" stroke-width="4"/>
+  <path d="M57 77v-9m14 9V62m14 15V54" stroke="#3BE0D8" stroke-linecap="square" stroke-width="4"/>
+</svg>
