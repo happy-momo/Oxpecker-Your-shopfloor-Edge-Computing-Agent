@@ -1,18 +1,19 @@
 <div align="center">
 
-<img src="docs/oxpecker.svg" alt="Oxpecker" width="140"/>
+<img src="docs/oxpecker.svg" alt="Oxpecker mark" width="72"/>
+
+<img src="docs/readme-hero-en.svg" alt="Oxpecker engineering atlas — evidence before inference" width="100%"/>
 
 # Oxpecker
 
 **Measure with code. Explain with an LLM. Refuse when the data can't be trusted.**
 
-**啄牛鸟：先算清楚，再解释；数据不可信时，诚实拒绝。**
 *The shopfloor edge agent that watches your machines and explains what it sees.*
 
-[中文说明](docs/README.zh-CN.md) · [Architecture](#architecture) · [Quick Start](#quick-start) · [Screenshots](#system-screenshots) · [CLI](#cli-reference) · [Deployment](#deployment) · [Design notes](DESIGN.md)
+**啄牛鸟：先算清楚，再解释；数据不可信时，诚实拒绝。**
 
-<!-- Badge code (shields.io): see also the standalone copy-paste block in the release notes.
-     NOTE: the "tests" badge resolves once a GitHub Actions workflow named ci.yml exists. -->
+[中文说明](docs/README.zh-CN.md) · [Why Oxpecker](#why-oxpecker) · [Features](#features) · [Quick Start](#quick-start) · [Screenshots](#system-screenshots) · [Architecture](#architecture) · [Deployment](#deployment) · [Development](#development) · [Design notes](DESIGN.md)
+
 [![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -22,6 +23,10 @@
 [![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](deploy/README.md)
 
 </div>
+
+| **FACTS** | **TRUST** | **INTERPRETATION** | **OPERATIONS** |
+|---|---|---|---|
+| Deterministic NumPy snapshots | Freshness and quality gates | Bounded, task-routed LLM context | FastAPI · Vue 3 · CLI |
 
 > [!IMPORTANT]
 > Oxpecker is an **advisory and observability system, not a safety controller**. Keep PLC interlocks, protective trips, and site safety procedures independent, and validate outputs with qualified personnel.
@@ -145,7 +150,7 @@ choice, Oxpecker's performance story is structural and verifiable in code:
   the fact layer; bounded event bus and retention-capped snapshot storage are
   designed for fanless industrial PCs, not workstations.
 
-## ✨ Features
+## Features
 
 **Protocol & ingestion**
 
@@ -199,7 +204,7 @@ choice, Oxpecker's performance story is structural and verifiable in code:
 - Evaluate the full product surface offline: demo mode seeds a workspace and
   uses a mock gateway — no model account, no plant network.
 
-## 🚀 Quick Start
+## Quick Start
 
 Requirements: Python 3.11+. For interpretation tasks, configure an online
 model provider or [Ollama](https://ollama.com) with a local model. Collection
@@ -295,21 +300,21 @@ alerts, engineering Q&A, audit log, and settings. The SPA must be built first
 for this production-serving mode. Set a non-default `hmi_pin` and terminate
 TLS before exposing the service to a network; see [Deployment](#deployment).
 
-## 🖥 System screenshots
+## System screenshots
 
 These screenshots were captured from the seeded demo workspace. Device values
 and alerts are synthetic and are included to show the HMI layout, not to
 represent a live plant.
 
-| Fleet overview | Alert center |
+| **01 / FLEET OVERVIEW** | **02 / ALERT CENTER** |
 |---|---|
-| ![Oxpecker demo fleet overview](docs/screenshots/overview.png) | ![Oxpecker demo alert center](docs/screenshots/alerts.png) |
+| <img src="docs/screenshots/overview.png" alt="Oxpecker demo fleet overview" width="100%"> | <img src="docs/screenshots/alerts.png" alt="Oxpecker demo alert center" width="100%"> |
 
 The overview combines fleet state, data coverage, trends, and items needing
 operator attention. The alert center supports filtering and acknowledgement;
 acknowledgement notes are retained as operator feedback.
 
-## 📖 CLI Reference
+## CLI Reference
 
 All commands take the config path as the first argument:
 
@@ -326,7 +331,7 @@ All commands take the config path as the first argument:
 | `oxpecker serve config.json` | Supervisor loop (no HMI) |
 | `oxpecker web config.json [--demo]` | Supervisor + FastAPI HMI |
 
-## 🏗 Architecture
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -471,7 +476,7 @@ input as low-confidence rather than treating it as verified knowledge. When
 interpretation runs, the model receives a compact snapshot and bounded context,
 not the raw telemetry window.
 
-## ☁️ Deployment
+## Deployment
 
 **Docker Compose** (recommended for gateways/industrial PCs with a container
 runtime):
@@ -501,7 +506,7 @@ trusted operators. See the full [deployment and commissioning guide](deploy/READ
 for health checks, connector commissioning, TLS/SSE proxy settings, upgrades,
 and recovery.
 
-## 🧪 Development
+## Development
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
@@ -546,7 +551,7 @@ cd hmi && npm run dev
   cover the behavior with simulator/mock-gateway tests. See
   [`CONTRIBUTING.md`](CONTRIBUTING.md) for the architecture ground rules.
 
-## 🗺 Roadmap
+## Roadmap
 
 Oxpecker is an **idea-first MVP**: the architecture and trust-first contract
 are complete, and the following are next — not commitments or timelines:
@@ -556,7 +561,7 @@ are complete, and the following are next — not commitments or timelines:
 - Expanded evaluation datasets and interpretation-quality tracking
 - Authentication beyond the shared HMI PIN (per-user roles and audit identities)
 
-## 🤝 Contributing & Community
+## Contributing & Community
 
 - **Bug reports, reproduction cases, use cases, suggestions:** please open an
   issue first — see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
@@ -567,7 +572,7 @@ are complete, and the following are next — not commitments or timelines:
   (edge computing, industrial AI, LLM agents) with a one-line entry helps other
   builders discover the project — PRs welcome.
 
-## 📄 License
+## License
 
 MIT — see [LICENSE](LICENSE).
 

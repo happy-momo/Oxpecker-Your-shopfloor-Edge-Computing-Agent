@@ -1,25 +1,30 @@
 <div align="center">
 
-<img src="../docs/oxpecker.svg" alt="Oxpecker" width="140"/>
+<img src="oxpecker.svg" alt="Oxpecker 标志" width="72"/>
+
+<img src="readme-hero-zh-CN.svg" alt="Oxpecker 工程图谱——证据先于推理" width="100%"/>
 
 # Oxpecker 中文说明
 
 **先用代码测量，再让 LLM 解释；数据不可信时，诚实拒绝。**
 *Measure with code. Explain with an LLM. Refuse when the data can't be trusted.*
-车间边缘观测 Agent：守望你的设备，并解释它看到的一切。
+*车间边缘观测 Agent：守望你的设备，并解释它看到的一切。*
 
-[English](../README.md) · [架构](#技术架构) · [快速开始](#快速开始) · [系统截图](#系统截图) · [CLI](#cli-参考) · [部署](#部署) · [设计文档](../DESIGN.md)
+[English](../README.md) · [为什么是 Oxpecker](#为什么是-oxpecker) · [功能一览](#功能一览) · [快速开始](#快速开始) · [系统截图](#系统截图) · [技术架构](#技术架构) · [部署](#部署) · [开发](#开发) · [设计文档](../DESIGN.md)
 
 [![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
+[![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
 [![HMI](https://img.shields.io/badge/HMI-Vue%203-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](../hmi/)
 [![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](../deploy/README.md)
-[![Tests](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?label=tests&style=flat-square)](../../actions)
 
 </div>
+
+| **事实** | **可信度** | **模型解读** | **系统运维** |
+|---|---|---|---|
+| NumPy 确定性快照 | 数据新鲜度与质量门禁 | 有界上下文、按任务路由 | FastAPI · Vue 3 · CLI |
 
 > [!IMPORTANT]
 > Oxpecker 用于辅助分析与观测，**不是安全控制器**。请由专业人员验证结果，并保持 PLC 联锁、保护跳闸和现场安全规程独立有效。
@@ -118,7 +123,7 @@ Oxpecker 在边缘主机上按资产运行一个闭环：
 - **跑得动普通边缘硬件。** 纯 Python + numpy，事实层无需 GPU；有界事件总线、
   按保留上限归档的快照存储，为无风扇工控机设计。
 
-## ✨ 功能一览
+## 功能一览
 
 **协议与采集**
 
@@ -166,7 +171,7 @@ Oxpecker 在边缘主机上按资产运行一个闭环：
 - 离线评估完整产品面：演示模式预置工作区并使用模拟网关——无需模型账号，
   无需厂内网络。
 
-## 🚀 快速开始
+## 快速开始
 
 环境要求：Python 3.11+；只有需要 LLM 解读时才需要在线模型账号或本地
 [Ollama](https://ollama.com)。采集、确定性分析和离线演示不需要模型账号。
@@ -257,19 +262,19 @@ oxpecker web config.json --host 0.0.0.0 --port 8000
 网络开放前，必须配置非默认 `hmi_pin` 并在前置反向代理终止 TLS，详见
 [部署章节](#部署)。
 
-## 🖥 系统截图
+## 系统截图
 
 以下截图来自预置的离线演示工作区。设备数值和告警均为模拟数据，仅用于展示
 HMI 布局，不代表真实生产现场。
 
-| 设备总览 | 告警中心 |
+| **01 / 设备总览** | **02 / 告警中心** |
 |---|---|
-| ![Oxpecker 演示模式设备总览](screenshots/overview.png) | ![Oxpecker 演示模式告警中心](screenshots/alerts.png) |
+| <img src="screenshots/overview.png" alt="Oxpecker 演示模式设备总览" width="100%"> | <img src="screenshots/alerts.png" alt="Oxpecker 演示模式告警中心" width="100%"> |
 
 总览集中呈现设备状态、数据覆盖率、趋势与待处理事项；告警中心支持筛选和确认，
 确认备注会作为操作员反馈保留。
 
-## 📖 CLI 参考
+## CLI 参考
 
 所有命令的第一个参数都是配置文件路径：
 
@@ -286,7 +291,7 @@ HMI 布局，不代表真实生产现场。
 | `oxpecker serve config.json` | 调度循环（无 HMI） |
 | `oxpecker web config.json [--demo]` | 调度 + FastAPI HMI |
 
-## 🏗 技术架构
+## 技术架构
 
 ```mermaid
 flowchart LR
@@ -424,7 +429,7 @@ sequenceDiagram
 可信度信息；默认学习策略可以将低质量输入标注为低可信，而非当作已验证知识。
 执行解读时，模型收到压缩快照及受限上下文，而不是原始时序数据。
 
-## ☁️ 部署
+## 部署
 
 **Docker Compose**（有容器运行时的网关/工控机推荐）：
 
@@ -449,7 +454,7 @@ Compose 将 `deploy/data` 挂载到容器 `/data`，并把 `OXPECKER_WORKSPACE` 
 [部署与联调指南](../deploy/README.md)包含健康检查、连接器联调、TLS/SSE 代理、
 升级和恢复步骤。
 
-## 🧪 开发
+## 开发
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
@@ -490,7 +495,7 @@ cd hmi && npm run dev
 - **保持可审计性：** 拒绝和失败都记录原因；通过模拟器与 mock gateway 覆盖行为。
   详见 [`CONTRIBUTING.md`](../CONTRIBUTING.md) 的架构约束。
 
-## 🗺 路线图
+## 路线图
 
 Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完成。以下是
 接下来的方向——是计划，不是承诺，也不附带时间表：
@@ -500,7 +505,7 @@ Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完�
 - 扩大评估数据集并持续跟踪解读质量
 - HMI PIN 之外的认证模型（按用户角色、审计身份）
 
-## 🤝 参与贡献与社区
+## 参与贡献与社区
 
 - **缺陷报告、复现案例、使用场景与建议：** 请先提交 issue，流程见
   [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
@@ -510,7 +515,7 @@ Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完�
 - **觉得 Oxpecker 有用？** 向相关 Awesome 列表（边缘计算、工业 AI、LLM Agent）
   投递一行条目，能帮更多构建者发现本项目——欢迎 PR。
 
-## 📄 许可
+## 许可
 
 MIT —— 见 [LICENSE](../LICENSE)。
 
