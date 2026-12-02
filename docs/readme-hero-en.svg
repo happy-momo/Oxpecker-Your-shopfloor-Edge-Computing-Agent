@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">Oxpecker — Evidence before inference</title>
+  <desc id="desc">Industrial signals become deterministic facts, pass a trust gate, and reach a language model only as bounded context. Outcomes are recorded for audit.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#14243a" stroke-opacity=".055" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="360" fill="#fbfcfd"/>
+  <rect width="1200" height="360" fill="url(#grid)"/>
+  <rect x="22" y="22" width="1156" height="316" rx="4" fill="none" stroke="#14243a" stroke-opacity=".16"/>
+  <path d="M44 74H1156" stroke="#14243a" stroke-opacity=".26"/>
+  <text x="54" y="56" fill="#087d79" font-family="Courier New, monospace" font-size="12" font-weight="700" letter-spacing="2.2">INDUSTRIAL EDGE SYSTEMS / OPEN SOURCE</text>
+  <text x="1146" y="56" text-anchor="end" fill="#596575" font-family="Courier New, monospace" font-size="11" letter-spacing="1.2">PYTHON · FASTAPI · VUE 3</text>
+  <text x="54" y="157" fill="#111923" font-family="Arial, Helvetica, sans-serif" font-size="61" font-weight="800" letter-spacing="-3.5">EVIDENCE</text>
+  <text x="54" y="216" fill="#111923" font-family="Arial, Helvetica, sans-serif" font-size="61" font-weight="800" letter-spacing="-3.5">BEFORE INFERENCE.</text>
+  <text x="58" y="254" fill="#596575" font-family="Arial, Helvetica, sans-serif" font-size="16">Measured facts stay deterministic. Model interpretation stays bounded.</text>
+  <path d="M58 284H580" stroke="#193ca6" stroke-width="2"/>
+  <circle cx="58" cy="284" r="4" fill="#193ca6"/>
+  <text x="58" y="310" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700" letter-spacing="1.2">OBSERVE</text>
+  <text x="180" y="310" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700" letter-spacing="1.2">COMPUTE</text>
+  <text x="303" y="310" fill="#bd3b2b" font-family="Courier New, monospace" font-size="10" font-weight="700" letter-spacing="1.2">GATE</text>
+  <text x="400" y="310" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700" letter-spacing="1.2">INTERPRET</text>
+  <text x="525" y="310" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700" letter-spacing="1.2">AUDIT</text>
+  <g transform="translate(650 102)">
+    <path d="M0 39H468" stroke="#bbc5d0" stroke-width="2"/>
+    <path d="M100 39H123M218 39H241M336 39H359" stroke="#193ca6" stroke-width="2"/>
+    <path d="M117 33L123 39L117 45M235 33L241 39L235 45M353 33L359 39L353 45" fill="none" stroke="#193ca6" stroke-width="2"/>
+    <rect x="0" y="0" width="100" height="78" rx="4" fill="#fff" stroke="#bbc5d0"/>
+    <rect x="118" y="0" width="100" height="78" rx="4" fill="#fff" stroke="#bbc5d0"/>
+    <rect x="236" y="0" width="100" height="78" rx="4" fill="#fff7f5" stroke="#bd3b2b"/>
+    <rect x="354" y="0" width="114" height="78" rx="4" fill="#fff" stroke="#bbc5d0"/>
+    <text x="50" y="29" text-anchor="middle" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700">PLANT</text>
+    <text x="50" y="48" text-anchor="middle" fill="#596575" font-family="Arial, sans-serif" font-size="10">protocols</text>
+    <text x="168" y="29" text-anchor="middle" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700">NUMPY</text>
+    <text x="168" y="48" text-anchor="middle" fill="#596575" font-family="Arial, sans-serif" font-size="10">facts</text>
+    <text x="286" y="29" text-anchor="middle" fill="#bd3b2b" font-family="Courier New, monospace" font-size="10" font-weight="700">TRUST GATE</text>
+    <text x="286" y="48" text-anchor="middle" fill="#596575" font-family="Arial, sans-serif" font-size="10">freshness</text>
+    <text x="411" y="29" text-anchor="middle" fill="#193ca6" font-family="Courier New, monospace" font-size="10" font-weight="700">LLM / HMI</text>
+    <text x="411" y="48" text-anchor="middle" fill="#596575" font-family="Arial, sans-serif" font-size="10">bounded use</text>
+    <path d="M55 108V138H410V108" fill="none" stroke="#087d79" stroke-width="1.5"/>
+    <circle cx="55" cy="108" r="3" fill="#087d79"/>
+    <circle cx="410" cy="108" r="3" fill="#087d79"/>
+    <text x="232" y="160" text-anchor="middle" fill="#087d79" font-family="Courier New, monospace" font-size="10" font-weight="700" letter-spacing="1">SNAPSHOT · RUNLOG · FEEDBACK</text>
+    <text x="232" y="185" text-anchor="middle" fill="#596575" font-family="Arial, sans-serif" font-size="11">A traceable path from signal to operator action</text>
+  </g>
+</svg>
