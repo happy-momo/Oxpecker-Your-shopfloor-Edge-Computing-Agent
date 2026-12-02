@@ -101,7 +101,15 @@ def _seed_snapshot(ws: Path, asset_id: str, mean: float = 62.0) -> None:
     d = ws / "assets" / asset_id / "snapshots"
     d.mkdir(parents=True, exist_ok=True)
     safe = end.isoformat().replace(":", "-")
-    (d / f"{safe}.json").write_text(json.dumps(snap), encoding="utf-8")
+    p = d / f"{safe}.json"
+    # Windows clock granularity can return the same datetime for back-to-back
+    # now() calls, so the derived filename collides and silently overwrites the
+    # earlier seed — disambiguate exactly like AssetStore.save_snapshot does.
+    n = 0
+    while p.exists():
+        n += 1
+        p = d / f"{safe}-{n}.json"
+    p.write_text(json.dumps(snap), encoding="utf-8")
 
 
 class RecGateway:

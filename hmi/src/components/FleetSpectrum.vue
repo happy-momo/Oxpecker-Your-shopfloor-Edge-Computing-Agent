@@ -25,7 +25,7 @@ function stateOf(card: AssetCard): AssetState {
 
 /** dark-bg states (unknown family): label flips to a readable light gray */
 function isDimState(st: AssetState): boolean {
-  return st === 'planned_downtime' || st === 'insufficient' || st === 'unknown'
+  return st === 'planned_downtime' || st === 'insufficient' || st === 'unknown' || st === 'partial'
 }
 
 /**

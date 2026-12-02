@@ -1,6 +1,7 @@
 # Runtime data — regenerable from sources
 workspace/
 workspace-demo/
+workspace-dev/
 sessions/
 __pycache__/
 *.pyc
@@ -24,9 +25,13 @@ hmi/*.log
 *.swo
 Thumbs.db
 .DS_Store
+.venv/
 
 # HMI per-asset runtime sidecar produced by the alert loop
 workspace/**/alerts.jsonl
+
+# Local dev runtime (dev_server.py reads this; contains real device endpoints/PIN)
+config.dev.json
 
 # Keep the reference workspace knowledge-assets if you want them versioned;
 # remove the `workspace/` line above to track ASSET.md / MEMORY.md / reports.

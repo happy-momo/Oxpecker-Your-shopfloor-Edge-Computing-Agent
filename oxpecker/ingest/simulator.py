@@ -40,7 +40,12 @@ class SimulatorSource(DataSource):
         self._rng = random.Random(int(p.get("seed", 42)))
 
     def _ws(self, window_start: datetime, window_end: datetime) -> int:
-        return int((window_end.timestamp() - window_start.timestamp()) / self.sample_freq_s)
+        # grid-point count of a half-open window on the epoch-anchored lattice:
+        # #{k : ws <= k*dt < we} = ceil(we/dt) - ceil(ws/dt). A floor-based
+        # count silently misses the newest grid point whenever the window end
+        # carries a fractional part (every real tick does).
+        return int(math.ceil(window_end.timestamp() / self.sample_freq_s)) \
+            - int(math.ceil(window_start.timestamp() / self.sample_freq_s))
 
     async def pull(self, window_start: datetime, window_end: datetime) -> list[Sample]:
         # transport-level regimes short-circuit before any window math: "offline"
@@ -58,8 +63,15 @@ class SimulatorSource(DataSource):
         # real time (future-dated samples when interval < window, stale snapshots
         # when interval > window). Regime factors are pure functions of elapsed_h,
         # so re-anchoring is safe and each snapshot covers exactly its own window.
-        t = window_start.timestamp()
+        # The sample grid is a lattice anchored at the epoch (a steady device
+        # clock): point k sits at t = k * sample_freq_s, so ANY half-open window
+        # [ws, we) contains exactly floor(we/dt) - floor(ws/dt) grid points.
+        # Re-anchoring to arbitrary fractional starts (watermark pulls, manual
+        # reruns) can no longer shift and silently drop grid points between
+        # pulls — coverage stays exact under any pull cadence.
         dt = self.sample_freq_s
+        first_index = int(math.ceil(window_start.timestamp() / dt))
+        t = first_index * dt
         for _ in range(n):
             ts = datetime.fromtimestamp(t, tz=timezone.utc)
             elapsed_s = t - self._t0.timestamp()

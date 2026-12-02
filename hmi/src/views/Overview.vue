@@ -172,6 +172,7 @@ function ledgerNote(c: AssetCard): string {
   if (st === 'stale') return '数据过期 · 判定已冻结'
   if (st === 'offline') return '数据断连 · 判定已冻结'
   if (st === 'insufficient') return '数据不足 · 待积累样本'
+  if (st === 'partial') return '数据部分可用 · 覆盖率待达标'
   if (st === 'unknown') return '无数据 · 状态未知'
   return ''
 }

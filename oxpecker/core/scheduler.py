@@ -29,6 +29,7 @@ from ..analytics.gates import classify_snapshot_state, gate_snapshot_for_read, t
 from ..config.model import AdviserConfig, AssetSpec, AssetState, ModelRole, SourceSpec
 from ..core.asset_store import AssetStore
 from ..core.runlog import log_run_event
+from ..core.window_assembly import WindowBuffer, compute_pull_bounds
 from ..ingest import create_source
 from ..ingest.base import DataSource
 from ..llm.gateway import LLMGateway, LLMResult, ProviderUnavailable
@@ -67,6 +68,11 @@ class Supervisor:
     eval_engine: Any = None
     _sources: dict[str, DataSource] = field(default_factory=dict)
     _state: dict[str, ScheduleState] = field(default_factory=dict)
+    # v0.8.1 watermark mode: per-asset sample buffers + pull watermarks so
+    # each tick drains only [last_pull_end, now) and the analysis window is
+    # assembled in the scheduler (see core/window_assembly.py). Empty in
+    # legacy mode; bounded by window_s + slack on the buffer itself.
+    _buffers: dict[str, WindowBuffer] = field(default_factory=dict)
     # per-asset job mutex: a manual run-now/report/learn must not execute the
     # same window concurrently with a scheduler tick (two snapshots in one
     # window, double LLM spend, interleaved runlog). Locks are created lazily
@@ -78,6 +84,15 @@ class Supervisor:
         if lock is None:
             lock = self._asset_locks[asset_id] = asyncio.Lock()
         return lock
+
+    def _buffer_for(self, asset: AssetSpec) -> WindowBuffer:
+        buf = self._buffers.get(asset.asset_id)
+        if buf is None or buf.window_s != asset.window_s:
+            buf = self._buffers[asset.asset_id] = WindowBuffer(asset.window_s)
+        return buf
+
+    def _uses_watermark(self) -> bool:
+        return self.config.window_assembly == "watermark"
 
     async def start(self) -> None:
         await self.gateway.astart()
@@ -158,6 +173,9 @@ class Supervisor:
 
     async def remove_source(self, asset_id: str) -> str | None:
         previous = self._sources.pop(asset_id, None)
+        # drop the watermark buffer too — a re-added asset must not resume
+        # from a stale pull horizon as if the drain history still applied
+        self._buffers.pop(asset_id, None)
         if previous is not None:
             try:
                 await previous.aclose()
@@ -233,18 +251,35 @@ class Supervisor:
             return {"asset_id": asset.asset_id, "error": "no source"}
         regime = self.default_regime or self.config.analysis_regime  # N9
         now = _dt.datetime.now(_dt.timezone.utc)
-        start = now - _dt.timedelta(seconds=asset.window_s)
+        watermark = self._uses_watermark()
+        buf = self._buffer_for(asset) if watermark else None
+        if watermark:
+            pull_start, pull_end = compute_pull_bounds(
+                buf.last_pull_end, now, asset.window_s, mode="watermark")
+        else:
+            pull_start = now - _dt.timedelta(seconds=asset.window_s)
+            pull_end = now
         try:
-            samples = await src.pull(start, now)
+            samples: list[Any] = []
+            if pull_start < pull_end:
+                # zero-span tick (same-instant rerun): nothing new since the
+                # last drain — skip the pull instead of violating the
+                # connectors' positive-span contract, assemble from the buffer
+                samples = await src.pull(pull_start, pull_end)
         except Exception as exc:
             # treat a failed pull exactly like an empty window: archive the empty
             # snapshot and advance the state machine so persistent failures still
             # reach OFFLINE and leave an audit trail instead of vanishing silently.
+            # (watermark stays put — the failed span is retried on the next tick)
             return await self._archive_empty(asset, st, now, started,
                                        reason=f"pull failed: {exc}", kind="exception")
+        if watermark:
+            buf.extend(samples, now=now, pull_end=pull_end)
+            samples = buf.assemble(now - _dt.timedelta(seconds=asset.window_s), now)
         if not samples:
             return await self._archive_empty(asset, st, now, started,
                                        reason="empty_window", kind="no_data")
+        start = now - _dt.timedelta(seconds=asset.window_s)
         try:
             st.consecutive_empty = 0
             # numpy statistics can take real CPU time on large windows — run in
@@ -252,8 +287,12 @@ class Supervisor:
             # handlers) is not stalled mid-analysis
             snapshot = await asyncio.to_thread(
                 analyze, asset, samples, source=src.kind, regime=regime,
-                window_start=start.isoformat(timespec="seconds"),
-                window_end=now.isoformat(timespec="seconds"))
+                # full precision: a seconds-truncated window_end silently drops
+                # the last sample when it lands inside the truncated fraction
+                # (the clip is half-open [start, end) — the sanitizer is the
+                # only consumer, snapshot bounds come from the data itself)
+                window_start=start.isoformat(),
+                window_end=now.isoformat())
         except Exception as exc:
             # analysis must never escape run_once: in web mode the loop swallows
             # exceptions, which would drop the asset from monitoring with no
