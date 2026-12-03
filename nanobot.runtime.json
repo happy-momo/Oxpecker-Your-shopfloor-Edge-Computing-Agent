@@ -1,29 +1,35 @@
 {
+  "providers": {
+    "ollama": {
+      "apiBase": "http://127.0.0.1:11434/v1",
+      "apiKey": "ollama"
+    }
+  },
   "modelPresets": {
-    "primary": {
-      "provider": "anthropic",
-      "model": "anthropic/claude-opus-4-5"
-    },
     "ollama-qwen": {
       "provider": "ollama",
-      "model": "qwen2.5:7b",
-      "apiBase": "http://127.0.0.1:11434/v1"
+      "model": "qwen3.5:4b",
+      "max_tokens": 4096,
+      "temperature": 0.1
     },
     "ollama-small": {
       "provider": "ollama",
-      "model": "qwen2.5-coder:3b",
-      "apiBase": "http://127.0.0.1:11434/v1"
+      "model": "gemma4:latest",
+      "max_tokens": 2048,
+      "temperature": 0.1
     }
   },
   "agents": {
     "defaults": {
       "modelPreset": "ollama-qwen"
-    },
-    "tools": {
-      "shell": false,
-      "web": false,
-      "mcp": false
     }
+  },
+  "tools": {
+    "web": { "enable": false },
+    "exec": { "enable": false },
+    "file": { "enable": false },
+    "cli_apps": { "enable": false },
+    "my": { "enable": false }
   },
   "channels": {
     "websocket": {
