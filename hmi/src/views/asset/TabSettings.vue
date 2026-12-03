@@ -66,6 +66,53 @@ let seq = 0   // stale-response guard
 // rebuilt (not mutated) after a PATCH so band re-renders fire by reference.
 const specs = ref<MetricSpecMeta[]>([])
 
+// --------------------------------------------- threshold list: search + pager --
+// Many-metric assets (scan-configured, 50+) used to render EVERY band row at
+// once — a mile-long scroll the operator must page through blind. The list now
+// carries a search box (matches key + description, case-insensitive) and a
+// 10-rows-per-page pager. The row being edited always stays visible: filtering
+// resets the page to one that contains it (editing a row you can't see is
+// worse than a jump).
+const PAGE_SIZE = 10
+const search = ref('')
+const page = ref(0)
+
+/** filtered rows — key + description match, case-insensitive */
+const filteredSpecs = computed<MetricSpecMeta[]>(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return specs.value
+  return specs.value.filter((m) =>
+    m.key.toLowerCase().includes(q)
+    || (m.description || '').toLowerCase().includes(q))
+})
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredSpecs.value.length / PAGE_SIZE)))
+const pageRows = computed<MetricSpecMeta[]>(() =>
+  filteredSpecs.value.slice(page.value * PAGE_SIZE, (page.value + 1) * PAGE_SIZE))
+
+// page-bounds guard: shrinking result set (search typing, PATCH rebuild) must
+// not leave the pager pointing past the last page
+watch(pageCount, () => {
+  if (page.value >= pageCount.value) page.value = pageCount.value - 1
+})
+
+// typing a search jumps back to page 0 (new result set starts at its head);
+// if a row is mid-edit, land on the page containing it instead — the operator
+// never loses the editor under a filter change
+watch(search, () => {
+  const i = editKey.value
+    ? filteredSpecs.value.findIndex((m) => m.key === editKey.value)
+    : -1
+  page.value = i >= 0 ? Math.floor(i / PAGE_SIZE) : 0
+})
+
+// asset switch clears the search (rows belong to the old asset)
+watch(() => props.assetId, (v, o) => {
+  if (!v || v === o) return
+  search.value = ''
+  page.value = 0
+})
+
 const card = computed(() => rt.assetById(props.assetId))
 const displayName = computed(() => detail.value?.name || card.value?.name || props.assetId)
 
@@ -350,67 +397,119 @@ async function submitFeedback(): Promise<void> {
 
     <!-- ─── thresholds: band + inline editor per metric ──────────────────── -->
     <div class="ts-right">
-      <ObsPanel title="指标阈值" :meta="specs.length ? `${specs.length} 项` : undefined">
+      <ObsPanel
+        title="指标阈值"
+        :meta="specs.length !== filteredSpecs.length
+          ? `命中 ${filteredSpecs.length} / ${specs.length} 项`
+          : specs.length ? `${specs.length} 项` : undefined"
+      >
         <EmptyState
           v-if="!loading && !specs.length"
           label="无指标配置"
           hint="资产未定义 metrics，无从编辑阈值"
         />
-        <div v-else class="ts-metrics">
-          <div
-            v-for="m in specs"
-            :key="m.key"
-            class="ts-metric"
-            :class="{ 'ts-metric-open': editKey === m.key }"
-          >
-            <div class="ts-band-row">
-              <MetricBand
-                :metric="m"
-                :value="currentValue(m.key)"
-                :level="currentLevel(m.key)"
-              />
-              <button
-                type="button"
-                class="ts-edit-btn"
-                @click="editKey === m.key ? resetEdit() : openEdit(m)"
-              >
-                {{ editKey === m.key ? '收起' : '编辑' }}
-              </button>
-            </div>
+        <template v-else>
+          <!-- search + pager: many-metric assets (50+) previously rendered all
+               rows at once — a mile-long blind scroll. Search matches key +
+               description; 10 rows per page; the editing row stays visible. -->
+          <div class="ts-tools">
+            <input
+              v-model="search"
+              class="ts-search"
+              type="search"
+              inputmode="search"
+              aria-label="搜索指标"
+              :placeholder="`搜索 ${specs.length} 项指标（key / 描述）`"
+            >
+            <span v-if="search" class="ts-search-clear mono" role="button" tabindex="0"
+              aria-label="清除搜索"
+              @click="search = ''; page = 0"
+              @keydown.enter.prevent="search = ''; page = 0"
+            >✕</span>
+          </div>
 
-            <!-- inline editor (client validation, errors inline) -->
-            <div v-if="editKey === m.key" class="ts-editor">
-              <div class="ts-fields">
-                <label v-for="f in FIELDS" :key="f" class="ts-field">
-                  <span class="ts-field-label">{{ FIELD_LABEL[f] }}</span>
-                  <input
-                    v-model="editForm[f]"
-                    class="ts-input mono"
-                    type="number"
-                    step="any"
-                    inputmode="decimal"
-                    :aria-label="`${m.key} ${FIELD_LABEL[f]}`"
-                    :placeholder="'当前 ' + (typeof m[f] === 'number' ? m[f] : '未设')"
-                  >
-                  <span v-if="fieldError(f)" class="ts-err">{{ fieldError(f) }}</span>
-                </label>
-              </div>
-              <p class="ts-rule">
-                校验：留空保持当前值；warn 下限 ≤ 上限、crit 下限 ≤ 上限；严重与警告区间不得重叠。
-              </p>
-              <p v-if="formError" class="ts-err ts-err-form" role="alert">{{ formError }}</p>
-              <div class="ts-editor-foot">
-                <button type="button" class="ts-btn" @click="resetEdit">取消</button>
+          <EmptyState
+            v-if="!filteredSpecs.length"
+            label="无匹配指标"
+            :hint="`没有命中 “${search.trim()}” 的指标，试试更短的关键词`"
+          />
+
+          <div v-else class="ts-metrics">
+            <div
+              v-for="m in pageRows"
+              :key="m.key"
+              class="ts-metric"
+              :class="{ 'ts-metric-open': editKey === m.key }"
+            >
+              <div class="ts-band-row">
+                <MetricBand
+                  :metric="m"
+                  :value="currentValue(m.key)"
+                  :level="currentLevel(m.key)"
+                />
                 <button
                   type="button"
-                  class="ts-btn ts-btn-primary"
-                  :disabled="!canSubmit"
-                  @click="saveEdit"
-                >{{ saving ? '保存中…' : '保存' }}</button>
+                  class="ts-edit-btn"
+                  @click="editKey === m.key ? resetEdit() : openEdit(m)"
+                >
+                  {{ editKey === m.key ? '收起' : '编辑' }}
+                </button>
+              </div>
+
+              <!-- inline editor (client validation, errors inline) -->
+              <div v-if="editKey === m.key" class="ts-editor">
+                <div class="ts-fields">
+                  <label v-for="f in FIELDS" :key="f" class="ts-field">
+                    <span class="ts-field-label">{{ FIELD_LABEL[f] }}</span>
+                    <input
+                      v-model="editForm[f]"
+                      class="ts-input mono"
+                      type="number"
+                      step="any"
+                      inputmode="decimal"
+                      :aria-label="`${m.key} ${FIELD_LABEL[f]}`"
+                      :placeholder="'当前 ' + (typeof m[f] === 'number' ? m[f] : '未设')"
+                    >
+                    <span v-if="fieldError(f)" class="ts-err">{{ fieldError(f) }}</span>
+                  </label>
+                </div>
+                <p class="ts-rule">
+                  校验：留空保持当前值；warn 下限 ≤ 上限、crit 下限 ≤ 上限；严重与警告区间不得重叠。
+                </p>
+                <p v-if="formError" class="ts-err ts-err-form" role="alert">{{ formError }}</p>
+                <div class="ts-editor-foot">
+                  <button type="button" class="ts-btn" @click="resetEdit">取消</button>
+                  <button
+                    type="button"
+                    class="ts-btn ts-btn-primary"
+                    :disabled="!canSubmit"
+                    @click="saveEdit"
+                  >{{ saving ? '保存中…' : '保存' }}</button>
+                </div>
               </div>
             </div>
+
+            <!-- pager: 10 rows per page; hidden when one page fits all -->
+            <div v-if="pageCount > 1" class="ts-pager mono">
+              <span class="ts-pager-count">
+                第 {{ page + 1 }} / {{ pageCount }} 页 · 共 {{ filteredSpecs.length }} 项
+              </span>
+              <span class="ts-pager-spacer" />
+              <button
+                type="button"
+                class="ts-pager-btn"
+                :disabled="page <= 0"
+                @click="page--"
+              >上一页</button>
+              <button
+                type="button"
+                class="ts-pager-btn"
+                :disabled="page >= pageCount - 1"
+                @click="page++"
+              >下一页</button>
+            </div>
           </div>
-        </div>
+        </template>
       </ObsPanel>
     </div>
   </div>
@@ -468,8 +567,33 @@ async function submitFeedback(): Promise<void> {
 
 /* ── metrics + bands ── */
 .ts-metrics { display: flex; flex-direction: column; }
+
+/* search row: input + clear affordance; pager mirrors the 概览 pager's look
+   (count left, prev/next right) — same interaction language as TabLive */
+.ts-tools { position: relative; display: flex; align-items: center;
+  border-bottom: 1px solid var(--line); }
+.ts-search { flex: 1; background: none; border: none; color: var(--tx-hi);
+  font-size: 12px; padding: 9px 32px 9px 14px; min-height: 36px;
+  font-family: inherit; }
+.ts-search:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: -2px; }
+.ts-search::placeholder { color: var(--tx-dim); }
+.ts-search::-webkit-search-cancel-button { display: none; }   /* we render ✕ ourselves */
+.ts-search-clear { position: absolute; right: 12px; font-size: 11px;
+  color: var(--tx-dim); cursor: pointer; padding: 4px; }
+.ts-search-clear:hover { color: var(--tx-hi); }
+
+.ts-pager { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+  border-top: 1px solid var(--line); font-size: 10.5px; color: var(--tx-dim); }
+.ts-pager-count { letter-spacing: .04em; }
+.ts-pager-spacer { flex: 1; }
+.ts-pager-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
+  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 26px; letter-spacing: .04em; }
+.ts-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
+.ts-pager-btn:disabled { opacity: .45; cursor: default; }
+
 .ts-metric { padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.ts-metric:last-child { border-bottom: 0; }
+.ts-metric:last-of-type { border-bottom: 0; }
 .ts-metric-open { background: var(--bg2); }
 .ts-band-row { display: flex; align-items: flex-start; gap: 12px; }
 .ts-band-row > :first-child { flex: 1; min-width: 0; }

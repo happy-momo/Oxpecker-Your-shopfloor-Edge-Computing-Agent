@@ -34,4 +34,8 @@ workspace/**/alerts.jsonl
 config.dev.json
 
 # Keep the reference workspace knowledge-assets if you want them versioned;
-# remove the `workspace/` line above to track ASSET.md / MEMORY.md / reports.
+# remove the `workspace/` line above to track ASSET.md / MEMORY.md / reports
+
+# dev_server.py logs (redirected stdout/stderr when launched hidden)
+dev_server.stdout.log
+dev_server.stderr.log

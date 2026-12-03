@@ -563,3 +563,110 @@ def test_trust_chain_config_rejects_unknown_enum_values(tmp_path: Path) -> None:
         p.write_text(json.dumps({**base, field: bad}), encoding="utf-8")
         with pytest.raises(ValueError, match=field):
             load_config(p)
+
+
+def test_configuration_edit_roundtrip_preserves_connector_mappings(tmp_path: Path) -> None:
+    """GET /api/configuration is what the editor re-fills from: its params must
+    survive redaction, else saving an edited asset fails (OPC UA node_map /
+    Modbus register_map) or silently drops the mapping (MQTT field_map).
+    The regression: the redact allowlist only covered rest + simulator, so a
+    fetched opcua asset came back with params == {} and re-saving it was
+    rejected with "节点映射必须为每个已配置指标各指定一个 NodeId".
+    """
+    client, headers, _ = _client(tmp_path)
+
+    def _asset(kind: str, params: dict[str, Any], *, url: str, poll: float = 1.0,
+               extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "asset_id": f"asset-{kind}",
+            "name": f"Asset {kind}",
+            "kind": "machine",
+            "description": "",
+            "sample_freq_s": 1,
+            "window_s": 30,
+            "enabled": True,
+            "metrics": [{"key": "temp", "unit": "C", "min_samples": 1}],
+            "source": {
+                "kind": kind,
+                "url": url,
+                "poll_interval_s": poll,
+                "credential_id": "",
+                "params": params,
+            },
+            **(extra or {}),
+        }
+
+    opcua = _asset("opcua", {
+        "timeout_s": 5,
+        "security_mode": "none",
+        "node_map": {"temp": "ns=2;s=Pump.Temperature"},
+    }, url="opc.tcp://127.0.0.1:4840")
+    mqtt = _asset("mqtt", {
+        "timeout_s": 5, "qos": 1,
+        "timestamp_field": "ts", "response_path": "",
+        "field_map": {"temp": "payload.temp"},
+    }, url="mqtt://127.0.0.1:1883", poll=1.0,
+        extra={"metrics": [
+            {"key": "temp", "unit": "C", "min_samples": 1}],
+            "source": {
+                "kind": "mqtt", "url": "mqtt://127.0.0.1:1883",
+                "topic": "plant/line1", "poll_interval_s": 1.0,
+                "credential_id": "",
+                "params": {
+                    "timeout_s": 5, "qos": 1, "timestamp_field": "ts",
+                    "response_path": "", "field_map": {"temp": "payload.temp"},
+                },
+            }})
+    modbus = _asset("modbus", {
+        "timeout_s": 5, "unit_id": 1,
+        "register_map": {"temp": {
+            "area": "holding_registers", "address": 0, "type": "uint16",
+        }},
+    }, url="modbus://127.0.0.1:502")
+
+    for payload in (opcua, mqtt, modbus):
+        created = client.post("/api/assets", json=payload, headers=headers)
+        assert created.status_code == 200, created.text
+
+    configuration = client.get("/api/configuration", headers=headers).json()["data"]
+    by_id = {a["asset_id"]: a for a in configuration["assets"]}
+
+    # 1) the mapping params survive redaction in the view the editor re-fills from
+    assert by_id["asset-opcua"]["source"]["params"]["node_map"] == {
+        "temp": "ns=2;s=Pump.Temperature"}
+    assert by_id["asset-mqtt"]["source"]["params"]["field_map"] == {
+        "temp": "payload.temp"}
+    assert by_id["asset-modbus"]["source"]["params"]["register_map"] == {
+        "temp": {"area": "holding_registers", "address": 0, "type": "uint16"}}
+
+    # 2) the full edit round-trip: PUT back exactly what GET returned. Before
+    #    the fix the opcua payload had params == {} and this PUT failed with
+    #    "节点映射必须为每个已配置指标各指定一个 NodeId".
+    for asset_id in ("asset-opcua", "asset-mqtt", "asset-modbus"):
+        source_dict = by_id[asset_id]["source"]
+        replay = {
+            "asset_id": asset_id,
+            "name": by_id[asset_id]["name"],
+            "kind": by_id[asset_id]["kind"],
+            "description": by_id[asset_id]["description"],
+            "sample_freq_s": by_id[asset_id]["sample_freq_s"],
+            "window_s": by_id[asset_id]["window_s"],
+            "enabled": by_id[asset_id]["enabled"],
+            "metrics": by_id[asset_id]["metrics"],
+            "source": {
+                "kind": source_dict["kind"],
+                "url": source_dict["url"],
+                "topic": source_dict["topic"],
+                "poll_interval_s": source_dict["poll_interval_s"],
+                "credential_id": "",
+                "params": source_dict["params"],
+            },
+        }
+        resaved = client.put(
+            f"/api/assets/{asset_id}/configuration", json=replay, headers=headers)
+        assert resaved.status_code == 200, resaved.text
+
+    # 3) the on-disk config still carries the full mapping after the round-trip
+    state = client.app.state.edge
+    opcua_spec = next(s for s in state.config.sources if s.asset_id == "asset-opcua")
+    assert opcua_spec.params["node_map"] == {"temp": "ns=2;s=Pump.Temperature"}

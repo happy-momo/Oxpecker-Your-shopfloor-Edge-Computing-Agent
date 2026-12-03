@@ -41,6 +41,14 @@
 - **历史表横向滚动**：点位多时每指标一列撑破容器 → 容器 `overflow-x: auto`。
 - **术语悬浮说明（InfoTip）**：可信度/覆盖率/设备状态/指标等级/数据年龄/DATA-SCOPE 六个术语在出现处带问号图标，悬浮弹出权威解释；文案全部来自后端实现（gates.py trust_from_state / engine.py _compute_coverage 等，每条注明代码出处，见 hmi/src/theme/terms.ts），改代码必同步改文案。
 - **数据年龄修复**：资产页事实行的数据年龄把毫秒差当秒格式化（`rt.nowSec*1000 - t` 结果是 ms，却对着 60/3600/86400 秒阶梯判断），年龄被放大约 1000 倍——2 分钟新的数据显示为 “1d”。归一化回秒后修正；全项目 nowSec 用法已逐一核查（其余 5 处单位均正确）。
+- **连接器映射回显修复**：GET /api/configuration 的脱敏白名单只覆盖 REST 与 simulator，OPC UA node_map / Modbus register_map / MQTT field_map 被全部过滤——编辑时映射区为空，重存 OPC UA/Modbus 被拒（“每个指标需要一个 NodeId”），MQTT 则静默丢失映射。白名单改为按 kind 与后端校验对齐（schemas.py `_REDACT_ALLOWED_PARAMS`），顺带修复 backup.json 导出同样丢映射的问题；新增编辑往返回归测试。
+- **问答抽屉可固定（pin-to-dock）**：抽屉头部新增图钉按钮——固定后变非模态侧栏：无遮罩、ESC 不关闭、主内容自动让位 420px、跨路由保持，专为一遮罩挡图就无法“指着图问”的痛点；再点图钉或关闭恢复为抽屉。窗口窄于 900px 自动取消固定（小屏无空间）。会话线程存 pinia/localStorage，切换形态不丢。
+- **删除 /qa 孤儿路由**：全屏问答页从 UI 不可达（rail 的问答入口只开抽屉不导航），属死代码；删除 Qa.vue 与路由项，QaPanel 的 fullscreen prop 一并清理。旧书签落到 NotFound 面板。
+- **详情页 AI 解读卡增强**：只取报告首段 400 字的静态卡 → 结论 + 异常/建议首行（提取自报告 Anomalies & Detections / Recommendations 章节，截断 160 字悬停看全文）+ 时效（“x 分钟前”替代平面时间戳，超鲜度门禁后整卡变暗提示“这不是当前画面”）+ 两个出口：追问（带本资产上下文开问答抽屉）/ 查看报告（AssetDetail 新 provide gotoTab 跳报告 tab）。提取时去除 markdown 粗体标记。
+- **详情页活跃告警卡增强**：时间戳改为持续时长（“已持续 47m”，rt.nowSec 秒级驱动实时跳动）；卡顶新增触发指标行（当前 warn/crit 的指标 + 实时值，offline/stale 不编造原因）；>3 条折叠（“展开全部 N 条”）并附“全部确认”一键清尾（调后端 ack-all 端点）；确认中/失败态与单条确认同语义。
+- **批量确认不刷新 bug 修复（方案 B：确认路径统一走 store）**：全场确认/批量确认本页此前是裸 API 调用——后端 ledger 重写成功但 rt.alerts 从不更新，告警表、severity 计数 chips、台账徽标全部继续显示已确认的告警，直到整页刷新才消失；单条确认则走 rt.acknowledge 本地同步，两路径同语义不同实现。修复：store 新增 acknowledgeMany/acknowledgeFleet（API 成功后本地镜像置 acked + 重算台账徽标，subject 过滤词表与后端对齐含 crit→critical 归一）；AckDialog 与 TabLive 的全部确认路径改调 store action，任何消费者自动获得同步状态。新增 vitest 回归（14 项全绿）。
+- **设置页指标阈值搜索 + 分页**：多点位资产（扫描配置 50+）的阈值带全部平铺渲染，一屏只能滚动盲翻；改为搜索框（key/描述大小写不敏感匹配，命中计数显示在面板头）+ 每页 10 条分页（与实时页分页器同交互语言）。正在编辑的行不受翻页/筛选丢失：搜索时自动跳到包含编辑行的页；面板头显示 “命中 N / 总 M 项”；清空搜索一键归位。
+- **本地 LLM 测试链路打通（Ollama 实接）**：dev 环境此前 demo=true 装的是 MockGateway（从未调过真模型），且仓库两份配置有四处断点：config.dev.json providers 为空（gateway 直接 ProviderUnavailable）、缺 defaults.config_path（nanobot 找不到仓库的 runtime 配置，回退不存在的 ~/.nanobot/config.json）、nanobot.runtime.json 的 apiBase 写在 modelPreset 内是无效字段（nanobot 0.4.2 的 ModelPresetConfig 无此字段，静默吞掉）、预设模型 qwen2.5:7b/qwen2.5-coder:3b 本机不存在。修复：apiBase/apiKey 移入 providers.ollama、预设换成本机实有的 qwen3.5:4b（报告/学习 online 档）与 gemma4:latest（问答/点位建议 routine 档）、max_tokens 按思考型模型放宽（qwen3.5/gemma4 都是 thinking 模型，小额度会被推理链吃光导致正文为空）、工具开关移到顶层 tools 字段（原 agents.tools 位置无效，19 个工具全注册拉长每次请求的系统提示）减至 5 个。dev_server 由系统 Python 启动缺 uvicorn，改用 .venv 解释器并接管端口（旧 worker 残留需杀 spawn 子进程）。端到端实测：QA 23.1s（gemma4，真实快照上下文中文答复）+ 深度报告 36.6s（qwen3.5:4b，1257 tokens，DATA-SCOPE 头部 provider: ollama-qwen）。
 
 ### HMI 编辑器（ConfigurationManager）
 

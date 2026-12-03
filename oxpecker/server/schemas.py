@@ -16,6 +16,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi.responses import JSONResponse
 
+from ..config.model import SourceKind
+
 
 def envelope(ok: bool, data: Any = None, error: str | None = None, status: int = 200) -> JSONResponse:
     return JSONResponse({"ok": ok, "data": data, "error": error}, status_code=status)
@@ -62,9 +64,46 @@ def asset_to_dict(a: Any) -> dict[str, Any]:
     }
 
 
+# Per-kind params that survive GET /api/configuration / backup.json redaction.
+# Mirrors the authoritative allowlists enforced by
+# router_configuration._validate_asset (REST L248, MQTT L276, OPC UA L334,
+# simulator L374) and the Modbus register_map contract (set(register_map) ==
+# metric keys). None of these are secrets — credentials live in the vault and
+# are never echoed — they are mapping configuration the editor must re-fill
+# on edit; stripping them broke re-save (OPC UA / Modbus) or silently dropped
+# the mapping (MQTT).
+_REDACT_ALLOWED_PARAMS: dict[str, set[str]] = {
+    SourceKind.REST.value: {
+        "timeout_s", "start_param", "end_param", "timestamp_field",
+        "response_path", "field_map",
+    },
+    SourceKind.MQTT.value: {
+        "timeout_s", "qos", "timestamp_field", "response_path", "field_map",
+    },
+    SourceKind.OPCUA.value: {
+        "timeout_s", "node_map", "security_mode", "client_certificate",
+        "client_private_key", "server_certificate",
+    },
+    SourceKind.MODBUS.value: {
+        "timeout_s", "unit_id", "register_map",
+    },
+    SourceKind.SIMULATOR.value: {"regime", "sample_freq_s"},
+}
+
+
 def source_to_dict(source: Any, *, redact_secrets: bool = False,
                    include_credential_id: bool = True) -> dict[str, Any]:
-    """SourceSpec → JSON-safe form, optionally redacting URL and credential details."""
+    """SourceSpec → JSON-safe form, optionally redacting URL and credential details.
+
+    Redaction is for SECRET material only: URL query secrets and credentials
+    never leave this function. params are configuration data, so the filter
+    below is a per-kind allowlist that must mirror the backend's own param
+    validation (router_configuration._validate_asset). When a new connector
+    gains a param, extend BOTH places — an allowlist that lags behind the
+    validator silently strips mappings (node_map / register_map / field_map)
+    from GET /api/configuration, and the editor then refuses to re-save
+    ("每个指标需要一个 NodeId") or silently drops the mapping on MQTT.
+    """
     url = source.url
     params = dict(source.params)
     if redact_secrets:
@@ -82,11 +121,7 @@ def source_to_dict(source: Any, *, redact_secrets: bool = False,
             url = urlunsplit((parts.scheme, host, parts.path, urlencode(query), ""))
         except ValueError:
             url = ""
-        allowed_params = (
-            {"timeout_s", "start_param", "end_param", "timestamp_field",
-             "response_path", "field_map"}
-            if source.kind.value == "rest" else {"regime", "sample_freq_s"}
-        )
+        allowed_params = _REDACT_ALLOWED_PARAMS.get(source.kind.value, set())
         params = {key: value for key, value in params.items() if key in allowed_params}
     result = {
         "kind": source.kind.value,
