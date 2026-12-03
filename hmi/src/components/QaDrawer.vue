@@ -1,20 +1,36 @@
 <script setup lang="ts">
-// QaDrawer — the global right-side QA drawer (spec §4/§5.4, root fix A: it
+// QaDrawer — the global right-side QA surface (spec §4/§5.4, root fix A: it
 // carries the current asset context so QA never loses `?asset=` again).
-// Reka Dialog hosts it; 420px panel slides in from the right with a dimmed
-// backdrop (the one place backdrop-filter is allowed, spec §1.1).
 //
-// Task 4 owns the container only: the body is a placeholder until QaPanel
-// lands (Task 8) — the <slot> below is where it mounts.
+// Two forms share one QaPanel body:
+//  * modal drawer (default) — Reka Dialog, 420px panel slides in from the
+//    right with a dimmed backdrop (the one place backdrop-filter is allowed,
+//    spec §1.1). Focused Q&A, closes on ESC/outside.
+//  * pinned dock — the pin button (wide screens only, App.vue guards narrow)
+//    switches to a NON-modal fixed panel: no overlay, ESC does not close it,
+//    the shell's main content yields 420px (App.vue margin), and the panel
+//    survives route changes. Built for "ask while watching the chart" — the
+//    modal overlay hiding the very data you want to ask about was the pain.
+//    Switching forms re-mounts QaPanel: threads live in the pinia store
+//    (localStorage), only the input draft and the allow-stale toggle reset
+//    (a safe default) — acceptable for an explicit, rare action.
 import { DialogPortal, DialogRoot, DialogContent, DialogOverlay, DialogTitle,
   DialogDescription, DialogClose } from 'reka-ui'
-import { X } from '@lucide/vue'
+import { Pin, PinOff, X } from '@lucide/vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import QaPanel from './QaPanel.vue'
 
-const props = defineProps<{ open: boolean; assetId?: string }>()
+const props = withDefaults(defineProps<{
+  open: boolean
+  assetId?: string
+  /** dock mode: non-modal, no overlay, shell yields space, survives routes */
+  pinned?: boolean
+}>(), { pinned: false })
 
-const emit = defineEmits<{ (e: 'close'): void }>()
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'update:pinned', pinned: boolean): void
+}>()
 
 const EXIT_MS = 260
 const rendered = ref(props.open)
@@ -31,10 +47,45 @@ watch(() => props.open, (open) => {
 })
 
 onBeforeUnmount(() => window.clearTimeout(exitTimer))
+
+function togglePin(): void {
+  emit('update:pinned', !props.pinned)
+}
 </script>
 
 <template>
-  <DialogRoot :open="props.open" @update:open="(open: boolean) => { if (!open) emit('close') }">
+  <!-- ─── pinned dock: plain fixed panel, no dialog semantics ─────────────── -->
+  <aside
+    v-if="props.pinned && rendered"
+    class="qd-panel qd-dock"
+    aria-label="设备问答（已固定）"
+  >
+    <header class="qd-head">
+      <div class="qd-titles">
+        <span class="eyebrow">设备问答</span>
+        <span class="qd-title">{{ props.assetId || '选择资产' }}</span>
+        <span class="qd-desc">回答依据所选设备的数据；数据较旧时会提示你确认后再继续。</span>
+      </div>
+      <div class="qd-actions">
+        <button
+          type="button" class="qd-pin is-on" aria-label="取消固定，恢复为抽屉"
+          title="取消固定" @click="togglePin"
+        >
+          <PinOff :size="15" :stroke-width="1.5" />
+        </button>
+        <button type="button" class="qd-x" aria-label="关闭问答面板" @click="emit('close')">
+          <X :size="16" :stroke-width="1.5" />
+        </button>
+      </div>
+    </header>
+
+    <div class="qd-body">
+      <QaPanel :asset-id="props.assetId" />
+    </div>
+  </aside>
+
+  <!-- ─── modal drawer (default): Reka Dialog ─────────────────────────────── -->
+  <DialogRoot v-else :open="props.open" @update:open="(open: boolean) => { if (!open) emit('close') }">
     <DialogPortal v-if="rendered">
       <DialogOverlay class="qd-ov" />
       <DialogContent
@@ -52,9 +103,17 @@ onBeforeUnmount(() => window.clearTimeout(exitTimer))
               回答依据所选设备的数据；数据较旧时会提示你确认后再继续。
             </DialogDescription>
           </div>
-          <DialogClose class="qd-x" aria-label="关闭问答抽屉">
-            <X :size="16" :stroke-width="1.5" />
-          </DialogClose>
+          <div class="qd-actions">
+            <button
+              type="button" class="qd-pin" aria-label="固定问答面板"
+              title="固定到侧边（一边看图一边问）" @click="togglePin"
+            >
+              <Pin :size="15" :stroke-width="1.5" />
+            </button>
+            <DialogClose class="qd-x" aria-label="关闭问答抽屉">
+              <X :size="16" :stroke-width="1.5" />
+            </DialogClose>
+          </div>
         </header>
 
         <div class="qd-body">
@@ -90,16 +149,15 @@ onBeforeUnmount(() => window.clearTimeout(exitTimer))
   font-family: var(--font-mono); letter-spacing: 0.5px; }
 .qd-desc { font-size: 11px; color: var(--tx-dim); }
 
-.qd-x { flex-shrink: 0; width: 30px; height: 30px; display: inline-flex;
+.qd-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.qd-pin, .qd-x { width: 30px; height: 30px; display: inline-flex;
   align-items: center; justify-content: center; border: 1px solid var(--line);
   border-radius: var(--r-s); background: transparent; color: var(--tx-dim);
   cursor: pointer; padding: 0; }
-.qd-x:hover { background: var(--bg2); color: var(--tx-hi); }
+.qd-pin:hover, .qd-x:hover { background: var(--bg2); color: var(--tx-hi); }
+.qd-pin.is-on { color: var(--cyan, #35c9dd); border-color: var(--line-2); }
 
 .qd-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 14px; }
-.qd-empty { display: flex; flex-direction: column; gap: 6px; align-items: center;
-  padding: 40px 12px; text-align: center; }
-.qd-empty-hint { font-size: 11px; color: var(--tx-dim); }
 </style>
 
 <style>

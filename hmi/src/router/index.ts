@@ -8,6 +8,11 @@ import type { RouteLocationGeneric, RouteRecordRaw } from 'vue-router'
 // dying in a router-warning void: it renders NotFound (blank panel) so a
 // bookmarked old URL at least paints the shell.
 //
+// QA has NO route: the rail's 问答 entry opens the global drawer (AppRail
+// emits open-qa, never navigates) — a pin button on the drawer docks it as a
+// non-modal side panel for ask-while-watching. A separate fullscreen /qa view
+// was unreachable dead code and has been removed.
+//
 // Every view is a lazy import. The view FILES exist as minimal placeholders
 // (Task 4 step 1: 占位视图先建 views/*.vue 最小骨架逐个 Task 填充) — later
 // tasks fill them in (Overview T5, AssetDetail T6/T7, Qa T8, Alerts T9,
@@ -55,12 +60,9 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../views/Alerts.vue'),
     meta: { title: '告警中心' },
   },
-  {
-    path: '/qa',
-    name: 'qa',
-    component: () => import('../views/Qa.vue'),
-    meta: { title: '问答' },
-  },
+  // /qa (fullscreen Qa.vue) removed 0.8.2: it was unreachable from the UI
+  // (the rail opens the drawer instead) — the catchall renders NotFound for
+  // any stale bookmark.
   {
     path: '/audit',
     name: 'audit',
