@@ -4,6 +4,7 @@
 
 import { defineStore } from 'pinia'
 import { api, connectSSE, setToken, UnauthorizedError, SSEStatus } from '../api/http'
+import { ackAllAsset, ackAllFleet } from '../api'
 
 export interface MetricLive {
   key: string
@@ -442,6 +443,60 @@ export const useRuntime = defineStore('runtime', {
         a.acked_at = Math.floor(Date.now() / 1000)
         if (note) (a as any).ack_note = note
       }
+    },
+    /** mirror the backend's bulk-ack semantics locally: mark every unacked
+     * row of the given assets (subject-filtered, backend-normalized) as
+     * acked. Bulk acks used to be a bare api call — the server ledger was
+     * rewritten but this store never updated, so the table kept showing
+     * acknowledged rows until a full page refresh (severity chips and
+     * per-asset badges too, they all read rt.alerts). */
+    _mirrorBulkAck(assetIds: string[], subject: string | null, note: string): number {
+      const ids = new Set(assetIds)
+      const now = Math.floor(Date.now() / 1000)
+      let n = 0
+      for (const a of this.alerts) {
+        if (a.acked || !ids.has(a.asset_id)) continue
+        // same subject vocabulary as the backend filter (alerts.py
+        // acknowledge_many matches r['subject']); the alert row may carry
+        // 'crit' where stateMeta uses 'critical' — normalize before comparing
+        if (subject) {
+          const s = a.subject || a.state || ''
+          if ((s === 'crit' ? 'critical' : s) !== subject) continue
+        }
+        a.acked = true
+        a.acked_at = now
+        if (note) (a as any).ack_note = note
+        n += 1
+      }
+      // per-asset badge mirrors the getters' source (alertCountFor), so the
+      // ledger rows update the same instant the table does
+      for (const c of this.overviewCards) {
+        if (ids.has(c.asset_id)) {
+          c.runtime.alerts = this.alerts
+            .filter((a) => !a.acked && a.asset_id === c.asset_id).length
+        }
+      }
+      return n
+    },
+    /** bulk-ack selected assets (per-asset ack-all endpoint). Returns the
+     * mirrored count — UI toasts can use it without a refetch. */
+    async acknowledgeMany(assetIds: string[], subject: string | null = null, note = ''): Promise<number> {
+      let total = 0
+      for (const id of assetIds) {
+        const r = await ackAllAsset(id, subject, note)
+        total += r?.acked ?? 0
+      }
+      this._mirrorBulkAck(assetIds, subject, note)
+      return total
+    },
+    /** fleet-wide bulk-ack (fleet ack-all endpoint). Mirrors locally like
+     * acknowledgeMany — every consumer (Alerts page, drawer, future ones)
+     * gets the same instant state sync the single-ack path always had. */
+    async acknowledgeFleet(subject: string | null = null, note = ''): Promise<number> {
+      const r = await ackAllFleet(note, subject)
+      const assetIds = this.overviewCards.map((c) => c.asset_id)
+      this._mirrorBulkAck(assetIds, subject, note)
+      return r?.acked ?? 0
     },
     async sendFeedback(asset_id: string, note: string) {
       await api.post(`/api/assets/${asset_id}/feedback`, { note })
