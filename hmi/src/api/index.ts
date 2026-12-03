@@ -147,6 +147,65 @@ export const deleteConnectorCredentials = (id: string) =>
 export const testConnector = (config: AssetConfigurationInput) =>
   api.post<ConnectorTestResult>('/api/connectors/test', config)
 
+// ---- point discovery (auto-scan + LLM suggestions) ---- //
+
+/** One discovered point from a protocol scan (OPC UA browse / Modbus probe /
+ *  MQTT wildcard observe). ref is the native identifier used in the
+ *  node_map / register_map / field_map when the operator confirms a mapping. */
+export interface DiscoveredPoint {
+  ref: string
+  path: string
+  value_type: string
+  current_value: unknown
+  writable_hint?: boolean
+  evidence?: Record<string, unknown>
+}
+
+export interface ScanInput {
+  kind: 'opcua' | 'modbus' | 'mqtt'
+  url: string
+  topic?: string
+  params?: Record<string, unknown>
+  credential_id?: string
+  max_points?: number
+  observe_s?: number
+  modbus_ranges?: Array<{ area: string; start: number; count: number }>
+}
+
+export interface ScanResult {
+  kind: string
+  points: DiscoveredPoint[]
+  found_n: number
+  scanned_at: number
+}
+
+export interface MappingSuggestion {
+  ref: string
+  metric_key: string
+  unit: string
+  description: string
+  confidence: number
+  reason: string
+}
+
+export interface SuggestionSet {
+  suggestions: MappingSuggestion[]
+  dropped: number
+  error: string | null
+}
+
+/** Start a background point scan → task token (watch /stream/task/{token}). */
+export const scanConnector = (input: ScanInput) =>
+  api.post<{ token: string; queued: boolean }>('/api/connectors/scan', input)
+
+/** Fetch a completed scan result (cached 10 min server-side). */
+export const fetchScanResult = (token: string) =>
+  api.get<ScanResult>(`/api/connectors/scan/${encodeURIComponent(token)}`)
+
+/** LLM mapping suggestions for a scan (fail-closed validated server-side). */
+export const suggestMetricMappings = (token: string, intent: string) =>
+  api.post<SuggestionSet>('/api/connectors/suggest', { token, intent })
+
 /** Full asset record + asset_md + downtime_windows + source_kind. */
 export const fetchAsset = (id: string) => api.get<any>(`/api/assets/${id}`)
 

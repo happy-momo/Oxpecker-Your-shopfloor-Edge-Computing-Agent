@@ -1,0 +1,248 @@
+"""Point discovery + LLM mapping suggestion APIs.
+
+Three-phase flow for connector auto-configuration:
+
+1. ``POST /api/connectors/scan`` — background scan (OPC UA browse / Modbus
+   range probe / MQTT wildcard observe), returns a task token immediately;
+   progress phases flow on the existing ``/stream/task/{token}`` SSE and the
+   result is cached in memory (bounded, TTL) for retrieval.
+2. ``GET /api/connectors/scan/{token}`` — fetch the discovered points.
+3. ``POST /api/connectors/suggest`` — LLM mapping suggestions for a scan
+   result (fail-closed validated; never written to configuration directly).
+
+Scans never mutate configuration: the operator confirms mappings in the HMI
+and saves through the existing PUT/POST asset endpoints.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Request
+from loguru import logger
+from pydantic import BaseModel, Field
+
+from ..config.model import ModelRole
+from ..core.bus import KIND_TASK
+from ..core.runlog import log_run_event
+from ..ingest.discovery import (
+    DEFAULT_MAX_POINTS,
+    HARD_MAX_POINTS,
+    scan_modbus,
+    scan_mqtt,
+    scan_opcua,
+)
+from ..llm.discovery_suggest import suggest_metric_mappings
+from .schemas import fail, ok
+
+router = APIRouter(prefix="/api", tags=["discovery"])
+
+_SCAN_CACHE_LIMIT = 32
+_SCAN_TTL_S = 600.0
+_SCAN_TIMEOUT_S = 120.0
+_SUGGEST_MAX_POINTS = 5000
+
+
+class ScanInput(BaseModel):
+    kind: str
+    url: str = ""
+    topic: str = ""
+    params: dict[str, Any] = Field(default_factory=dict)
+    credential_id: str = ""
+    max_points: int = DEFAULT_MAX_POINTS
+    observe_s: float = 10.0
+    modbus_ranges: list[dict[str, Any]] | None = None
+
+
+class SuggestInput(BaseModel):
+    token: str = ""
+    intent: str = ""
+    points: list[dict[str, Any]] | None = None
+
+
+class _ScanStore:
+    """Bounded TTL cache of scan results keyed by task token."""
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def put(self, token: str, payload: dict[str, Any]) -> None:
+        self._prune()
+        self._entries[token] = (time.monotonic(), payload)
+        while len(self._entries) > _SCAN_CACHE_LIMIT:
+            oldest = min(self._entries, key=lambda k: self._entries[k][0])
+            del self._entries[oldest]
+
+    def get(self, token: str) -> dict[str, Any] | None:
+        self._prune()
+        entry = self._entries.get(token)
+        if entry is None:
+            return None
+        return entry[1]
+
+    def _prune(self) -> None:
+        now = time.monotonic()
+        stale = [key for key, (stamp, _) in self._entries.items()
+                 if now - stamp > _SCAN_TTL_S]
+        for key in stale:
+            del self._entries[key]
+
+
+def _scan_store(state: Any) -> _ScanStore:
+    store = getattr(state, "scan_results", None)
+    if not isinstance(store, _ScanStore):
+        store = _ScanStore()
+        state.scan_results = store
+    return store
+
+
+async def _state(request: Request) -> Any:
+    return request.app.state.edge
+
+
+async def _publish_phase(state: Any, token: str, phase: str,
+                         kind: str, **extra: Any) -> None:
+    try:
+        await state.bus.publish(
+            KIND_TASK, "",
+            payload={"token": token, "kind": kind, "phase": phase, **extra},
+        )
+    except Exception:  # noqa: BLE001 — progress is best-effort
+        pass
+
+
+async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
+    started = time.time()
+    kind = body.kind
+    try:
+        credentials: dict[str, str] = {}
+        if body.credential_id:
+            credentials = state.credential_vault.get(body.credential_id) or {}
+        await _publish_phase(state, token, "scanning", "scan")
+        if kind == "opcua":
+            points = await scan_opcua(
+                body.url, body.params, credentials,
+                max_points=body.max_points, timeout_s=_scan_timeout(body),
+            )
+        elif kind == "modbus":
+            points = await scan_modbus(
+                body.url, _modbus_unit_id(body), _modbus_ranges(body),
+                timeout_s=_scan_timeout(body), max_points=body.max_points,
+            )
+        elif kind == "mqtt":
+            points = await scan_mqtt(
+                body.url, body.topic, body.observe_s, credentials,
+                timeout_s=_scan_timeout(body), max_points=body.max_points,
+            )
+        else:
+            raise ValueError(f"协议 {kind} 暂不支持扫描")
+        payload = {
+            "kind": kind,
+            "points": [point.to_dict() for point in points],
+            "found_n": len(points),
+            "scanned_at": time.time(),
+        }
+        _scan_store(state).put(token, payload)
+        await _publish_phase(
+            state, token, "done", "scan", found_n=len(points))
+        _audit(state, kind, "ok", started, found_n=len(points))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — surfaced to the task stream
+        await _publish_phase(
+            state, token, "failed", "scan",
+            error=f"扫描失败：{type(exc).__name__}: {exc}"[:300],
+        )
+        _audit(state, kind, "failed", started, reason=str(exc)[:200])
+
+
+def _scan_timeout(body: ScanInput) -> float:
+    return float(body.params.get("timeout_s", 10))
+
+
+def _modbus_unit_id(body: ScanInput) -> int:
+    unit_id = body.params.get("unit_id", 1)
+    if isinstance(unit_id, bool) or not isinstance(unit_id, int) \
+            or not 0 <= unit_id <= 255:
+        raise ValueError("Modbus Unit ID 须在 0 到 255 之间")
+    return unit_id
+
+
+def _modbus_ranges(body: ScanInput) -> list[dict[str, Any]]:
+    if body.modbus_ranges is None:
+        return [{"area": "holding_registers", "start": 0,
+                 "count": 125}]
+    return body.modbus_ranges
+
+
+def _audit(state: Any, kind: str, outcome: str, started: float,
+           *, found_n: int | None = None, reason: str = "") -> None:
+    try:
+        detail = ""
+        if found_n is not None:
+            detail = f"found={found_n}"
+        log_run_event(
+            state.store, "connectors", "scan", outcome, reason=reason,
+            actor="hmi", elapsed_s=round(time.time() - started, 3),
+            detail=detail, connector_kind=kind,
+        )
+    except Exception:  # noqa: BLE001 — audit is best-effort
+        logger.warning("scan audit write failed for {k}", k=kind)
+
+
+@router.post("/connectors/scan")
+async def start_scan(request: Request, body: ScanInput,
+                     background: BackgroundTasks) -> Any:
+    state = await _state(request)
+    if body.kind not in ("opcua", "modbus", "mqtt"):
+        return fail(f"协议 {body.kind} 暂不支持扫描", status=400)
+    if isinstance(body.max_points, bool) or body.max_points < 1 \
+            or body.max_points > HARD_MAX_POINTS:
+        return fail(f"点位上限须在 1 到 {HARD_MAX_POINTS} 之间", status=400)
+    if not body.url.strip():
+        return fail("连接地址不能为空", status=400)
+    if body.credential_id and not body.credential_id.strip():
+        return fail("凭据标识无效", status=400)
+    token = uuid.uuid4().hex
+    background.add_task(_run_scan, state, token, body)
+    await state.bus.publish(
+        KIND_TASK, "",
+        payload={"token": token, "kind": "scan", "phase": "queued"},
+    )
+    return ok(data={"token": token, "queued": True})
+
+
+@router.get("/connectors/scan/{token}")
+async def get_scan(request: Request, token: str) -> Any:
+    state = await _state(request)
+    payload = _scan_store(state).get(token)
+    if payload is None:
+        return fail("扫描结果不存在或已过期（10 分钟）", status=404)
+    return ok(data=payload)
+
+
+@router.post("/connectors/suggest")
+async def suggest(request: Request, body: SuggestInput) -> Any:
+    state = await _state(request)
+    intent = (body.intent or "").strip()
+    if not intent:
+        return fail("请先用一句话描述设备（例如：这是 2 号窑炉的主电机）", status=400)
+    points: list[Any] | None = body.points
+    kind = ""
+    if body.token:
+        scan = _scan_store(state).get(body.token)
+        if scan is None:
+            return fail("扫描结果不存在或已过期，请重新扫描", status=404)
+        kind = scan.get("kind", "")
+        points = scan.get("points") or []
+    if points is None:
+        return fail("请提供扫描令牌或点位列表", status=400)
+    if len(points) > _SUGGEST_MAX_POINTS:
+        return fail(f"点位数量超过建议上限（{_SUGGEST_MAX_POINTS}）", status=400)
+    from ..config.model import ModelRole
+    result = await suggest_metric_mappings(
+        kind, points, intent, state.gateway, role=ModelRole.ROUTINE)
+    return ok(data=result)

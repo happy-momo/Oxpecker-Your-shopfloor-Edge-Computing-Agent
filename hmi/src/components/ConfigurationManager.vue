@@ -9,6 +9,7 @@ import {
 } from '../api'
 import { toast } from '../stores/toast'
 import ObsPanel from './ObsPanel.vue'
+import SourceScan, { type ConfirmedMapping } from './SourceScan.vue'
 
 interface MetricForm {
   key: string
@@ -89,6 +90,47 @@ const form = reactive<EditorForm>({
   opcua_private_key_password: '', credential_id: '',
 })
 const metrics = ref<MetricForm[]>([])
+
+// ---- metrics editor: collapsible cards + paging (a scan can apply dozens) ----
+const METRIC_PAGE_SIZE = 6
+const expandedMetrics = ref<Set<number>>(new Set())
+const metricPage = ref(0)
+
+const metricPageCount = computed(() =>
+  Math.max(1, Math.ceil(metrics.value.length / METRIC_PAGE_SIZE)))
+const metricPageRows = computed(() =>
+  metrics.value.slice(metricPage.value * METRIC_PAGE_SIZE,
+    (metricPage.value + 1) * METRIC_PAGE_SIZE))
+/** first metric index on the current page (stable row identity across pages) */
+const metricPageBase = computed(() => metricPage.value * METRIC_PAGE_SIZE)
+
+function toggleMetric(index: number): void {
+  const next = new Set(expandedMetrics.value)
+  if (next.has(index)) next.delete(index)
+  else next.add(index)
+  expandedMetrics.value = next
+}
+
+function removeMetric(index: number): void {
+  metrics.value.splice(index, 1)
+  expandedMetrics.value = new Set(
+    [...expandedMetrics.value].filter((i) => i !== index))
+  if (metricPage.value >= metricPageCount.value) {
+    metricPage.value = metricPageCount.value - 1
+  }
+}
+
+function addMetric(): void {
+  metrics.value.push(blankMetric())
+  metricPage.value = Math.floor((metrics.value.length - 1) / METRIC_PAGE_SIZE)
+  expandedMetrics.value = new Set([...expandedMetrics.value, metrics.value.length - 1])
+}
+
+watch(() => metrics.value.length, () => {
+  if (metricPage.value >= metricPageCount.value) {
+    metricPage.value = metricPageCount.value - 1
+  }
+})
 
 const assets = computed(() => view.value?.assets || [])
 const credentialStoreReady = computed(() => view.value?.credential_store_available ?? false)
@@ -204,6 +246,8 @@ function resetForm(): void {
     opcua_private_key_password: '', credential_id: '',
   })
   metrics.value = [blankMetric()]
+  expandedMetrics.value = new Set()
+  metricPage.value = 0
   formError.value = ''
   testResult.value = null
   pendingCredentialId.value = ''
@@ -358,6 +402,18 @@ function buildConfig(): AssetConfigurationInput {
     } else if (form.connector === 'opcua') {
       params.security_mode = form.opcua_security_mode
       params.node_map = parseFieldMap()
+      // mirror of the backend `set(node_map) != keys` contract, but with an
+      // actionable diff instead of a generic rejection
+      const nodeMap = params.node_map as Record<string, string>
+      const metricKeys = new Set(metrics.value.map((m) => m.key.trim()).filter(Boolean))
+      const missing = [...metricKeys].filter((k) => !nodeMap[k])
+      const extra = Object.keys(nodeMap).filter((k) => !metricKeys.has(k))
+      if (missing.length) {
+        throw new Error(`以下指标没有节点映射，请在“节点映射”中补一行 key=NodeId：${missing.join('、')}`)
+      }
+      if (extra.length) {
+        throw new Error(`节点映射中这些键不在指标列表里（请改键名或移除对应行）：${extra.join('、')}`)
+      }
       if (form.opcua_security_mode !== 'none') {
         params.client_certificate = form.opcua_client_certificate.trim()
         params.client_private_key = form.opcua_client_private_key.trim()
@@ -557,6 +613,47 @@ async function save(): Promise<void> {
   }
 }
 
+/** Apply scan-confirmed points: metrics rows + protocol mapping lines.
+ *  The applied selection is a complete snapshot — mapping text is rebuilt
+ *  from scratch instead of appended onto stale lines, so node_map keys
+ *  always equal the applied metric set (backend set(node_map) != keys
+ *  cannot drift). */
+function applyScanMappings(mappings: ConfirmedMapping[]): void {
+  const knownKeys = new Set(metrics.value.map((m) => m.key.trim()).filter(Boolean))
+  const fieldMapLines: string[] = []
+  const modbusLines: string[] = []
+  for (const mapping of mappings) {
+    if (!knownKeys.has(mapping.metric_key)) {
+      const metric = blankMetric()
+      metric.key = mapping.metric_key
+      metric.unit = mapping.unit
+      metric.description = mapping.description
+      metrics.value.push(metric)
+      knownKeys.add(mapping.metric_key)
+    }
+    if (form.connector === 'opcua' || form.connector === 'mqtt' || form.connector === 'rest') {
+      fieldMapLines.push(`${mapping.metric_key}=${mapping.ref}`)
+    } else if (form.connector === 'modbus') {
+      // ref is "area:address" from the scan; default a conservative type
+      const [area, address] = mapping.ref.split(':')
+      const areaName = area === 'coils' || area === 'discrete_inputs'
+        ? area : (area || 'holding_registers')
+      const type = areaName === 'coils' || areaName === 'discrete_inputs'
+        ? 'bool' : 'uint16'
+      modbusLines.push(`${mapping.metric_key}=${areaName},${address},${type}`)
+    }
+  }
+  // rebuild (not append): the applied selection replaces the mapping text
+  if (form.connector === 'opcua' || form.connector === 'mqtt'
+    || form.connector === 'rest') {
+    form.field_map = fieldMapLines.join('\n')
+  }
+  if (form.connector === 'modbus') {
+    form.modbus_register_map = modbusLines.join('\n')
+  }
+  toast(`已应用 ${mappings.length} 个点位映射，请补全阈值后测试连接`)
+}
+
 async function discardEditor(): Promise<void> {
   if (saving.value || testing.value) return
   if (pendingCredentialId.value) {
@@ -732,14 +829,20 @@ onMounted(load)
           </fieldset>
 
           <fieldset :disabled="saving || testing">
-            <legend>监测指标</legend>
-            <div v-for="(metric, index) in metrics" :key="index" class="cm-metric">
+            <legend>监测指标（共 {{ metrics.length }} 项，展开可编辑）</legend>
+            <div v-for="(metric, index) in metricPageRows" :key="metricPageBase + index"
+              class="cm-metric" :class="{ 'is-open': expandedMetrics.has(metricPageBase + index) }">
               <div class="cm-metric-head">
-                <strong>指标 {{ index + 1 }}</strong>
+                <button type="button" class="cm-metric-toggle"
+                  @click="toggleMetric(metricPageBase + index)">
+                  <strong>{{ metric.key || `指标 ${metricPageBase + index + 1}` }}</strong>
+                  <span class="cm-metric-summary mono">{{ metric.unit || '—' }}</span>
+                  <span class="cm-metric-caret" aria-hidden="true">▾</span>
+                </button>
                 <button v-if="metrics.length > 1" type="button" class="is-danger"
-                  @click="metrics.splice(index, 1)">移除</button>
+                  @click="removeMetric(metricPageBase + index)">移除</button>
               </div>
-              <div class="cm-fields">
+              <div v-if="expandedMetrics.has(metricPageBase + index)" class="cm-fields">
                 <label>指标键<input v-model="metric.key" required placeholder="例如 temperature"></label>
                 <label>单位<input v-model="metric.unit" placeholder="例如 °C"></label>
                 <label>正常下限<input v-model="metric.norm_min" type="number" step="any"></label>
@@ -753,7 +856,14 @@ onMounted(load)
                 <label class="cm-wide">指标说明<input v-model="metric.description"></label>
               </div>
             </div>
-            <button type="button" class="cm-secondary" @click="metrics.push(blankMetric())">添加指标</button>
+            <div v-if="metricPageCount > 1" class="cm-metric-pager">
+              <button type="button" class="cm-secondary" :disabled="metricPage === 0"
+                @click="metricPage--">上一页</button>
+              <span class="mono">{{ metricPage + 1 }} / {{ metricPageCount }}</span>
+              <button type="button" class="cm-secondary" :disabled="metricPage >= metricPageCount - 1"
+                @click="metricPage++">下一页</button>
+            </div>
+            <button type="button" class="cm-secondary" @click="addMetric">添加指标</button>
           </fieldset>
 
           <fieldset :disabled="saving || testing">
@@ -887,6 +997,15 @@ onMounted(load)
                 每行格式为“指标键=功能区,地址,类型[,缩放,偏移,字序]”，支持线圈、离散输入、保持寄存器和输入寄存器；寄存器类型支持 uint16、int16、uint32、int32、float32，32 位数可选 big/little 字序。地址从 0 开始。Modbus TCP 本身不提供加密或身份认证，请仅连接可信的隔离网络。
               </p>
             </div>
+            <SourceScan
+              :kind="form.connector"
+              :url="form.url"
+              :topic="form.topic"
+              :credential-id="form.credential_id"
+              :timeout-s="form.timeout_s"
+              :modbus-unit-id="form.modbus_unit_id"
+              @apply="applyScanMappings"
+            />
           </fieldset>
 
           <div v-if="testResult" class="cm-test" :class="{ 'is-good': testResult.ok, 'is-bad': !testResult.ok }">
@@ -901,9 +1020,13 @@ onMounted(load)
             <button type="button" class="cm-secondary" :disabled="saving || testing"
               @click="runTest">{{ testing ? '连续采集中…' : '测试连接与数据' }}</button>
             <span class="cm-spacer" />
+            <span v-if="form.enabled && !testPassed && !saving && !testing" class="cm-lock-hint">
+              启用状态需先通过连接测试
+            </span>
             <button type="button" class="cm-secondary" :disabled="saving || testing"
               @click="discardEditor">取消</button>
-            <button type="submit" class="cm-primary" :disabled="saving || testing || (form.enabled && !testPassed)">
+            <button type="submit" class="cm-primary" :disabled="saving || testing || (form.enabled && !testPassed)"
+              :title="form.enabled && !testPassed ? '启用前需先通过连接测试' : undefined">
               {{ saving ? '保存中…' : '保存配置' }}
             </button>
           </footer>
@@ -1018,8 +1141,20 @@ onMounted(load)
 .cm-fields .cm-check, .cm-check { flex-direction: row; align-items: center; gap: 8px; min-height: 36px; }
 .cm-check input { width: 16px; min-height: 16px; accent-color: var(--cyan); }
 .cm-metric { margin: 0 0 10px; padding: 10px; border: 1px solid var(--line); }
-.cm-metric-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cm-metric.is-open { border-color: var(--cyan-dim); }
+.cm-metric-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0; gap: 8px; }
 .cm-metric-head strong { color: var(--tx-hi); font-size: 11px; }
+.cm-metric-toggle { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;
+  background: none; border: none; padding: 4px 2px; cursor: pointer; text-align: left;
+  color: var(--tx); font: inherit; border-radius: var(--r-s); }
+.cm-metric-toggle:hover { color: var(--tx-hi); }
+.cm-metric-toggle .cm-metric-summary { color: var(--tx-dim); font-size: 10.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-metric-caret { color: var(--tx-dim); font-size: 10px; transition: transform .15s ease; margin-left: auto; }
+.cm-metric.is-open .cm-metric-caret { transform: rotate(180deg); }
+.cm-metric .cm-fields { margin-top: 8px; }
+.cm-metric-pager { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px;
+  font-size: 10.5px; color: var(--tx-dim); }
 .cm-test { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px;
   margin: 10px 0; border: 1px solid var(--line-2); font-size: 11px; }
 .cm-test.is-good { border-color: var(--ok); color: var(--ok); }
@@ -1032,6 +1167,7 @@ onMounted(load)
   padding-top: 12px; border-top: 1px solid var(--line); background: var(--bg0);
 }
 .cm-spacer { flex: 1; }
+.cm-lock-hint { color: var(--warn); font-size: 11px; white-space: nowrap; }
 .cm-delete > p { margin: 12px 18px 0; color: var(--tx); font-size: 12px; line-height: 1.6; }
 .cm-delete > .cm-error { margin: 10px 18px 0; }
 .cm-backup-check { margin: 14px 18px 0; color: var(--tx-hi); font-size: 11px; }
