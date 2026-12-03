@@ -4,6 +4,52 @@
 
 ---
 
+## 0.8.2 — 2026-12-03（点位自动扫描：数据源配置从“手抄点位”到“扫描-建议-确认”）
+
+配置痛点：用户必须预先知道每个点位的精确标识（OPC UA NodeId / Modbus 寄存器地址 / MQTT topic 字段），这些都是设备侧知识。三段式流程取代手抄：扫描（确定性）→ LLM 映射建议（fail-closed 校验）→ 人工确认后走既有保存路径。后端测试 346 项全绿（新增 27 项）。
+
+### 点位发现 `oxpecker/ingest/discovery.py`
+
+- **OPC UA**：从 `Objects` BFS 地址空间（深度 10），仅保留可读（Good 状态 + AccessLevel 校验）的数值变量，附带当前值与 BrowseName 证据；ref 为规范 NodeId 形式（`ns=2;i=3`，与 node_map 契约一致）。
+- **Modbus**：指定区间批量读（PDU 125 寄存器/2000 线圈上限，总数 ≤ 2000），区间级启发式过滤恒定区间，结果诚实标注 `heuristic: true`。
+- **MQTT**：通配订阅观察（3-60 秒可调），记录 topic、消息数、payload 结构（JSON 字段形状/标量类型）。
+- URL 安全校验复用生产 Source 构造器（SSRF/协议/端口零重复实现）；扫描不写配置、凭据仅内存传递不入日志。
+
+### LLM 映射建议 `oxpecker/llm/discovery_suggest.py`
+
+- 确定性预筛选（工业词表 + 意图 token 相关度评分）取 top 150 送 LLM，防 token 爆炸。
+- **防幻觉 fail-closed**：建议的 ref 必须存在于扫描结果、metric_key 必须过生产 regex，违者整条丢弃并如实上报 `dropped` 计数；同 metric_key 冲突取最高置信。
+- provider 不可用/解析失败诚实降级为纯手动勾选，不阻塞扫描。
+
+### API `oxpecker/server/router_discovery.py`
+
+- `POST /api/connectors/scan`（后台任务 + token + SSE 进度，同 report/learn 先例）、`GET /api/connectors/scan/{token}`（结果缓存 10 分钟/容量 32）、`POST /api/connectors/suggest`（同步）。
+- runlog 审计 `kind="scan"`（成功/失败均记，带 elapsed 与 found 数）。
+
+### HMI `SourceScan.vue`
+
+- 编辑器内嵌扫描面板：开始扫描（复用 SSE 进度）→ 点位表格（分页 50 行，可改 metric_key/单位/描述）→ 意图输入 + AI 推荐映射（低置信标黄提示）→ 勾选应用到指标表单（自动组装 node_map/register_map 行）。保存仍走既有 POST/PUT，零保存层改动。
+- 批量点位操作：关键词过滤（多词 AND、命中计数）、表头本页全选/半选态、「全选当前过滤结果」跨页全选、清除选择、「预填 metric 键」。
+- metric 键自动填写：勾选即根据扫描结果预填（AI 建议 metric_key 优先，路径尾段兕底，非法首字符加 `k_` 前缀），描述同步预填；人工已输入的值永不覆盖，输入框始终可改。
+- AI 建议命中行显示置信度徽标（低置信黄色）。
+
+### HMI 编辑器（ConfigurationManager）
+
+- 监测指标改为可折叠卡片 + 分页（每页 6 项）：卡头展示 key 与单位摘要，展开才渲染全部 11 个字段；扫描应用几十个指标后编辑器不再无限拉长。新建/添加自动跳页展开，删除自动回退页码。
+- 扫描应用映射改为全量重建（不再追加），node_map 键与指标集不再漂移；OPC UA 保存前前端预检并点名缺失/多余的键，取代后端笼统报错。
+- 保存按钮禁用时显示原因提示（启用状态需先通过连接测试）。
+
+### 实机验证
+
+- 真实 OPC UA 设备（局域网内临时测试源，地址不固化入库）扫描出温度/压力/流量/电机转速点位 50 个，含实时值与完整路径，NodeId 为规范格式。
+- 手测验证：扫描 → 过滤/批量勾选/预填键 → 应用 → 指标折叠编辑 → 测试连接 → 保存全链路。
+
+### 其他
+
+- `pyproject.toml` 版本同步 0.8.1（此前仅改 `__init__.py` 导致 importlib 元数据滞后）。
+
+---
+
 ## 0.8.1 — 2026-12-02（水位线排水与窗口装配：采样与刷新节奏不再互相吃掉覆盖率）
 
 根因：缓冲型连接器（MQTT/OPC UA）的 `pull` 是破坏性排水；legacy 模式每 tick 请求完整分析窗口，当 `monitor_interval_s < window_s` 时相邻窗口重叠，重叠样本被前一次拉取消费，覆盖率恒定不足。窗口端点秒截断、模拟器窗口重锚、OPC UA 轮询漂移三个暗 bug 叠加放大了该现象。后端测试 319 项全绿。
