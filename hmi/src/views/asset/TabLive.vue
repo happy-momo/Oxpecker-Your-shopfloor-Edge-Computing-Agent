@@ -25,6 +25,7 @@ import { levelMeta, stateMeta, type AlertLevel } from '../../theme/meta'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
 import MetricChart from '../../components/MetricChart.vue'
+import MetricSpark from '../../components/MetricSpark.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import type { MetricSpecMeta } from '../../theme/meta'
 import { createRequestSequence } from '../../utils/requestSequence'
@@ -59,6 +60,60 @@ function specOf(key: string): MetricSpecMeta {
   return specs.value.find((m) => m.key === key) || { key, unit: '' }
 }
 
+// ---------------------------------------------------- overview mode (plan B) --
+// Many-metric assets (scan-configured, 20+) no longer stack one 230px chart
+// per metric into a mile-long scroll. OVERVIEW rows are one compact line per
+// metric (spark + bands + live value + level); expanded rows mount the full
+// chart. Severity-pinned ordering keeps excursions at the top.
+const OVERVIEW_THRESHOLD = 10
+const OVERVIEW_PAGE_SIZE = 20
+
+const expandedKeys = ref<Set<string>>(new Set())
+const mode = ref<'auto' | 'overview' | 'charts'>('auto')
+const overviewPage = ref(0)
+
+/** auto → overview when the metric count crosses the threshold; the operator
+ *  can always override via the toggle, which freezes the choice until reset. */
+const isOverview = computed(() =>
+  mode.value === 'overview'
+  || (mode.value === 'auto' && metricKeys.value.length > OVERVIEW_THRESHOLD))
+
+const levelRank: Record<AlertLevel, number> = { crit: 0, warn: 1, ok: 2 }
+
+/** overview rows: severity first (crit > warn > ok), then config order */
+const overviewRows = computed(() =>
+  metricKeys.value
+    .map((key, i) => ({ key, order: i, level: currents.value[key]?.level || 'ok' as AlertLevel }))
+    .sort((a, b) =>
+      levelRank[a.level] - levelRank[b.level] || a.order - b.order))
+
+/** abnormal rows (warn/crit) stay on screen ONE unpaged block — an excursion
+ *  must never hide behind "page 3 of 5". Everything ok pages stably by
+ *  config order: level flapping re-ranks the abnormal block live, but a
+ *  browsing operator's page content never reflows under them. */
+const abnormalRows = computed(() => overviewRows.value.filter((r) => r.level !== 'ok'))
+const okRows = computed(() => overviewRows.value.filter((r) => r.level === 'ok'))
+
+const okPageCount = computed(() => Math.max(1, Math.ceil(okRows.value.length / OVERVIEW_PAGE_SIZE)))
+const okPageRows = computed(() =>
+  okRows.value.slice(
+    overviewPage.value * OVERVIEW_PAGE_SIZE,
+    (overviewPage.value + 1) * OVERVIEW_PAGE_SIZE,
+  ))
+
+function toggleExpanded(key: string): void {
+  const next = new Set(expandedKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedKeys.value = next
+}
+
+// asset switch clears the drill-down state (rows belong to the old asset)
+watch(() => props.assetId, () => {
+  expandedKeys.value = new Set()
+  overviewPage.value = 0
+})
+
 const unitOf = (key: string): string => specOf(key).unit || ''
 
 function levelFromMetric(lv: string | undefined): AlertLevel {
@@ -81,6 +136,15 @@ const currents = computed<Record<string, { v: number | null; level: AlertLevel }
   const row = [...history.value].reverse().find((r) => r.metrics?.length)
   for (const m of row?.metrics || []) read(m)
   return out
+})
+
+// page-bounds guard — MUST stay below `currents`: creating a watch forces a
+// baseline read of its source (okPageCount → okRows → overviewRows → currents),
+// and `currents` lives in a temporal dead zone until this line in setup order.
+// Placing the watch above it crashed the whole asset page with a ReferenceError.
+// Computed refs alone are lazy and order-free; only WATCHES are eager on setup.
+watch([okPageCount], () => {
+  if (overviewPage.value >= okPageCount.value) overviewPage.value = okPageCount.value - 1
 })
 
 function fmtVal(v: number | null | undefined): string {
@@ -319,6 +383,8 @@ watch(() => props.assetId, (v, o) => {
   report.value = null
   alerts.value = []
   alertsFailed.value = false
+  expandedKeys.value = new Set()
+  overviewPage.value = 0
   loadAll()
 })
 </script>
@@ -326,8 +392,132 @@ watch(() => props.assetId, (v, o) => {
 <template>
   <div class="tl">
     <div class="tl-charts">
+      <!-- ── 模式切换器：点位多时自动概览，可手动锁定 ───────────────────────── -->
+      <div v-if="metricKeys.length > OVERVIEW_THRESHOLD" class="tl-mode mono">
+        <span class="tl-mode-count">{{ metricKeys.length }} 项指标</span>
+        <span class="tl-spacer" />
+        <button
+          v-for="m in ['auto', 'overview', 'charts'] as const"
+          :key="m"
+          type="button"
+          class="tl-mode-btn"
+          :class="{ 'is-on': mode === m }"
+          @click="mode = m"
+        >{{ { auto: '自动', overview: '概览', charts: '全图' }[m] }}</button>
+      </div>
+
+      <!-- ── 概览列表：异常行置顶（不分页、实时重排），正常行稳定分页；
+           点击行就地展开大图（图表直接出现在所点击行下方，不再置顶） ── -->
+      <div v-if="isOverview" class="tl-overview" aria-label="指标概览">
+        <template v-for="row in abnormalRows" :key="row.key">
+          <button
+            type="button"
+            class="tl-row"
+            :class="row.level !== 'ok' ? `tl-row-${row.level}` : ''"
+            :aria-expanded="expandedKeys.has(row.key)"
+            :title="expandedKeys.has(row.key) ? `收起 ${row.key}` : `展开 ${row.key} 大图`"
+            @click="toggleExpanded(row.key)"
+          >
+            <span class="tl-dot" :style="{ background: levelMeta[row.level].color }" />
+            <span class="tl-key mono">{{ row.key }}</span>
+            <span class="tl-spark"><MetricSpark
+              :points="seriesOf(row.key).map((p) => p.v)"
+              :spec="specOf(row.key)"
+              :level="row.level"
+            /></span>
+            <span class="tl-val mono" :style="{ color: levelMeta[row.level].color }">
+              {{ currents[row.key] ? fmtVal(currents[row.key].v) : '—' }}
+              <span class="tl-unit">{{ unitOf(row.key) }}</span>
+            </span>
+            <span class="tl-level" :style="{ color: levelMeta[row.level].color }">
+              {{ levelMeta[row.level].label }}
+            </span>
+          </button>
+          <div v-if="expandedKeys.has(row.key)" class="tl-expand">
+            <div class="mc-wrap">
+              <MetricChart
+                v-if="seriesOf(row.key).length"
+                :spec="specOf(row.key)"
+                :points="seriesOf(row.key)"
+                :unit="unitOf(row.key)"
+              />
+              <EmptyState
+                v-else-if="!loading"
+                label="暂无该指标样本"
+                hint="点击「立即采集」获取第一个窗口"
+              />
+              <div v-else class="mc-skeleton" aria-hidden="true" />
+            </div>
+          </div>
+        </template>
+
+        <div v-if="abnormalRows.length" class="tl-sep" role="presentation" />
+
+        <template v-for="row in okPageRows" :key="row.key">
+          <button
+            type="button"
+            class="tl-row"
+            :aria-expanded="expandedKeys.has(row.key)"
+            :title="expandedKeys.has(row.key) ? `收起 ${row.key}` : `展开 ${row.key} 大图`"
+            @click="toggleExpanded(row.key)"
+          >
+            <span class="tl-dot" :style="{ background: levelMeta[row.level].color }" />
+            <span class="tl-key mono">{{ row.key }}</span>
+            <span class="tl-spark"><MetricSpark
+              :points="seriesOf(row.key).map((p) => p.v)"
+              :spec="specOf(row.key)"
+              :level="row.level"
+            /></span>
+            <span class="tl-val mono" :style="{ color: levelMeta[row.level].color }">
+              {{ currents[row.key] ? fmtVal(currents[row.key].v) : '—' }}
+              <span class="tl-unit">{{ unitOf(row.key) }}</span>
+            </span>
+            <span class="tl-level" :style="{ color: levelMeta[row.level].color }">
+              {{ levelMeta[row.level].label }}
+            </span>
+          </button>
+          <div v-if="expandedKeys.has(row.key)" class="tl-expand">
+            <div class="mc-wrap">
+              <MetricChart
+                v-if="seriesOf(row.key).length"
+                :spec="specOf(row.key)"
+                :points="seriesOf(row.key)"
+                :unit="unitOf(row.key)"
+              />
+              <EmptyState
+                v-else-if="!loading"
+                label="暂无该指标样本"
+                hint="点击「立即采集」获取第一个窗口"
+              />
+              <div v-else class="mc-skeleton" aria-hidden="true" />
+            </div>
+          </div>
+        </template>
+
+        <!-- pager: abnormal rows excluded from the count — they are always visible -->
+        <div v-if="okPageCount > 1" class="tl-pager mono">
+          <span class="tl-pager-count">
+            第 {{ overviewPage + 1 }} / {{ okPageCount }} 页 · 共 {{ okRows.length }} 项正常指标
+          </span>
+          <span class="tl-spacer" />
+          <button
+            type="button"
+            class="tl-mode-btn"
+            :disabled="overviewPage <= 0"
+            @click="overviewPage--"
+          >上一页</button>
+          <button
+            type="button"
+            class="tl-mode-btn"
+            :disabled="overviewPage >= okPageCount - 1"
+            @click="overviewPage++"
+          >下一页</button>
+        </div>
+      </div>
+
+      <!-- ── 全图模式（原布局）：点位少时默认走这里 ──────────────────────────── -->
       <ObsPanel
-        v-for="key in metricKeys"
+        v-for="key in isOverview ? [] : metricKeys"
         :key="key"
         :title="key"
         :meta="unitOf(key) || undefined"
@@ -416,6 +606,57 @@ watch(() => props.assetId, (v, o) => {
 }
 .tl-charts { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .tl-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* ── mode switcher (only when many metrics) ─────────────────────────────── */
+.tl-mode { display: flex; align-items: center; gap: 8px; font-size: 10.5px;
+  color: var(--tx-dim); padding: 0 2px; }
+.tl-mode-count { letter-spacing: .06em; }
+.tl-spacer { flex: 1; }
+.tl-mode-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
+  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 26px; letter-spacing: .04em; }
+.tl-mode-btn:hover { color: var(--tx-hi); border-color: var(--cyan-dim); }
+.tl-mode-btn.is-on { border-color: var(--cyan-dim); color: var(--cyan); }
+.tl-mode-btn:disabled { opacity: .45; cursor: default; }
+
+/* ── overview rows: one compact line per metric ────────────────────────── */
+.tl-overview { display: flex; flex-direction: column; border: 1px solid var(--line);
+  border-radius: var(--r-m); background: var(--bg1); overflow: hidden; }
+.tl-row { display: grid; grid-template-columns: 10px 150px 1fr 110px 44px;
+  align-items: center; gap: 10px; padding: 6px 12px; text-align: left;
+  background: none; border: none; border-bottom: 1px solid var(--line);
+  color: var(--tx); font: inherit; cursor: pointer; min-height: 42px; }
+/* last row hands its divider to the pager's border-top (or the container's
+ * own bottom border when there is no pager) — otherwise both paint = 2px */
+.tl-row:last-of-type { border-bottom: none; }
+.tl-row:hover { background: var(--bg2); }
+.tl-row:focus-visible { outline: 1px solid var(--cyan-dim); }
+.tl-row-warn { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+.tl-row-crit { background: color-mix(in srgb, var(--crit) 9%, transparent); }
+.tl-row-warn:hover, .tl-row-crit:hover { filter: brightness(1.25); }
+.tl-dot { width: 8px; height: 8px; border-radius: 50%; justify-self: center; }
+.tl-key { font-size: 11.5px; color: var(--tx-hi); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.tl-spark { min-width: 0; }
+.tl-val { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  text-align: right; white-space: nowrap; }
+.tl-unit { font-size: 9.5px; color: var(--tx-dim); margin-left: 2px; }
+.tl-level { font-size: 9.5px; letter-spacing: .08em; text-align: right; }
+
+/* in-place expansion: the drill-down chart renders directly under the row
+ * that opened it (no pinned block at the top) — the eye stays where it
+ * clicked. Cyan left rail marks the expanded slice; bg2 wash separates it. */
+.tl-expand { position: relative; background: var(--bg2);
+  border-bottom: 1px solid var(--line); }
+.tl-expand::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 2px; background: var(--cyan-dim); }
+
+.tl-sep { height: 1px; background: var(--line-2); margin: 0 12px; }
+.tl-pager { display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+  font-size: 10.5px; color: var(--tx-dim); border-top: 1px solid var(--line);
+  flex-wrap: wrap; }
+.tl-pager-count { letter-spacing: .04em; }
+.tl-pager .tl-mode-btn:disabled { opacity: .45; cursor: default; }
 
 /* chart panel head: current value readout */
 .mc-now { display: inline-flex; align-items: baseline; gap: 8px; }

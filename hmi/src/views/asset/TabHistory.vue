@@ -30,6 +30,7 @@ import type { MetricSpecMeta } from '../../theme/meta'
 import { useRuntime } from '../../stores/runtime'
 import { localizeConditionText } from '../../copy'
 import type { RowData } from '@tanstack/table-core'
+import InfoTip from '../../components/InfoTip.vue'
 
 // column meta carries the numeric-alignment flag — TS augmentation on the
 // module where ColumnMeta is DECLARED (table-core; vue-table only re-exports)
@@ -270,8 +271,24 @@ watch(() => props.assetId, (v, o) => {
               :key="h.id"
               :class="{ 'th-num': h.column.columnDef.meta?.num, 'th-time': h.column.id === 'window_end' }"
             >
+              <span v-if="h.column.id === 'coverage'" class="th-h">
+                <FlexRender
+                  v-if="!h.isPlaceholder"
+                  :render="h.column.columnDef.header"
+                  :props="h.getContext()"
+                />
+                <InfoTip term="coverage" />
+              </span>
+              <span v-else-if="h.column.id === 'trust'" class="th-h">
+                <FlexRender
+                  v-if="!h.isPlaceholder"
+                  :render="h.column.columnDef.header"
+                  :props="h.getContext()"
+                />
+                <InfoTip term="trust" />
+              </span>
               <FlexRender
-                v-if="!h.isPlaceholder"
+                v-else-if="!h.isPlaceholder"
                 :render="h.column.columnDef.header"
                 :props="h.getContext()"
               />
@@ -401,7 +418,7 @@ watch(() => props.assetId, (v, o) => {
 .th-spin { animation: th-rot 1s linear infinite; }
 @keyframes th-rot { to { transform: rotate(360deg); } }
 
-.th-wrap { min-width: 0; }
+.th-wrap { min-width: 0; overflow-x: auto; }  /* 50+ metric columns → horizontal scroll, not a blown layout */
 
 /* table: hairline rows, no zebra — the observatory grid language */
 .th-table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -410,6 +427,7 @@ watch(() => props.assetId, (v, o) => {
   color: var(--tx-dim); font-size: 10px; font-weight: 600; letter-spacing: .08em;
   white-space: nowrap;
 }
+.th-h { display: inline-flex; align-items: center; gap: 4px; }
 .th-table th.th-time { font-family: var(--font-mono); }
 .th-row { border-bottom: 1px solid var(--line); cursor: pointer; }
 .th-row:hover { background: var(--bg2); }

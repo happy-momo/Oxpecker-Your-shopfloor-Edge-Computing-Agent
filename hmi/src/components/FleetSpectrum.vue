@@ -93,17 +93,31 @@ function slopeOf(card: AssetCard): number {
   return Math.round((b - a) * 10) / 10
 }
 
-/** tooltip facts: 状态 / 覆盖 / 最新值 (spec §3.1) */
+/** tooltip facts: 状态 / 覆盖 / 最新值 (spec §3.1). Scan-configured assets
+ *  carry 20+ metrics — a full list turns the tooltip into a wall. Show the
+ *  worst three first (same ranking rule as the Overview ledger row) and fold
+ *  the rest into one “…等 N 项” line. */
+const TIP_METRIC_LIMIT = 3
+const LEVEL_RANK: Record<string, number> = { critical: 0, crit: 0, warn: 1 }
+
 function tipLines(card: AssetCard): string[] {
   const st = stateMeta[stateOf(card)]
   const cov = Math.round((card.runtime.coverage || 0) * 100)
   const vals = card.runtime.latest_values || {}
+  const levels = card.runtime.latest_levels || {}
   const keys = Object.keys(vals)
   const l: string[] = [
     `状态 ${st.label} · 覆盖 ${cov}%`,
   ]
   if (keys.length) {
-    for (const k of keys) l.push(`${k} ${fmtVal(vals[k])}`)
+    const ranked = keys
+      .map((k, i) => ({ k, i, rank: LEVEL_RANK[levels[k]] ?? 2 }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    for (const { k } of ranked.slice(0, TIP_METRIC_LIMIT)) {
+      l.push(`${k} ${fmtVal(vals[k])}`)
+    }
+    const rest = ranked.length - TIP_METRIC_LIMIT
+    if (rest > 0) l.push(`…等 ${ranked.length} 项指标`)
   } else {
     l.push('无最新值')
   }
@@ -163,7 +177,10 @@ function onKey(e: KeyboardEvent, id: string) {
 <style scoped>
 .spec-wrap {
   display: flex;
-  height: 26px;
+  /* wrap at fleet scale: 25+ assets would otherwise clip the tail segments
+   * (overflow: hidden silently ate them). The strip reflows into rows and
+   * keeps every asset reachable — the spectrum idea survives, just taller. */
+  flex-wrap: wrap;
   border: 1px solid var(--line);
   border-radius: var(--r-s);
   overflow: hidden;
@@ -174,7 +191,8 @@ function onKey(e: KeyboardEvent, id: string) {
   position: relative;
   flex: 1 1 0;
   flex-grow: var(--seg-w, 0.12);
-  min-width: 34px;
+  min-width: 28px;
+  height: 26px;
   border: 0;
   padding: 0;
   margin: 0;

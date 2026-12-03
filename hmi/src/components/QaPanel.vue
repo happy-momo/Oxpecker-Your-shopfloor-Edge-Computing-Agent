@@ -26,6 +26,7 @@ import { useQaStore, type QaMsg } from '../stores/qa'
 import { trustMeta } from '../theme/meta'
 import MarkdownView from './MarkdownView.vue'
 import EmptyState from './EmptyState.vue'
+import InfoTip from './InfoTip.vue'
 
 const props = withDefaults(defineProps<{
   assetId?: string
@@ -190,7 +191,7 @@ function kindOf(m: QaMsg): string {
             </div>
             <div v-if="m.ref" class="qp-prov mono">
               <span>依据快照 {{ snapClock(m.ref.ts) }}</span>
-              <span :style="{ color: trustColor(m.ref.trust) }">可信度 {{ trustLabel(m.ref.trust) }}</span>
+              <span :style="{ color: trustColor(m.ref.trust) }">可信度 {{ trustLabel(m.ref.trust) }}<InfoTip term="trust" /></span>
               <span>{{ m.ref.provider || '—' }}</span>
             </div>
           </template>

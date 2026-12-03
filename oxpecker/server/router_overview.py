@@ -37,9 +37,15 @@ async def overview(request: Request, history: int = 0) -> Any:
         gate = gate_snapshot_for_read(state.store, a, state.config)
         snap = gate.snapshot or {}
         latest_values: dict[str, float | None] = {}
+        # per-metric live levels: lets the ledger row rank its cells worst-first
+        # (scan-configured assets carry 20+ metrics — the overview must surface
+        # the excursions, not an alphabet soup) without another API round-trip
+        latest_levels: dict[str, str] = {}
         worst = "info"
         for m in snap.get("metrics", []):
-            latest_values[m.get("key", "")] = m.get("max", m.get("mean"))
+            key = m.get("key", "")
+            latest_values[key] = m.get("max", m.get("mean"))
+            latest_levels[key] = m.get("level", "info")
             lv = m.get("level", "info")
             if lv in ("critical", "warn"):
                 worst = lv if lv == "critical" or worst == "info" else worst
@@ -56,6 +62,7 @@ async def overview(request: Request, history: int = 0) -> Any:
             "window_end": snap.get("window_end", ""),
             "headline": snap.get("headline", ""),
             "latest_values": latest_values,
+            "latest_levels": latest_levels,
             "alerts": alerts,
         }
         if history > 0:
