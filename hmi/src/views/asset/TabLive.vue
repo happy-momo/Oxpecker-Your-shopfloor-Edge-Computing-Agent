@@ -17,10 +17,10 @@
          metrics array) merges over the existing history row instead of
          replacing it — replacing it would erase the chart point -->
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useRuntime, type SnapshotPayload } from '../../stores/runtime'
 import { localizeConditionText } from '../../copy'
-import { ackAlert, fetchAlerts, fetchReport, fetchSnapshots } from '../../api'
+import { fetchAlerts, fetchReport, fetchSnapshots } from '../../api'
 import { levelMeta, stateMeta, type AlertLevel } from '../../theme/meta'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
@@ -33,6 +33,13 @@ import { createRequestSequence } from '../../utils/requestSequence'
 const props = defineProps<{ assetId: string; refreshTick?: number }>()
 
 const rt = useRuntime()
+// openQa(assetId) — the App shell's injected hook (fix A: the drawer opens with
+// THIS asset's context); the AI card's 追问 button reuses it instead of making
+// the operator find the rail entry themselves.
+const openQa = inject<(assetId?: string) => void>('openQa', () => {})
+// parent-provided tab switch (AssetDetail provide) — 查看报告 jumps to the
+// reports tab without inventing a route-level deep link.
+const gotoTab = inject<(tab: string) => void>('gotoTab', () => {})
 
 const card = computed(() => rt.assetById(props.assetId))
 const live = computed<SnapshotPayload | null>(() => rt.liveFor(props.assetId) || null)
@@ -249,11 +256,57 @@ function extractConclusion(md: string): string {
     ? (md.split('## Executive Summary', 2)[1] || '')
     : md
   const first = seg.split('\n\n').map((s) => s.trim()).find(Boolean) || ''
-  return first.replace(/\s*\n\s*/g, ' ').slice(0, 400)
+  // strip bold markers — the card renders plain text (see extractSectionLine)
+  return first.replace(/\*\*/g, '').replace(/\s*\n\s*/g, ' ').slice(0, 400)
+}
+
+/** first actionable line of a report section — the section headers are the
+ * backend's fixed report template (generator.py: ## Anomalies & Detections /
+ * ## Recommendations); the card surfaces the top item of each instead of
+ * dropping them entirely. Returns '' when the section is absent/empty.
+ * Bold markers are stripped — this is plain text in a one-line hint, not md. */
+function extractSectionLine(md: string, header: string): string {
+  if (!md || !md.includes(header)) return ''
+  const seg = md.split(header, 2)[1] || ''
+  // stop at the NEXT section header — template sections are all '## ...'
+  const body = seg.split(/\n## /)[0]
+  const first = body.split('\n')
+    .map((s) => s.replace(/^[-*\d.]*\s*/, '').trim())
+    .filter(Boolean)[0] || ''
+  return first.replace(/\*\*/g, '').replace(/\s*\n\s*/g, ' ').slice(0, 160)
 }
 
 const conclusion = computed(() =>
   report.value?.report_md ? extractConclusion(report.value.report_md) : '')
+
+/** top anomaly / recommendation lines — rendered as single-line hints with the
+ * full line in title; the deep detail lives in the 报告 tab */
+const anomalyLine = computed(() =>
+  report.value?.report_md
+    ? extractSectionLine(report.value.report_md, '## Anomalies & Detections') : '')
+const adviceLine = computed(() =>
+  report.value?.report_md
+    ? extractSectionLine(report.value.report_md, '## Recommendations') : '')
+
+/** report age — live-ticking via rt.nowSec (SECONDS; generated_at is epoch MS
+ * when parsed — the two-unit rule from the dataAge lesson applies here too) */
+const reportAgeText = computed(() => {
+  const iso = report.value?.meta?.generated_at || ''
+  const t = iso ? new Date(iso).getTime() : NaN
+  if (!Number.isFinite(t)) return ''
+  const s = Math.max(0, Math.floor((rt.nowSec * 1000 - t) / 1000))
+  if (s < 60) return '刚刚'
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
+  return `${Math.floor(s / 86400)} 天前`
+})
+/** interpretation older than the freshness gate reads dimmed — old reads
+ * deserve a visual “this is not the current picture” cue, same as dataAge */
+const reportStale = computed(() => {
+  const iso = report.value?.meta?.generated_at || ''
+  const t = iso ? new Date(iso).getTime() : NaN
+  return Number.isFinite(t) && rt.nowSec * 1000 - t > rt.dataFreshnessS * 1000
+})
 
 /** HH:mm 来源 — the report's generated_at (UTC iso → local wall clock) */
 const reportTime = computed(() => {
@@ -351,13 +404,14 @@ function alertLabel(a: AlertRow): string {
 
 const acking = ref<Record<number, boolean>>({})
 
-/** 确认 — a plain ackAlert call for this task (note-less). The full AckDialog
- * (备注 textarea → feedback ledger) is Task 9 and will replace this handler. */
+/** 确认 — routes through rt.acknowledge so the fleet-wide store (chips,
+ * badges, other views) stays in sync with the acked row, not just this tab's
+ * local list. */
 async function ackOne(a: AlertRow) {
   if (acking.value[a.ts]) return
   acking.value[a.ts] = true
   try {
-    await ackAlert(props.assetId, a.ts)
+    await rt.acknowledge(props.assetId, a.ts)
     alerts.value = alerts.value.filter((x) => x.ts !== a.ts)
     toast('告警已确认')
   } catch (e) {
@@ -366,6 +420,52 @@ async function ackOne(a: AlertRow) {
     acking.value[a.ts] = false
   }
 }
+
+// ── alert card enhancements: duration / trigger metrics / fold / ack-all ──
+
+/** alert age — live-ticking via rt.nowSec; ts is epoch SECONDS from the
+ * backend (derive_alert writes time.time()) — seconds here, no unit mixing */
+function alertAgeText(a: AlertRow): string {
+  if (!a.ts) return ''
+  const s = Math.max(0, rt.nowSec - a.ts)
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m`
+  if (s < 86400) return `${Math.floor(s / 3600)}h`
+  return `${Math.floor(s / 86400)}d`
+}
+
+/** metric(s) currently in warn/crit — the on-screen facts behind a warn/crit
+ * subject (derive_alert fires on overall_level, which the engine derives from
+ * the worst metric level). Same-facts rule: offline/stale subjects and empty
+ * matches render no trigger row — we never invent a cause. */
+const triggerMetrics = computed(() =>
+  Object.entries(currents.value)
+    .filter(([, c]) => c.level !== 'ok')
+    .map(([key, c]) => ({ key, ...c })))
+
+/** >3 alerts collapse: the side column must stay scannable and never bury the
+ * AI card below a 20-row alert pile (the plant-wide-outage shape). */
+const ALERT_FOLD_AT = 3
+const alertsExpanded = ref(false)
+const alertRows = computed(() =>
+  alertsExpanded.value ? alerts.value : alerts.value.slice(0, ALERT_FOLD_AT))
+
+async function ackAll(): Promise<void> {
+  if (ackAllBusy.value) return
+  ackAllBusy.value = true
+  try {
+    // store action mirrors the acked rows locally (fleet chips + badges),
+    // same contract as AckDialog's bulk paths
+    await rt.acknowledgeMany([props.assetId], null, '')
+    alerts.value = []
+    toast('全部告警已确认')
+  } catch (e) {
+    toast(e instanceof Error ? `全部确认失败：${e.message}` : '全部确认失败', 'crit')
+  } finally {
+    ackAllBusy.value = false
+  }
+}
+const ackAllBusy = ref(false)
 
 // ---------------------------------------------------------------- lifecycle --
 async function loadAll() {
@@ -554,28 +654,72 @@ watch(() => props.assetId, (v, o) => {
     </div>
 
     <div class="tl-side">
-      <!-- ─── AI 解读卡（紫 = AI 专属色） ─────────────────────────────────────── -->
+      <!-- ─── AI 解读卡（紫 = AI 专属色）：结论 + 异常/建议行 + 时效 + 动作 ── -->
       <ObsPanel
         v-if="conclusion"
         title="AI 解读"
-        :meta="reportTime ? `${reportTime} 来源` : undefined"
+        :meta="reportAgeText || undefined"
+        :class="{ 'ai-panel-stale': reportStale }"
       >
-        <div class="ai">
+        <div class="ai" :class="{ 'ai-stale': reportStale }">
           <p class="ai-text">{{ conclusion }}</p>
+          <!-- top anomaly / advice line: one hint each, full text in title;
+               the deep detail stays in the 报告 tab (nav: ai-actions) -->
+          <div v-if="anomalyLine || adviceLine" class="ai-lines">
+            <div v-if="anomalyLine" class="ai-line ai-line-anomaly" :title="anomalyLine">
+              <span class="ai-line-tag">异常</span>
+              <span class="ai-line-text">{{ anomalyLine }}</span>
+            </div>
+            <div v-if="adviceLine" class="ai-line ai-line-advice" :title="adviceLine">
+              <span class="ai-line-tag">建议</span>
+              <span class="ai-line-text">{{ adviceLine }}</span>
+            </div>
+          </div>
           <div class="ai-prov mono">
             <span class="ai-marker">AI</span>
             <span>依据报告 {{ report?.date }} {{ reportTime }}{{ reportSource ? ` · ${reportSource}` : '' }}</span>
           </div>
+          <!-- actions: ask a follow-up with THIS asset context / jump to the
+               full report — the two exits every static card was missing -->
+          <div class="ai-actions">
+            <button type="button" class="ai-act" @click="openQa(props.assetId)">
+              <span class="ai-act-ico">⌁</span>追问
+            </button>
+            <button type="button" class="ai-act" @click="gotoTab('reports')">
+              <span class="ai-act-ico">▤</span>查看报告
+            </button>
+          </div>
         </div>
       </ObsPanel>
 
-      <!-- ─── 活跃告警卡 ──────────────────────────────────────────────────────── -->
-      <ObsPanel title="活跃告警" :meta="alerts.length ? `${alerts.length} 条` : undefined">
+      <!-- ─── 活跃告警卡：持续时长 + 触发指标 + 折叠 + 全部确认 ──────────── -->
+      <ObsPanel
+        title="活跃告警"
+        :meta="alerts.length ? `${alerts.length} 条` : undefined"
+      >
         <template v-if="alerts.length">
-          <div v-for="a in alerts" :key="a.ts" class="al" :style="{ '--al-c': alertColor(a) }">
+          <!-- trigger metrics: the on-screen facts behind a warn/crit subject →
+               same-facts rule (offline/stale show nothing, we never invent a cause) -->
+          <div v-if="triggerMetrics.length" class="al-triggers mono">
+            <span
+              v-for="tm in triggerMetrics"
+              :key="tm.key"
+              class="al-trigger"
+              :style="{ color: levelMeta[tm.level].color }"
+              :title="`${tm.key} 当前 ${fmtVal(tm.v)}${unitOf(tm.key) ? ' ' + unitOf(tm.key) : ''}`"
+            >{{ tm.key }} · {{ fmtVal(tm.v) }}</span>
+          </div>
+          <div
+            v-for="a in alertRows"
+            :key="a.ts"
+            class="al"
+            :style="{ '--al-c': alertColor(a) }"
+          >
             <div class="al-head">
               <span class="al-tag" :style="{ color: alertColor(a) }">{{ alertLabel(a) }}</span>
-              <span class="al-ts mono">{{ fmtWindowEnd(a.window_end) }}</span>
+              <!-- duration replaces the flat timestamp: an operator triages by
+                   “how long has this been going on”, not by wall clock -->
+              <span class="al-ts mono">{{ alertAgeText(a) ? `已持续 ${alertAgeText(a)}` : fmtWindowEnd(a.window_end) }}</span>
               <button
                 type="button"
                 class="al-ack"
@@ -584,6 +728,21 @@ watch(() => props.assetId, (v, o) => {
               >{{ acking[a.ts] ? '确认中…' : '确认' }}</button>
             </div>
             <div class="al-body">{{ localizeConditionText(a.headline || a.reason) }}</div>
+          </div>
+          <!-- fold + ack-all footer: >3 rows collapse so the AI card never gets
+               buried under a 20-row alert pile; 全部确认 clears the backlog in
+               one call (backend ack-all endpoint) -->
+          <div v-if="alerts.length > ALERT_FOLD_AT" class="al-fold mono">
+            <button type="button" class="al-fold-btn" @click="alertsExpanded = !alertsExpanded">
+              {{ alertsExpanded ? '收起' : `展开全部 ${alerts.length} 条` }}
+            </button>
+            <span class="tl-spacer" />
+            <button
+              type="button"
+              class="al-fold-btn"
+              :disabled="ackAllBusy"
+              @click="ackAll()"
+            >{{ ackAllBusy ? '确认中…' : '全部确认' }}</button>
           </div>
         </template>
         <EmptyState
@@ -669,6 +828,35 @@ watch(() => props.assetId, (v, o) => {
 /* AI interpretation card — violet ONLY here (spec: 紫 = AI 解读专属色) */
 .ai { padding: 2px 2px 4px; border-left: 2px solid var(--violet); margin: 12px 14px; }
 .ai-text { margin: 0; font-size: 12.5px; color: var(--tx-hi); line-height: 1.65; }
+/* stale read: the whole card dims + loses the violet rail so “this is not the
+   current picture” is legible at a glance, mirroring dataAge's fact-stale cue */
+.ai-stale { opacity: .6; border-left-color: var(--line-2); }
+.ai-panel-stale { border-color: var(--line-2); }
+
+/* anomaly / advice hint rows — one line each, tag + ellipsized text; the full
+   line rides in title, the deep detail stays in the 报告 tab */
+.ai-lines { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.ai-line { display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  font-size: 11.5px; line-height: 1.45; }
+.ai-line-tag { flex-shrink: 0; font-size: 9.5px; letter-spacing: .1em;
+  border: 1px solid currentColor; border-radius: 2px; padding: 0 4px;
+  color: var(--tx-dim); }
+.ai-line-anomaly .ai-line-tag { color: var(--warn); }
+.ai-line-advice .ai-line-tag { color: var(--cyan); }
+.ai-line-text { color: var(--tx); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+
+/* action row: 追问 (opens QA drawer with THIS asset) / 查看报告 (jumps to
+   the reports tab) — the two exits a static card was missing */
+.ai-actions { margin-top: 10px; display: flex; gap: 8px; }
+.ai-act { display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--violet-bg); background: transparent;
+  color: var(--violet); font-size: 11px; padding: 4px 12px; border-radius: var(--r-s);
+  cursor: pointer; min-height: 28px; letter-spacing: .04em; }
+.ai-act:hover { background: var(--violet-bg);
+  border-color: var(--violet); color: var(--tx-hi); }
+.ai-act-ico { font-size: 12px; line-height: 1; }
+
 .ai-prov { margin-top: 10px; display: flex; align-items: center; gap: 8px;
   font-size: 10px; color: var(--tx-dim); }
 .ai-marker { color: var(--violet); font-weight: 700; letter-spacing: .14em;
@@ -676,7 +864,7 @@ watch(() => props.assetId, (v, o) => {
 
 /* alert card: state-colored left bar (spec §5.3 visual language) */
 .al { position: relative; padding: 10px 14px 10px 16px; border-bottom: 1px solid var(--line); }
-.al:last-child { border-bottom: 0; }
+.al:last-of-type { border-bottom: 0; }
 .al::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px;
   width: 2px; background: var(--al-c, var(--unknown)); }
 .al-head { display: flex; align-items: center; gap: 10px; }
@@ -689,6 +877,24 @@ watch(() => props.assetId, (v, o) => {
 .al-ack:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-ack:disabled { opacity: .55; cursor: default; }
 .al-body { margin-top: 5px; font-size: 12px; color: var(--tx); line-height: 1.5; }
+
+/* trigger metrics strip — the on-screen facts behind a warn/crit subject;
+   color = the metric's own level. One compact row above the alert list. */
+.al-triggers { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px;
+  border-bottom: 1px solid var(--line); font-size: 10.5px; }
+.al-trigger { letter-spacing: .04em; white-space: nowrap; cursor: default; }
+
+/* fold / ack-all footer — visible only when >3 rows (ALERT_FOLD_AT).
+   No border-top of its own: the last .al keeps its border-bottom as the
+   seam (:last-of-type misses it — the fold div is the last sibling), so a
+   self-drawn top line would double it. */
+.al-fold { display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+  font-size: 10.5px; color: var(--tx-dim); }
+.al-fold-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
+  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 26px; white-space: nowrap; }
+.al-fold-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
+.al-fold-btn:disabled { opacity: .55; cursor: default; }
 
 /* breakpoint: detail-tab side-rail collapse (1099.98px — asset tabs only) */
 @media (max-width: 1099.98px) {
