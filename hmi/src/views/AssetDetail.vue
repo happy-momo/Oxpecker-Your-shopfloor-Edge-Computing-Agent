@@ -27,6 +27,7 @@ import TabHistory from './asset/TabHistory.vue'
 import TabReports from './asset/TabReports.vue'
 import TabKnowledge from './asset/TabKnowledge.vue'
 import TabSettings from './asset/TabSettings.vue'
+import InfoTip from '../components/InfoTip.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -116,7 +117,11 @@ const dataAge = computed(() => {
   if (!windowEnd.value) return '—'
   const t = new Date(windowEnd.value).getTime()
   if (!Number.isFinite(t)) return '—'
-  const s = Math.max(0, Math.floor(rt.nowSec * 1000 - t))
+  // t is epoch MS, rt.nowSec is epoch SECONDS — fold the delta back to seconds
+  // before the s/m/h/d ladder. A raw ms delta against second thresholds made
+  // 2-minute-old data read as "1d" (age inflated 1000x; the stale color was
+  // computed correctly, so the row lied while looking healthy).
+  const s = Math.max(0, Math.floor((rt.nowSec * 1000 - t) / 1000))
   if (s < 60) return `${s}s`
   if (s < 3600) return `${Math.floor(s / 60)}m`
   if (s < 86400) return `${Math.floor(s / 3600)}h`
@@ -246,10 +251,12 @@ watch(assetId, () => {
           <div class="head-verdict">
             <VerdictFrame :color="verdictColor">
               <span class="vf-word" :style="{ color: verdictColor }">{{ verdictWord }}</span>
+              <InfoTip term="level" class="vf-tip" />
               <span class="vf-sep">·</span>
               <span class="vf-trust mono" :style="{ color: trustMeta[trustOf].color }">
                 可信度 {{ trustMeta[trustOf].label }}
               </span>
+              <InfoTip term="trust" class="vf-tip" />
             </VerdictFrame>
             <span v-if="stateReason" class="head-reason">{{ stateReason }}</span>
           </div>
@@ -258,11 +265,15 @@ watch(assetId, () => {
           <div class="facts mono">
             <span class="fact"><span class="fact-k">样本数</span><span class="fact-v">{{ sampleCount }}</span></span>
             <span class="fact-sep" />
-            <span class="fact"><span class="fact-k">覆盖率</span><span class="fact-v">{{ coveragePct }}%</span></span>
+            <span class="fact">
+              <span class="fact-k">覆盖率</span><span class="fact-v">{{ coveragePct }}%</span>
+              <InfoTip term="coverage" class="vf-tip" />
+            </span>
             <span class="fact-sep" />
             <span class="fact">
               <span class="fact-k">数据年龄</span>
               <span class="fact-v" :class="{ 'fact-stale': ageStale }">{{ dataAge }}</span>
+              <InfoTip term="dataAge" class="vf-tip" />
             </span>
           </div>
         </div>
@@ -352,6 +363,7 @@ watch(assetId, () => {
 
 .head-verdict { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .vf-word { font-size: 13px; font-weight: 700; letter-spacing: .14em; }
+.vf-tip { margin-left: 2px; }
 .vf-sep { color: var(--tx-dim); margin: 0 2px; }
 .vf-trust { font-size: 11px; letter-spacing: .1em; }
 .head-reason { font-size: 11.5px; color: var(--tx-dim); }

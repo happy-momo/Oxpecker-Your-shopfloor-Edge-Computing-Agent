@@ -76,6 +76,9 @@ export interface AssetCard {
     window_end: string
     headline: string
     latest_values: Record<string, number | null>
+    /** per-metric live level (info|warn|critical) — ranks ledger cells
+     * worst-first so excursions stay visible on many-metric assets */
+    latest_levels: Record<string, string>
     alerts: number
     series?: SparkPoint[]
   }
@@ -372,8 +375,13 @@ export const useRuntime = defineStore('runtime', {
             // values even while the timestamp says "刚刚" (P0 fix #37)
             if (Array.isArray(data.metrics) && data.metrics.length) {
               const lv: Record<string, number | null> = {}
-              for (const m of data.metrics) lv[m.key] = m.max ?? m.mean ?? null
+              const levels: Record<string, string> = {}
+              for (const m of data.metrics) {
+                lv[m.key] = m.max ?? m.mean ?? null
+                levels[m.key] = m.level || 'info'
+              }
               card.runtime.latest_values = lv
+              card.runtime.latest_levels = levels
               // append to the sparkline series (dedup by window_end)
               const series = card.runtime.series || []
               const first = data.metrics[0]

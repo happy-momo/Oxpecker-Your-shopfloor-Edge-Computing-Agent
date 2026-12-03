@@ -27,6 +27,7 @@ import CoverageBar from '../components/CoverageBar.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ConnStatus from '../components/ConnStatus.vue'
 import Sparkline from '../components/Sparkline.vue'
+import InfoTip from '../components/InfoTip.vue'
 
 const rt = useRuntime()
 const router = useRouter()
@@ -150,14 +151,51 @@ function trustLevelOf(c: AssetCard): 'high' | 'medium' | 'low' {
 }
 
 // -------------------------------------------------------------- ledger rows --
-/** mono readout per metric: key + value + unit (spec: 各指标最新值 mono) */
-function ledgerCells(c: AssetCard): Array<{ k: string; v: string; unit: string }> {
+// many-metric assets (scan-configured, 20+) would wrap a full key+value+unit
+// cell per metric into a multi-line row and turn the ledger into noise. The
+// summary keeps the row ONE line: worst-ranked cells first (excursions always
+// visible), the rest folded into a +N badge whose title carries every key.
+const LEDGER_CELL_LIMIT = 3
+
+/** worst-first ranking: critical > warn > info/unknown, ties keep config order */
+const LEVEL_RANK: Record<string, number> = { critical: 0, crit: 0, warn: 1 }
+
+interface LedgerCell { k: string; v: string; unit: string; level: string }
+
+function ledgerCells(c: AssetCard): LedgerCell[] {
   const cfg = c.config?.metrics || c.metrics || []
   const vals = c.runtime.latest_values || {}
+  const levels = c.runtime.latest_levels || {}
+  let cells: LedgerCell[]
   if (cfg.length) {
-    return cfg.map((m) => ({ k: m.key, v: fmtVal(vals[m.key]), unit: m.unit || '' }))
+    cells = cfg.map((m) => ({
+      k: m.key,
+      v: fmtVal(vals[m.key]),
+      unit: m.unit || '',
+      level: levels[m.key] || 'info',
+    }))
+  } else {
+    cells = Object.keys(vals).map((k) => ({ k, v: fmtVal(vals[k]), unit: '', level: levels[k] || 'info' }))
   }
-  return Object.keys(vals).map((k) => ({ k, v: fmtVal(vals[k]), unit: '' }))
+  return cells
+    .map((cell, i) => ({ ...cell, i }))
+    .sort((a, b) => (LEVEL_RANK[a.level] ?? 2) - (LEVEL_RANK[b.level] ?? 2) || a.i - b.i)
+    .map(({ i, ...cell }) => cell)
+}
+
+function ledgerShown(c: AssetCard): LedgerCell[] {
+  return ledgerCells(c).slice(0, LEDGER_CELL_LIMIT)
+}
+
+/** all keys beyond the shown three — the +N badge's hover list */
+function ledgerHiddenKeys(c: AssetCard): string[] {
+  return ledgerCells(c).slice(LEDGER_CELL_LIMIT).map((cell) => cell.k)
+}
+
+function ledgerLevelColor(level: string): string {
+  if (level === 'critical' || level === 'crit') return 'var(--crit)'
+  if (level === 'warn') return 'var(--warn)'
+  return 'var(--tx-hi)'
 }
 
 function fmtVal(v: number | null | undefined): string {
@@ -263,7 +301,10 @@ onMounted(() => {
                 >{{ slopeText(trendOf(c), unitOf(c, firstKeyOf(c))) }}</span>
               </div>
               <div class="vrow-trust">
-                <span class="eyebrow">可信度</span>
+                <span class="vrow-trust-label">
+                  <span class="eyebrow">可信度</span>
+                  <InfoTip term="trust" class="vrow-tip" />
+                </span>
                 <TrustBar :trust="trustPct(c)" :level="trustLevelOf(c)" />
               </div>
               <div class="vrow-actions">
@@ -326,9 +367,21 @@ onMounted(() => {
           <span class="lrow-name">{{ c.name }}</span>
           <span v-if="ledgerNote(c)" class="lrow-note">{{ ledgerNote(c) }}</span>
           <span v-else class="lrow-vals mono">
-            <span v-for="cell in ledgerCells(c)" :key="cell.k" class="lrow-val" :title="cell.k">
-              <span class="lrow-key">{{ cell.k }}</span> {{ cell.v }}<span class="lrow-unit">{{ cell.unit }}</span>
+            <span
+              v-for="cell in ledgerShown(c)"
+              :key="cell.k"
+              class="lrow-val"
+              :title="cell.k"
+            >
+              <span class="lrow-key">{{ cell.k }}</span>
+              <span :style="{ color: ledgerLevelColor(cell.level) }">{{ cell.v }}</span>
+              <span class="lrow-unit">{{ cell.unit }}</span>
             </span>
+            <span
+              v-if="ledgerHiddenKeys(c).length"
+              class="lrow-more mono"
+              :title="ledgerHiddenKeys(c).join('、')"
+            >+{{ ledgerHiddenKeys(c).length }}</span>
           </span>
           <span class="lrow-cov"><CoverageBar :coverage="c.runtime.coverage" :samples="c.runtime.sample_count" /></span>
           <span class="lrow-dot">
@@ -382,6 +435,8 @@ onMounted(() => {
 .vrow-spark :deep(.spark) { height: 24px; }
 .vrow-slope { font-size: 10px; color: var(--tx-dim); }
 .vrow-trust { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.vrow-trust-label { display: inline-flex; align-items: center; gap: 4px; }
+.vrow-tip { margin-left: 0; }
 .vrow-actions { display: flex; gap: 6px; }
 
 .act {
@@ -431,10 +486,15 @@ onMounted(() => {
 .lrow-name { font-size: 12.5px; color: var(--tx-hi); font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lrow-note { font-size: 11.5px; color: var(--tx-dim); }
-.lrow-vals { display: flex; gap: 16px; flex-wrap: wrap; min-width: 0; }
+.lrow-vals { display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; min-width: 0; }
 .lrow-val { font-size: 12px; color: var(--tx-hi); white-space: nowrap; }
 .lrow-key { color: var(--tx-dim); font-size: 10px; }
 .lrow-unit { color: var(--tx-dim); font-size: 10px; margin-left: 2px; }
+.lrow-more {
+  font-size: 10px; color: var(--tx-dim); font-weight: 700;
+  border: 1px solid var(--line-2); border-radius: 999px;
+  padding: 1px 7px; white-space: nowrap; cursor: help; background: var(--bg2);
+}
 .lrow-cov, .lrow-dot { display: inline-flex; }
 .lrow-alert { font-size: 11px; font-weight: 700; color: var(--crit);
   border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 7px;

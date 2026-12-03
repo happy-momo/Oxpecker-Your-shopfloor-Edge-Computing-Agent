@@ -14,6 +14,7 @@
 // below this badge (deterministic provenance vs AI output stay separated).
 import { computed } from 'vue'
 import { stateMeta, trustMeta, type AssetState, type TrustLevel } from '../theme/meta'
+import InfoTip from './InfoTip.vue'
 
 const props = defineProps<{ meta: Record<string, any> | null | undefined }>()
 
@@ -95,17 +96,22 @@ const lowTrust = computed(() =>
   <div class="sb" role="group" aria-label="数据范围（机器生成）">
     <div class="sb-head">
       <span class="sb-title">DATA-SCOPE · 数据范围</span>
+      <InfoTip term="dataScope" />
       <span class="sb-machine">机器生成</span>
     </div>
 
     <div class="sb-grid mono">
       <div class="sb-cell">
         <span class="sb-k">状态</span>
-        <span class="sb-v" :style="{ color: statusColor }">{{ statusLabel }}</span>
+        <span class="sb-v" :style="{ color: statusColor }">{{ statusLabel }}
+          <InfoTip term="state" />
+        </span>
       </div>
       <div class="sb-cell">
         <span class="sb-k">可信度</span>
-        <span class="sb-v" :style="{ color: trustColor }">{{ trustLabel }}</span>
+        <span class="sb-v" :style="{ color: trustColor }">{{ trustLabel }}
+          <InfoTip term="trust" />
+        </span>
       </div>
       <div class="sb-cell">
         <span class="sb-k">样本数</span>
@@ -113,7 +119,9 @@ const lowTrust = computed(() =>
       </div>
       <div class="sb-cell">
         <span class="sb-k">覆盖率</span>
-        <span class="sb-v">{{ coveragePct === '—' ? '—' : coveragePct + '%' }}</span>
+        <span class="sb-v">{{ coveragePct === '—' ? '—' : coveragePct + '%' }}
+          <InfoTip term="coverage" />
+        </span>
       </div>
       <div class="sb-cell sb-wide">
         <span class="sb-k">时间窗</span>
@@ -162,7 +170,7 @@ const lowTrust = computed(() =>
 .sb-wide { grid-column: 1 / -1; }
 .sb-k { font-size: 9.5px; letter-spacing: .1em; color: var(--tx-dim); }
 .sb-v { font-size: 12px; color: var(--tx-hi); font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere; }
+  overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; }
 
 .sb-note { margin: 0; padding: 8px 14px 10px; font-size: 11.5px; color: var(--warn);
   border-top: 1px solid var(--cyan-dim); line-height: 1.55; }

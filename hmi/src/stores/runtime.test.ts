@@ -26,6 +26,7 @@ function card(assetId: string): AssetCard {
       window_end: '',
       headline: '',
       latest_values: {},
+      latest_levels: {},
       alerts: 0,
     },
   }
