@@ -9,7 +9,7 @@
      Task 7. The no-param route `/asset` picks the first known asset client-side
      (the router deliberately does not bake a fake :assetId into the URL). -->
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessageSquare, RefreshCw } from '@lucide/vue'
 import { useRuntime, type SnapshotPayload } from '../stores/runtime'
@@ -166,6 +166,15 @@ const TABS = [
 
 type TabKey = typeof TABS[number]['key']
 const activeTab = ref<TabKey>('live')
+
+// gotoTab(tabKey) — provided so tab-body children (TabLive's AI card 查看报告
+// button) can jump to a sibling tab without a route-level deep link. Cast to
+// (tab: string) for the inject contract; invalid keys land on the fallback in
+// the setter below.
+provide('gotoTab', (tab: string) => {
+  const hit = TABS.find((t) => t.key === tab)
+  if (hit) activeTab.value = hit.key
+})
 
 function onTabKeydown(event: KeyboardEvent): void {
   const tab = event.target instanceof HTMLElement
