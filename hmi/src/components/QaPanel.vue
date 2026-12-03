@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// QaPanel — the ONE QA surface shared by the drawer (App shell, 420px) and the
-// fullscreen /qa route (spec §5.4). Owns: asset context bar (Reka Select when
-// no assetId prop), the per-asset thread, the input row (Enter send /
+// QaPanel — the ONE QA surface, hosted by the global drawer / dock (App
+// shell, 420px; spec §5.4). Owns: asset context bar (Reka Select when no
+// assetId prop), the per-asset thread, the input row (Enter send /
 // Shift+Enter newline) and the allow_stale override switch (input border turns
 // warn while degraded mode is on).
 //
@@ -28,17 +28,17 @@ import MarkdownView from './MarkdownView.vue'
 import EmptyState from './EmptyState.vue'
 import InfoTip from './InfoTip.vue'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   assetId?: string
-  fullscreen?: boolean
-}>(), { fullscreen: false })
+}>()
 
 const rt = useRuntime()
 const qa = useQaStore()
 
 // ----------------------------------------------------------- asset context --
-// The drawer passes the current asset (fixed context); fullscreen offers the
-// Reka Select. Both paths read the same store thread per asset id.
+// The drawer passes the current asset (fixed context); an unpinned drawer with
+// no asset offers the Reka Select. Both paths read the same store thread per
+// asset id.
 const assets = computed<AssetCard[]>(() => rt.assets)
 const internalAssetId = ref(props.assetId || assets.value[0]?.asset_id || '')
 const assetId = computed<string>(() => props.assetId || internalAssetId.value)
@@ -132,11 +132,11 @@ function kindOf(m: QaMsg): string {
 </script>
 
 <template>
-  <div class="qp" :class="{ 'qp-fs': fullscreen }">
+  <div class="qp">
     <!-- ─── asset context bar ────────────────────────────────────────────── -->
     <div class="qp-ctx">
       <span class="qp-ctx-k">资产</span>
-      <!-- drawer: fixed asset passed by the shell; fullscreen: selectable -->
+      <!-- fixed asset passed by the shell; otherwise selectable -->
       <span v-if="props.assetId" class="qp-ctx-name mono">{{ assetName }}</span>
       <SelectRoot v-else v-model="internalAssetId">
         <SelectTrigger class="qp-select" aria-label="选择资产">
@@ -267,7 +267,6 @@ function kindOf(m: QaMsg): string {
 
 <style scoped>
 .qp { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.qp-fs { max-width: 860px; margin: 0 auto; width: 100%; }
 
 /* ── asset context bar ── */
 .qp-ctx { display: flex; align-items: center; gap: 10px; padding: 0 0 10px;

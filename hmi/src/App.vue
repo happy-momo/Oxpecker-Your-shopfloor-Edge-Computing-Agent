@@ -33,6 +33,11 @@ function onResize() { narrow.value = window.innerWidth < 900 }
 // ---------------------------------------------------------------- QA drawer --
 const qaOpen = ref(false)
 const qaAssetId = ref<string | undefined>(undefined)
+// QA pin-to-dock: only meaningful on wide screens (narrow falls back to a
+// fullscreen drawer anyway); resizing below the threshold auto-unpins so the
+// 420px dock never overlaps content on a tablet.
+const qaPinned = ref(false)
+watch(narrow, (isNarrow) => { if (isNarrow) qaPinned.value = false })
 /** openQa(assetId?) — the injected hook every view calls (fix A). */
 function openQa(assetId?: string) {
   qaAssetId.value = assetId || undefined
@@ -201,7 +206,7 @@ function onNavigate(name: string) {
       @open-qa="openQa()"
     />
 
-    <main class="content">
+    <main class="content" :class="{ 'content-docked': qaOpen && qaPinned && !narrow }">
       <!-- bootstrap / load failure: honest failure surface with a retry -->
       <div v-if="rt.loadError" class="load-error">
         <span class="eyebrow">连接状态</span>
@@ -212,7 +217,12 @@ function onNavigate(name: string) {
     </main>
   </div>
 
-  <QaDrawer :open="qaOpen" :asset-id="qaAssetId" @close="qaOpen = false" />
+  <QaDrawer
+    v-model:pinned="qaPinned"
+    :open="qaOpen"
+    :asset-id="qaAssetId"
+    @close="qaOpen = false"
+  />
   <PinDialog
     :open="pinOpen"
     :busy="pinBusy"
@@ -228,6 +238,11 @@ function onNavigate(name: string) {
 
 .content { flex: 1; min-width: 0; min-height: 0; overflow: hidden auto;
   padding: 16px 20px 24px; max-width: 1520px; }
+
+/* QA dock yield: when the drawer is pinned open on a wide screen the main
+   content reserves the 420px panel width instead of being covered by it —
+   "ask while watching the chart" requires the chart to stay visible. */
+.content-docked { padding-right: 444px; max-width: none; }
 
 /* narrow: the rail becomes a bottom tab bar (AppRail's media query restyles
    itself; here we only stack the shell vertically) */
