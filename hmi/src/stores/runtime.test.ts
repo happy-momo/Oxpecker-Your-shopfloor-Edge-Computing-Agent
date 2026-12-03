@@ -4,11 +4,19 @@ import { api } from '../api/http'
 import { useRuntime, type AlertRec, type AssetCard } from './runtime'
 
 vi.mock('../api/http', () => ({
-  api: { get: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn() },
   connectSSE: vi.fn(() => () => {}),
   setToken: vi.fn(),
   UnauthorizedError: class UnauthorizedError extends Error {},
 }))
+// the store's bulk actions import from '../api' — mock the same functions it
+// actually calls so the tests exercise the real mirror logic, not the endpoint
+vi.mock('../api', () => ({
+  ackAllAsset: vi.fn(),
+  ackAllFleet: vi.fn(),
+}))
+
+import { ackAllAsset, ackAllFleet } from '../api'
 
 function card(assetId: string): AssetCard {
   return {
@@ -50,6 +58,9 @@ describe('runtime alert loading', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.mocked(api.get).mockReset()
+    vi.mocked(api.post).mockReset()
+    vi.mocked(ackAllAsset).mockReset()
+    vi.mocked(ackAllFleet).mockReset()
   })
 
   it('marks a partial asset failure instead of presenting a false empty state', async () => {
@@ -75,5 +86,65 @@ describe('runtime alert loading', () => {
 
     expect(rt.alerts).toEqual([])
     expect(rt.alertsPartialFailure).toBe(false)
+  })
+})
+
+describe('bulk ack mirrors the store, not just the server ledger', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.post).mockReset()
+    vi.mocked(ackAllAsset).mockReset()
+    vi.mocked(ackAllFleet).mockReset()
+  })
+
+  /** the bug this guards: 全场确认 rewrote the server ledger but rt.alerts
+   * never updated — the Alerts table kept showing acknowledged rows (and the
+   * severity chips stayed inflated) until a full page refresh. */
+  it('acknowledgeFleet marks matching rows acked + updates card badges', async () => {
+    const rt = useRuntime()
+    const a1 = alert('pump1')
+    const a2 = alert('fan1')
+    const acked = { ...alert('motor1'), acked: true }
+    const filteredOut = { ...alert('pump1'), subject: 'warn', state: 'warn' }
+    rt.overviewCards = [card('pump1'), card('fan1')]
+    rt.overviewCards[0].runtime.alerts = 1
+    rt.overviewCards[1].runtime.alerts = 1
+    rt.alerts = [a1, a2, acked, filteredOut]
+    vi.mocked(ackAllFleet).mockResolvedValueOnce({ acked: 3 })
+
+    // subject filter — only the offline-subject rows should flip
+    const total = await rt.acknowledgeFleet('offline', '')
+
+    expect(total).toBe(3)
+    expect(ackAllFleet).toHaveBeenCalledWith('', 'offline')
+    expect(a1.acked).toBe(true)
+    expect(a2.acked).toBe(true)
+    expect(acked.acked).toBe(true)          // already acked — untouched
+    expect(filteredOut.acked).toBe(false)   // subject mismatch — untouched
+    expect(rt.unackedAlerts).toHaveLength(1)
+    // per-asset badge recomputed from the mirrored rows
+    expect(rt.overviewCards[0].runtime.alerts).toBe(1)  // the warn row survived
+    expect(rt.overviewCards[1].runtime.alerts).toBe(0)
+  })
+
+  it('acknowledgeMany sweeps only the given assets and mirrors them', async () => {
+    const rt = useRuntime()
+    const a1 = alert('pump1')
+    const a2 = alert('fan1')
+    rt.overviewCards = [card('pump1'), card('fan1')]
+    rt.alerts = [a1, a2]
+    vi.mocked(ackAllAsset).mockResolvedValue({ acked: 1 })
+
+    const total = await rt.acknowledgeMany(['pump1'], null, '已处理')
+
+    expect(total).toBe(1)
+    expect(ackAllAsset).toHaveBeenCalledTimes(1)
+    expect(ackAllAsset).toHaveBeenCalledWith('pump1', null, '已处理')
+    expect(a1.acked).toBe(true)
+    expect((a1 as any).ack_note).toBe('已处理')
+    expect(a1.acked_at).toEqual(expect.any(Number))
+    expect(a2.acked).toBe(false)
+    expect(rt.unackedAlerts).toHaveLength(1)
   })
 })

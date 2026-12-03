@@ -10,7 +10,6 @@
 import { computed, ref, watch } from 'vue'
 import { AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogOverlay, AlertDialogPortal, AlertDialogRoot, AlertDialogTitle } from 'reka-ui'
-import { ackAllAsset, ackAllFleet } from '../api'
 import { fmtTs } from '../utils/fmt'
 import { useRuntime, type AlertRec } from '../stores/runtime'
 import { toast } from '../stores/toast'
@@ -76,6 +75,11 @@ function displayHeadline(a: AlertRec): string {
 // fmtTs comes from ../utils/fmt (identical epoch formatting)
 
 // ------------------------------------------------------------------- ack --
+// ALL ack paths go through the runtime store — a successful ack must update
+// rt.alerts locally (rows, severity chips, badges), not just the server ledger.
+// The bulk paths used to be bare api calls: the server rewrote the ledger but
+// the store never updated, so the table kept showing acknowledged alerts until
+// a page refresh (Alerts center "全场确认 didn't clear anything" bug).
 async function confirm(): Promise<void> {
   if (sending.value) return
   sending.value = true
@@ -87,14 +91,11 @@ async function confirm(): Promise<void> {
     } else if (props.fleet) {
       // honor the active severity filter — a fleet sweep must never silently
       // widen beyond what the operator is looking at
-      const r = await ackAllFleet(n, props.subject || null)
-      toast(`全场已确认 ${r?.acked ?? 0} 条${n ? '，备注已记入反馈' : ''}`)
+      const total = await rt.acknowledgeFleet(props.subject || null, n)
+      toast(`全场已确认 ${total} 条${n ? '，备注已记入反馈' : ''}`)
     } else {
-      let total = 0
-      for (const id of props.assets || []) {
-        const r = await ackAllAsset(id, props.subject || null, n)
-        total += r?.acked ?? 0
-      }
+      // bulk-ack the filtered assets (subject filter applies at the API)
+      const total = await rt.acknowledgeMany(props.assets || [], props.subject || null, n)
       toast(`已批量确认 ${total} 条${n ? '，备注已记入反馈' : ''}`)
     }
     emit('confirmed')
