@@ -38,6 +38,7 @@ from oxpecker.config.model import (AdviserConfig, AlertLevel, AssetSpec,
                                    SourceSpec, TrustLevel)
 from oxpecker.core.asset_store import AssetStore
 from oxpecker.core.scheduler import Supervisor
+from oxpecker.ingest.base import PollingSource
 from oxpecker.llm.gateway import LLMResult
 
 
@@ -432,3 +433,94 @@ def test_run_tick_delivers_snapshots(tmp_path: Path) -> None:
 
     asyncio.run(scenario())
     assert sorted(seen) == ["a0", "a1", "a2"]
+
+
+# ---------------------------------------------------------------------------
+# P3: PollingSource — shared background poll-loop backbone (OPC UA / Modbus)
+# ---------------------------------------------------------------------------
+
+class _FakePolling(PollingSource):
+    """Minimal PollingSource: session is a counter, reads tick a clock."""
+
+    kind = "simulator"  # kind only labels logs
+
+    def __init__(self, spec, *, fail_reads: int = 0):
+        super().__init__(spec)
+        self.reads = 0
+        self.opens = 0
+        self.closes = 0
+        self._fail_reads = fail_reads
+
+    async def _open_session(self):
+        self.opens += 1
+        return object()
+
+    async def _close_session(self, session) -> None:
+        self.closes += 1
+
+    async def _read_one_sample(self, session):
+        if self._fail_reads and self.reads < self._fail_reads:
+            self.reads += 1
+            raise RuntimeError("simulated read failure")
+        self.reads += 1
+        return {"ts": datetime.now(timezone.utc).isoformat(), "v": float(self.reads)}
+
+    def _fail_forever(self) -> None:
+        self._fail_reads = 10**9
+
+
+def _poll_spec(tmp_path: Path, poll: float = 0.1) -> SourceSpec:
+    return SourceSpec(kind=SourceKind.SIMULATOR, asset_id="a0",
+                      poll_interval_s=poll)
+
+
+def test_polling_source_buffers_and_drains(tmp_path: Path) -> None:
+    """The background loop buffers samples; pull drains [start, end)."""
+    import asyncio
+    from datetime import timedelta
+
+    src = _FakePolling(_poll_spec(tmp_path))
+
+    async def scenario():
+        end = datetime.now(timezone.utc)
+        # window includes the near future so buffered samples land inside
+        rows = await asyncio.wait_for(
+            src.pull(end - timedelta(seconds=2), end + timedelta(seconds=2)),
+            timeout=3)
+        assert rows, "first pull should return the first buffered sample"
+        assert src.reads >= 1
+        await asyncio.sleep(0.3)  # ~3 more polls at 0.1 s
+        end2 = datetime.now(timezone.utc) + timedelta(seconds=2)
+        # wide window: covers samples buffered since the FIRST pull drained
+        # the buffer (start2 must predate the 0.3 s of accumulation)
+        rows2 = await src.pull(end2 - timedelta(seconds=5), end2)
+        assert len(rows2) >= 2, "loop should keep buffering between pulls"
+        await src.aclose()
+
+    asyncio.run(scenario())
+    assert src.opens == 1  # long-lived session across pulls
+    assert src.closes == 1  # closed exactly once on aclose
+
+
+def test_polling_source_reconnects_after_failure(tmp_path: Path) -> None:
+    """A failing read tears the session down; the loop reopens with backoff."""
+    import asyncio
+    from datetime import timedelta
+
+    src = _FakePolling(_poll_spec(tmp_path), fail_reads=1)
+
+    async def scenario():
+        # wide window: reconnection (1 s + backoff) delays the first good
+        # sample past a narrow window's end
+        end = datetime.now(timezone.utc) + timedelta(seconds=10)
+        rows = await asyncio.wait_for(
+            src.pull(end - timedelta(seconds=10), end), timeout=8)
+        assert rows  # eventually a good read came through
+        # drain INSIDE the same event loop: a background task cannot hop
+        # loops after asyncio.run closes the first one
+        await src.aclose()
+
+    asyncio.run(scenario())
+    assert src.opens >= 2, "session must be reopened after read failures"
+    assert src.closes >= 1
+    # the first backoff is 1 s; recovery within ~3 s proves the loop is alive
