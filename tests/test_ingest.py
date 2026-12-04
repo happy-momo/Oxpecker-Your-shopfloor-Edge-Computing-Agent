@@ -74,6 +74,9 @@ def test_modbus_source_reads_and_decodes_mapped_registers(monkeypatch) -> None:
         def close(self) -> None:
             captured["closed"] = True
 
+        async def aclose(self) -> None:
+            self.close()
+
     monkeypatch.setattr(modbus_module, "AsyncModbusTcpClient", _Client)
     source = create_source(SourceSpec(
         kind=SourceKind.MODBUS,
@@ -100,13 +103,19 @@ def test_modbus_source_reads_and_decodes_mapped_registers(monkeypatch) -> None:
 
     async def run() -> None:
         now = datetime.now(timezone.utc)
-        rows = await source.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
-        assert len(rows) == 1
-        assert rows[0]["temp"] == 24.5
-        assert rows[0]["rpm"] == 15
-        assert rows[0]["pressure"] == -5
-        assert rows[0]["vibration"] == 1.5
-        assert rows[0]["running"] == 1
+        # P3: pulls now drain the background poll loop's buffer — read once
+        # via the session hooks directly (decode mapping), then via pull
+        # (loop lifecycle). Both go through the mocked client.
+        session = await source._open_session()
+        try:
+            row = await source._read_one_sample(session)
+            assert row["temp"] == 24.5
+            assert row["rpm"] == 15
+            assert row["pressure"] == -5
+            assert row["vibration"] == 1.5
+            assert row["running"] == 1
+        finally:
+            await source._close_session(session)
         assert captured["endpoint"] == ("192.168.10.20", 1502, 5)
         assert captured["reads"] == [
             ("holding", 0, 2, 7),
@@ -115,6 +124,7 @@ def test_modbus_source_reads_and_decodes_mapped_registers(monkeypatch) -> None:
             ("input", 4, 2, 7),
             ("coils", 7, 1, 7),
         ]
+        await source.aclose()
         assert captured["closed"] is True
 
     _run(run())
@@ -180,10 +190,26 @@ def test_modbus_read_error_closes_client(monkeypatch) -> None:
     ))
 
     async def run() -> None:
-        now = datetime.now(timezone.utc)
-        with pytest.raises(RuntimeError, match="Modbus read failed"):
-            await source.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
+        # P3: read errors now surface from the poll loop (logged + backoff),
+        # not from pull. Drive one session read directly and assert the
+        # loop-visible behavior: the exception propagates out of
+        # _read_one_sample and _close_session runs.
+        session = await source._open_session()
+        try:
+            with pytest.raises(RuntimeError, match="Modbus read failed"):
+                await source._read_one_sample(session)
+        finally:
+            await source._close_session(session)
         assert captured["closed"] is True
+        # pull must NOT crash on a dead server — it times out waiting for
+        # the first sample (backoff loop) instead of raising into the tick
+        now = datetime.now(timezone.utc)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                source.pull(now - timedelta(seconds=1),
+                            now + timedelta(seconds=1)),
+                timeout=1.5)
+        await source.aclose()
 
     _run(run())
 
@@ -216,6 +242,7 @@ def test_modbus_source_reads_from_local_tcp_server() -> None:
             kind=SourceKind.MODBUS,
             asset_id="pump1",
             url=f"modbus://127.0.0.1:{port}",
+            poll_interval_s=0.1,
             params={
                 "unit_id": 1,
                 "register_map": {
@@ -228,16 +255,26 @@ def test_modbus_source_reads_from_local_tcp_server() -> None:
             },
         ))
         try:
+            # P3: samples accumulate in the background loop's buffer; pull
+            # starts the loop lazily. Kick a pull first (it waits for the
+            # first sample), let the 0.1 s loop run, then drain a 1 s window.
+            end0 = datetime.now(timezone.utc)
+            warmup = asyncio.create_task(source.pull(end0 - timedelta(seconds=1), end0))
+            await asyncio.wait_for(asyncio.shield(warmup), timeout=3)
+            await asyncio.sleep(0.35)
             end = datetime.now(timezone.utc)
             start = end - timedelta(seconds=1)
             rows = await asyncio.wait_for(
                 source.pull(start, end),
                 timeout=3,
             )
+            assert rows, "poll loop should have buffered samples"
             assert rows[0]["temp"] == 321
             timestamp = datetime.fromisoformat(rows[0]["ts"])
             assert timestamp.tzinfo is not None
             assert start <= timestamp < end
+            # wall-clock stamps from a live loop land inside the window
+            assert len(rows) >= 2, "0.35 s at 0.1 s poll ≈ 3 samples"
         finally:
             await source.aclose()
             await server.shutdown()
@@ -452,6 +489,14 @@ def test_opcua_source_reads_mapped_nodes_and_closes(monkeypatch, tmp_path: Path)
             return self
 
         async def __aexit__(self, *_args):
+            captured["closed"] = True
+
+        # P3: PollingSource session lifecycle (explicit connect/disconnect
+        # replaces the old async-with inside the connector)
+        async def connect(self) -> None:
+            captured["connected"] = True
+
+        async def disconnect(self) -> None:
             captured["closed"] = True
 
     cert = tmp_path / "client.pem"

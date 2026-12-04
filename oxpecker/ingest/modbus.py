@@ -1,4 +1,20 @@
-"""Modbus TCP client for polling configured device registers."""
+"""Modbus TCP client for polling configured device registers.
+
+P3: ModbusSource now derives from PollingSource — one background poll loop
+per source instance (long-lived connection, deadline-anchored cadence,
+bounded buffer, pull drains the window). Before this, every pull opened a
+FRESH TCP client, read the mapped registers once, and returned a single
+sample: with a 60 s window and sample_freq 1 Hz, coverage measured 1/60 →
+INSUFFICIENT → the read/learn gates rejected the asset (parameter-semantics
+collapse — poll_interval_s was a dead parameter and monitor_interval_s was
+the de-facto acquisition rate).
+
+Timestamps are wall-clock (read-completion time): Modbus is a bus protocol
+with no device clock in the response, so samples are stamped when the read
+completes. Side benefit vs OPC UA's device-clock SourceTimestamp: the sample
+clock shares the window's clock domain, so coverage straddling loss is
+smaller.
+"""
 
 from __future__ import annotations
 
@@ -6,13 +22,13 @@ import ipaddress
 import math
 import struct
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from pymodbus.client import AsyncModbusTcpClient
 
 from ..config.model import SourceKind, SourceSpec
-from .base import DataSource, Sample
+from .base import PollingSource, Sample
 
 _READ_AREAS = {"coils", "discrete_inputs", "holding_registers", "input_registers"}
 _REGISTER_TYPES = {"uint16", "int16", "uint32", "int32", "float32"}
@@ -81,8 +97,8 @@ def _register(metric: str, raw: object) -> _Register:
     return _Register(area, address, data_type, scale, offset, word_order)
 
 
-class ModbusSource(DataSource):
-    """Read one mapped Modbus TCP sample for each scheduler poll."""
+class ModbusSource(PollingSource):
+    """Read one mapped Modbus TCP sample per poll-loop iteration."""
 
     kind = SourceKind.MODBUS.value
 
@@ -189,29 +205,29 @@ class ModbusSource(DataSource):
             raise ValueError(f"Modbus value is not finite for metric: {metric}")
         return scaled
 
-    async def pull(self, window_start: datetime, window_end: datetime) -> list[Sample]:
-        if window_start.tzinfo is None or window_end.tzinfo is None:
-            raise ValueError("Modbus sample windows must include a timezone")
-        if window_end <= window_start:
-            raise ValueError("Modbus sample window end must be after its start")
-
+    async def _open_session(self) -> AsyncModbusTcpClient:
+        """Open ONE long-lived client; the poll loop reuses it until it dies."""
         client = AsyncModbusTcpClient(
             self._host, port=self._port, timeout=self._timeout_s,
         )
-        try:
-            if not await client.connect():
-                raise ConnectionError("Modbus TCP connection failed")
-            values = {
-                metric: await self._read_value(client, metric, register)
-                for metric, register in self._registers.items()
-            }
-        finally:
+        if not await client.connect():
             client.close()
+            raise ConnectionError("Modbus TCP connection failed")
+        return client
 
-        start = window_start.astimezone(timezone.utc)
-        end = window_end.astimezone(timezone.utc)
-        # Scheduler windows close before the live register read begins.
-        timestamp = min(datetime.now(timezone.utc), end - timedelta(microseconds=1))
-        if timestamp < start:
-            return []
-        return [{"ts": timestamp.isoformat(), **values}]
+    async def _close_session(self, session: AsyncModbusTcpClient) -> None:
+        try:
+            session.close()
+        except Exception:  # noqa: BLE001 — close is best-effort
+            pass
+
+    async def _read_one_sample(self, session: AsyncModbusTcpClient) -> Sample:
+        values = {
+            metric: await self._read_value(session, metric, register)
+            for metric, register in self._registers.items()
+        }
+        # Modbus responses carry no device clock: stamp the sample at
+        # read-completion time (wall clock, same domain as the analysis
+        # window cut → smaller coverage straddling loss than a device clock)
+        timestamp = datetime.now(timezone.utc)
+        return {"ts": timestamp.isoformat(), **values}
