@@ -43,6 +43,12 @@ deterministic evidence (machine-generated snapshot facts). Update the knowledge 
 - Every number you write MUST come from the EVIDENCE block, the EXISTING
   MEMORY, the FEEDBACK notes, or the PREVIOUS CONCLUSION. Never invent values.
 
+Write the knowledge entries in Chinese (Simplified) — the knowledge base is
+read by Chinese-speaking operators and engineers. Keep existing entries that
+are already in English only if they are being quoted as evidence; otherwise
+translate them when you rewrite. Keep metric keys, units, numbers, and
+markdown structure unchanged.
+
 Under NO circumstances return commentary. Return the ENTIRE new MEMORY.md
 content (markdown) as your final message.
 

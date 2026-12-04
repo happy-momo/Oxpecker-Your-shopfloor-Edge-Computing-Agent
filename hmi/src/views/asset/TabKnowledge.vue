@@ -67,6 +67,9 @@ const chapters = computed<Array<{ title: string; body: string }>>(() => {
     const nl = p.indexOf('\n')
     const title = (nl >= 0 ? p.slice(0, nl) : p).trim().replace(/^#\s*/, '') || '(untitled)'
     const body = (nl >= 0 ? p.slice(nl + 1) : '').trim()
+    // 跳过无正文的片段：纯标题“序章”（如 `# 设备运行记忆`）没有信息量，
+    // 只会在页签栏多一个点开后空白的 tab；有正文的序章仍然保留
+    if (!body) continue
     // keep the original heading markdown so MarkdownView renders it
     out.push({ title, body: '## ' + title + '\n\n' + body })
   }

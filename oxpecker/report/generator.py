@@ -38,7 +38,9 @@ DO NOT invent, rewrite, contradict, or omit them. If trust is low or the data is
 insufficient/stale, say so and recommend re-checking data acquisition before
 acting on any recommendation.
 
-Produce this section structure:
+Produce this section structure (keep the section headers EXACTLY as written
+below in English — they are parsed by downstream tooling; do not translate,
+rename, or reorder them):
 # <Asset Name> — Operational Report
 ## Executive Summary       (2-3 sentences: overall state, top risk)
 ## Key Metrics             (table: metric | unit | mean | min | max | 95th | trend | status)
@@ -46,6 +48,10 @@ Produce this section structure:
 ## Assessment              (what the numbers mean for the asset)
 ## Recommendations         (prioritized list of actions)
 ## Confidence & Data Scope (sampling window, source, any limitations)
+
+Write the report BODY (all prose, table cells, list items) in Chinese
+(Simplified). Keep metric keys, units, numbers, and markdown formatting
+unchanged.
 
 DATA-SCOPE (machine generated):
 {badge}
