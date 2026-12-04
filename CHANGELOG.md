@@ -4,6 +4,43 @@
 
 ---
 
+## 0.8.3 — 2026-12-04（规模化改造：调度雪崩修复与采集层统一）
+
+面向多资产部署（数十到百级设备）的四阶段改造：tick 内长任务串行引发的“03:00 雪崩”、coverage 零容差误判、资产串行采集、采集循环重复实现、账本全量重写。后端测试 365 项全绿（新增 18 项）。
+
+### P0：cron 任务去阻塞（`scheduler.py`）
+
+- **根因**：deep_report / learn / eval 三个 LLM 长任务在调度 tick 内串行 `await`（cron 日档触发时 100 资产 ≈ 50 分钟），期间快照全部越过 STALE 线 → 读门禁集体拒绝 → “03:00 全场不可问答”。
+- `run_due_jobs` 改为 **fire-and-forget 后台任务**（`_spawn_bg_job` + `_bg_tasks` 集合防 GC），tick 时长从 `N × LLM` 缩回 `N × (pull + analyze)`；任务体仍在 per-asset 锁内与 run_once 互斥，异常落 runlog 审计；eval 的采样 seed 从 slot 派生，去阻塞后确定性不变。
+- `_job_sema: asyncio.Semaphore` 限流并发 LLM 任务，新配置键 **`max_concurrent_jobs`**（默认 2，本地 Ollama 最安全并发 1–2）；`stop()` 时 cancel 并排空在飞任务，不留孤儿协程。
+
+### P1：coverage 状态判定容差（`coverage_full_tol`）
+
+- **根因**：真实 OPC UA 源实测 coverage 0.967（样本时间戳用设备时钟 SourceTimestamp，窗口端点用墙钟切割，骑跨损耗永远拿不到 1.0），零容差 `< 1.0` 判定使其永久 PARTIAL，信任度封顶。
+- 新配置键 **`coverage_full_tol`**（默认 0.05）：仅作用于**状态判定**（`coverage < 1.0 - tol` 才降 PARTIAL），数值 coverage 落盘不变——审计、评测、LLM 证据继续看到真实分数，数值层诚实 + 状态层宽容。
+- 加载校验红线 `0.0 ≤ tol < coverage_threshold / 2`（容差不可能吞掉 PARTIAL/INSUFFICIENT 分界语义）；`analyze(config=None)` 保持 legacy 零容差，老调用者 bit-for-bit 不变。
+
+### P2：资产分片并行（`Supervisor.run_tick`）
+
+- tick 内资产采集+分析原本线性串行（`N × (pull + analyze)` 墙钟时间）；新增 `run_tick(on_snapshot)` 按 **`max_shard_size`**（默认 8）分片 `asyncio.gather`，per-asset 锁 + `to_thread(analyze)` 线程池语义不变，只压缩墙钟时间。
+- 交付通过 `on_snapshot(asset, snap)` 回调（bus publish / 告警 / 打印留给调用方），web 循环（`app.py`）与 CLI serve（`cli.py`）同构收敛到 `run_tick`；`shard = 1` 精确复现 legacy 串行为。
+
+### P3：PollingSource 统一采集骨架（`ingest/base.py`）
+
+- 新增 `PollingSource(DataSource)`：后台轮询循环（deadline 锚定节拍——平均周期精确不漂移、失败退避 1s→30s、session 跨 poll 长连接）、有界缓冲（deque maxlen 10000）、`pull` 排空半开窗口并保留未来样本、`aclose` 排空生命周期。子类只需实现三钩子 `_open_session / _close_session / _read_one_sample`。
+- **Modbus 语义坍缩修复**：原实现 `pull` 内逐寄存器现读现返（连→读→断），所谓 poll_interval 只是调度侧参数——后台循环落地后 Modbus 成为真采集源；时间戳取读完成时刻的墙钟（Modbus 协议无设备时钟），样本时钟与窗口切割同时钟域，骑跨损耗反而小于 OPC UA。本地 TCP 服务器实测 0.35s 内 ≥ 2 样本且落窗内。
+- **OPC UA 重构**：继承 PollingSource 删除 83 行重复循环实现（258→179 行），SourceTimestamp 语义与安全策略/用户凭据行为不变。
+
+### P4：账本截断计数触发（`asset_store.py`）
+
+- `truncate_jsonl` 原每 tick 全文件读+重写 runlog/alerts 账本（N 资产 = 每 tick N 次全文件 IO，而超限几乎从不发生）；新增 `_jsonl_rows` 行数缓存 + `append_row` 统一追加路径（计数 +1），cheap-path 判定未超限直接返回（**文件 mtime 不变**），外部写入首次 touch 时懒重计。
+
+### 兼容性
+
+- 三个新配置键（`max_concurrent_jobs` / `coverage_full_tol` / `max_shard_size`）全部带默认值，存量配置零改动可加载；默认值组合下行为兼容（P1 状态判定是唯一语义变化点：0.95–1.0 的 coverage 从 PARTIAL 升为 HEALTHY，属纠错而非漂移）。
+
+---
+
 ## 0.8.2 — 2026-12-03（点位自动扫描：数据源配置从“手抄点位”到“扫描-建议-确认”）
 
 配置痛点：用户必须预先知道每个点位的精确标识（OPC UA NodeId / Modbus 寄存器地址 / MQTT topic 字段），这些都是设备侧知识。三段式流程取代手抄：扫描（确定性）→ LLM 映射建议（fail-closed 校验）→ 人工确认后走既有保存路径。后端测试 346 项全绿（新增 27 项）。

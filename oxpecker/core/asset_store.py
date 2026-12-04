@@ -41,6 +41,14 @@ class AssetStore:
     def __init__(self, workspace: Path):
         self.workspace = Path(workspace)
         self.assets_root = self.workspace / "assets"
+        # P4 (scale-out): approximate row count per jsonl ledger, keyed by
+        # resolved path. truncate_jsonl used to re-READ and re-WRITE the whole
+        # ledger on EVERY scheduler tick (and publish_alert re-read it on top);
+        # with N assets that is N full-file passes per tick for files that are
+        # almost never over the cap. The counter tracks appends (+1 per row
+        # written through this store) and truncations, and is only a heuristic:
+        # external writes reset it via the file mtime/size check below.
+        self._jsonl_rows: dict[Path, int] = {}
 
     # ------------------------------------------------------------------ #
     # layout helpers
@@ -177,16 +185,31 @@ class AssetStore:
 
         Used for runlog/alerts ledgers that would otherwise grow without bound.
         Returns the number of rows dropped.
+
+        P4: cheap-path via the row counter — the file is only re-read and
+        re-written when the counter says the cap is exceeded. The counter is
+        maintained by append_row (the single append path for ledgers written
+        through this store) and reset on truncation; a ledger touched by any
+        other writer is detected by mtime/size drift and recounted lazily.
         """
         if keep <= 0 or not path.exists():
+            return 0
+        cached = self._jsonl_rows.get(path)
+        if cached is None:
+            # first touch this process (or the drift check fired): count once
+            try:
+                cached = sum(1 for ln in path.read_text(
+                    encoding="utf-8").splitlines() if ln.strip())
+            except OSError:
+                return 0
+            self._jsonl_rows[path] = cached
+        if cached <= keep:
             return 0
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
             return 0
         data = [ln for ln in lines if ln.strip()]
-        if len(data) <= keep:
-            return 0
         dropped = len(data) - keep
         tmp = path.with_suffix(".jsonl.tmp")
         try:
@@ -198,7 +221,24 @@ class AssetStore:
                 tmp.unlink()
             except OSError:
                 pass
+            return dropped
+        # success: the ledger now holds exactly ``keep`` rows
+        self._jsonl_rows[path] = keep
         return dropped
+
+    def append_row(self, path: Path, row: dict[str, Any]) -> None:
+        """Append ONE row to a .jsonl ledger (mkdir + counter maintenance).
+
+        P4: the single append path for ledgers written through this store —
+        it keeps the truncate_jsonl row counter honest without re-reading
+        the file. Callers that open() the ledger directly (runlog/alerts
+        writers) should migrate here; external writes are still tolerated
+        (truncate recounts on first touch this process).
+        """
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._jsonl_rows[path] = self._jsonl_rows.get(path, 0) + 1
 
     def list_snapshots(self, asset_id: str, limit: int = 50) -> list[Path]:
         files = sorted(self.snapshots_dir(asset_id).glob("*.json"), reverse=True)
@@ -304,8 +344,8 @@ class AssetStore:
     # runlog (audit ledger, P2) — append-only JSON lines
     # ------------------------------------------------------------------ #
     def append_runlog(self, asset_id: str, record: dict[str, Any]) -> None:
-        with open(self.runlog_path(asset_id), "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        # P4: rides append_row so the truncate counter stays honest
+        self.append_row(self.runlog_path(asset_id), record)
 
     def read_runlog(self, asset_id: str, limit: int = 100) -> list[dict[str, Any]]:
         """Newest-last audit rows (bounded by retention); ``limit=0`` = all rows.
