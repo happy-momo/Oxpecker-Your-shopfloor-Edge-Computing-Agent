@@ -76,12 +76,21 @@ def test_eval_fires_once_per_slot(tmp_path: Path) -> None:
     asset = sup.config.assets[0]
     t = datetime(2026, 11, 26, 4, 0, tzinfo=timezone.utc)
     import asyncio
-    asyncio.run(sup.run_due_jobs(asset, t))
-    asyncio.run(sup.run_due_jobs(asset, t.replace(second=30)))  # same slot
-    asyncio.run(sup.run_due_jobs(asset, t.replace(minute=1)))   # not matching
-    asyncio.run(sup.run_due_jobs(asset, t.replace(day=27)))     # next day fires
+
+    async def scenario():
+        await sup.run_due_jobs(asset, t)
+        await sup.run_due_jobs(asset, t.replace(second=30))  # same slot
+        await sup.run_due_jobs(asset, t.replace(minute=1))   # not matching
+        await sup.run_due_jobs(asset, t.replace(day=27))     # next day fires
+        # P0: jobs run as background tasks — drain before assertions
+        for _ in range(200):
+            if not sup._bg_tasks:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
     assert len(engine.calls) == 2
-    # per-asset filter and UTC-day seed flow through
+    # per-asset filter and UTC-day seed flow through (slot-derived, not wall clock)
     assert engine.calls[0] == ("2026-11-26", "pump1")
     assert engine.calls[1] == ("2026-11-27", "pump1")
 
@@ -101,9 +110,17 @@ def test_eval_exception_isolated_and_audited(tmp_path: Path) -> None:
     sup = _sup(tmp_path, engine)
     asset = sup.config.assets[0]
     import asyncio
-    # must not raise into the calling loop
-    asyncio.run(sup.run_due_jobs(asset, datetime(2026, 11, 26, 4, 0,
-                                                 tzinfo=timezone.utc)))
+
+    async def scenario():
+        # must not raise into the calling loop
+        await sup.run_due_jobs(asset, datetime(2026, 11, 26, 4, 0,
+                                               tzinfo=timezone.utc))
+        for _ in range(200):
+            if not sup._bg_tasks:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
     assert len(engine.calls) == 1
     from oxpecker.core.runlog import read_runlog
     events = read_runlog(sup.store, "pump1", limit=10)

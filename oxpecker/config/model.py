@@ -242,6 +242,22 @@ class AdviserConfig:
     eval_cron: str = ""                  # e.g. "0 4 * * *" — after learn (3am)
     eval_cases_per_asset: int = 5        # stratified sample size per pass
     eval_reviewer_role: str = "routine"  # reviewer model role (local by default)
+    # P0 (scale-out): deep-report/learn/eval cron jobs run as background tasks
+    # (fire-and-forget with a semaphore cap) instead of blocking the scheduler
+    # tick. Local models (Ollama) are safest at concurrency 1-2: 2 balances
+    # throughput against per-call timeout inflation. With N assets hitting the
+    # same cron slot, the tick stays ~N×(pull+analyze) while LLM calls queue in
+    # the background — without this, a 100-asset day-jobs tick runs ~50 minutes
+    # and every snapshot goes STALE past data_freshness_s (the 03:00 avalanche).
+    max_concurrent_jobs: int = 2
+    # P2 (scale-out): assets are pulled/analyzed per tick in shards of this size
+    # (asyncio.gather). run_once is already per-asset serialized and the numeric
+    # work runs in the thread pool, so sharding cuts tick time ~N×(pull+analyze)
+    # to ~N/shard without changing any ordering guarantee per asset. The tick
+    # has ALWAYS been best-effort (monitor_interval_s is a floor, not a deadline)
+    # — sharding only stops it from stretching linearly with the fleet size.
+    # 1 reproduces legacy strictly-serial behavior for debugging.
+    max_shard_size: int = 8
 
     # context budget for offline model routing
     history_top_k: int = 6
@@ -254,6 +270,15 @@ class AdviserConfig:
     # N2: coverage ratio (actual/expected samples) below this marks the snapshot
     # PARTIAL (analyzable but low-confidence).
     coverage_threshold: float = 0.8
+    # P1 (real-source calibration): coverage within this fraction of 1.0 still
+    # counts as HEALTHY in the STATE verdict — a real polled source (OPC UA)
+    # can never reach exactly 1.0 because its samples carry the DEVICE clock
+    # while the analysis window is cut on the LOCAL clock (measured 0.967 on
+    # a healthy device). Affects the state/trust verdict ONLY: the numeric
+    # coverage stays honest in the snapshot. Must stay well below
+    # coverage_threshold / 2 so a genuinely thin window can never be promoted
+    # to HEALTHY (validated at load time).
+    coverage_full_tol: float = 0.05
     # N4: consecutive empty windows before the machine is judged OFFLINE
     # (abnormal disconnection), as opposed to a transient gap.
     max_empty_windows: int = 3

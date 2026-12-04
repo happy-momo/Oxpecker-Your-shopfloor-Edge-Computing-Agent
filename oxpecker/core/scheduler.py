@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from loguru import logger
 
@@ -78,12 +78,74 @@ class Supervisor:
     # window, double LLM spend, interleaved runlog). Locks are created lazily
     # per asset and never removed (bounded by the asset count).
     _asset_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    # P0 (scale-out): cron jobs (deep-report/learn/eval) run as background tasks
+    # instead of blocking the tick — a 100-asset cron day would otherwise run
+    # ~50 min of serial LLM calls inside ONE tick and every snapshot goes STALE
+    # (the 03:00 avalanche). The semaphore caps concurrent LLM calls (local
+    # models are safest at 1-2; queued jobs run in FIFO order); tasks are kept
+    # in _bg_tasks so they cannot be garbage-collected mid-run and can be
+    # drained on stop().
+    _job_sema: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
+    _bg_tasks: set[asyncio.Task] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        # P0: size the job semaphore from the loaded config right at
+        # construction — embedders that never call start() (CLI one-shots)
+        # still get the configured cap, not the field placeholder.
+        try:
+            cap = max(1, int(getattr(self.config, "max_concurrent_jobs", 2) or 2))
+        except (TypeError, ValueError):
+            cap = 2
+        self._job_sema = asyncio.Semaphore(cap)
 
     def _lock_for(self, asset_id: str) -> asyncio.Lock:
         lock = self._asset_locks.get(asset_id)
         if lock is None:
             lock = self._asset_locks[asset_id] = asyncio.Lock()
         return lock
+
+    async def run_tick(self, *,
+                       on_snapshot: "Callable[[AssetSpec, dict[str, Any]], Awaitable[None]] | None" = None) -> int:
+        """Run one monitoring tick over ALL enabled assets, sharded in parallel.
+
+        P2 (scale-out): the legacy loops (web _scheduler_loop / cli serve)
+        ran assets strictly serially — with 30+ assets the tick stretched
+        linearly (N × (pull + analyze)) and monitor_interval_s degraded into
+        "every asset is late". run_once is already per-asset serialized and
+        its numeric work runs in the thread pool, so shards of
+        ``max_shard_size`` assets run via asyncio.gather with no ordering
+        change per asset. Delivery (bus publish / alert derivation / printing)
+        stays the CALLER's concern via the ``on_snapshot`` callback — that
+        keeps bus/alerts side effects out of the shared loop body. ``shard=1``
+        reproduces legacy serial behavior exactly.
+
+        Returns the number of enabled assets the tick covered. Cron jobs
+        (run_due_jobs) are NOT fired here: they remain fire-and-forget
+        background tasks driven by the caller's loop, where their slot
+        bookkeeping lives.
+        """
+        import datetime as _dt
+        now = _dt.datetime.now(_dt.timezone.utc)
+        assets = [a for a in self.config.assets if a.enabled]
+        shard = max(1, int(getattr(self.config, "max_shard_size", 8) or 8))
+
+        async def _one(asset: AssetSpec) -> None:
+            try:
+                snap = await self.run_once(asset)
+            except Exception as exc:  # noqa: BLE001 — one asset must not sink the tick
+                logger.error("run failed for {a}: {e}", a=asset.asset_id, e=exc)
+                return
+            if on_snapshot is None or not isinstance(snap, dict) or not snap.get("asset_id"):
+                return
+            try:
+                await on_snapshot(asset, snap)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("snapshot delivery failed for {a}: {e}",
+                               a=asset.asset_id, e=exc)
+
+        for i in range(0, len(assets), shard):
+            await asyncio.gather(*(_one(a) for a in assets[i:i + shard]))
+        return len(assets)
 
     def _buffer_for(self, asset: AssetSpec) -> WindowBuffer:
         buf = self._buffers.get(asset.asset_id)
@@ -129,6 +191,14 @@ class Supervisor:
                               "no_data", reason="zero_snapshots", detail=msg)
 
     async def stop(self) -> None:
+        # P0: drain background cron jobs before closing sources — a mid-flight
+        # learn would otherwise race the gateway close (its LLM call fails with
+        # "gateway not started" instead of finishing cleanly).
+        for task in list(self._bg_tasks):
+            task.cancel()
+        if self._bg_tasks:
+            await asyncio.gather(*self._bg_tasks, return_exceptions=True)
+        self._bg_tasks.clear()
         for src in self._sources.values():
             try:
                 await src.aclose()
@@ -292,7 +362,11 @@ class Supervisor:
                 # (the clip is half-open [start, end) — the sanitizer is the
                 # only consumer, snapshot bounds come from the data itself)
                 window_start=start.isoformat(),
-                window_end=now.isoformat())
+                window_end=now.isoformat(),
+                # P1: real-source calibration — coverage within coverage_full_tol
+                # of 1.0 keeps the STATE verdict HEALTHY (numeric coverage stays
+                # honest); a healthy polled source measures 0.967, not 1.0
+                config=self.config)
         except Exception as exc:
             # analysis must never escape run_once: in web mode the loop swallows
             # exceptions, which would drop the asset from monitoring with no
@@ -399,21 +473,27 @@ class Supervisor:
         once per cron-slot: the last-fired wall clock must be strictly before
         the slot boundary this tick belongs to. Errors are logged and audited,
         never raised into the calling loop.
+
+        P0: jobs are dispatched as background tasks (bounded by the job
+        semaphore) so an LLM call never blocks the tick — see _bg_tasks. The
+        slot bookkeeping happens synchronously here (before any await), so a
+        cron job can never double-fire on a later tick in the same slot, and
+        the per-asset lock inside run_deep_report/run_learn serializes a
+        background job against the next tick's run_once on the same asset.
         """
         from ..core.cron import cron_matches
 
         st = self._state.setdefault(asset.asset_id, ScheduleState())
         slot = now.replace(second=0, microsecond=0)
-        fired_deep = fired_learn = False
         try:
             if self.config.deep_report_cron and \
                     cron_matches(self.config.deep_report_cron, now) and \
                     (st.last_deep_slot is None or st.last_deep_slot < slot):
                 st.last_deep_slot = slot
-                fired_deep = True
-                await self.run_deep_report(asset)
-        except Exception as exc:  # noqa: BLE001 — cron jobs must not kill the loop
-            logger.error("deep report failed for {a}: {e}", a=asset.asset_id, e=exc)
+                st.last_deep = time.time()
+                self._spawn_bg_job("deep_report", asset)
+        except Exception as exc:  # noqa: BLE001 — cron dispatch must not kill the loop
+            logger.error("deep report dispatch failed for {a}: {e}", a=asset.asset_id, e=exc)
             log_run_event(self.store, asset.asset_id, "deep_report", "exception",
                           reason=str(exc)[:200])
         try:
@@ -421,13 +501,12 @@ class Supervisor:
                     cron_matches(self.config.learn_cron, now) and \
                     (st.last_learn_slot is None or st.last_learn_slot < slot):
                 st.last_learn_slot = slot
-                fired_learn = True
-                await self.run_learn(asset)
+                st.last_learn = time.time()
+                self._spawn_bg_job("learn", asset)
         except Exception as exc:  # noqa: BLE001
-            logger.error("learn failed for {a}: {e}", a=asset.asset_id, e=exc)
+            logger.error("learn dispatch failed for {a}: {e}", a=asset.asset_id, e=exc)
             log_run_event(self.store, asset.asset_id, "learn", "exception",
                           reason=str(exc)[:200])
-        fired_eval = False
         try:
             # v0.7: retrospective evaluation loop — same cron/slot discipline as
             # deep-report/learn. Disabled by empty eval_cron or an unwired engine.
@@ -435,19 +514,54 @@ class Supervisor:
                     cron_matches(self.config.eval_cron, now) and \
                     (st.last_eval_slot is None or st.last_eval_slot < slot):
                 st.last_eval_slot = slot
-                fired_eval = True
-                await self.eval_engine.eval_all(
-                    seed_key=now.strftime("%Y-%m-%d"), asset_filter=asset.asset_id)
-        except Exception as exc:  # noqa: BLE001 — cron jobs must not kill the loop
-            logger.error("eval failed for {a}: {e}", a=asset.asset_id, e=exc)
+                st.last_eval = time.time()
+                self._spawn_bg_job("eval", asset, seed_key=slot.strftime("%Y-%m-%d"))
+        except Exception as exc:  # noqa: BLE001 — cron dispatch must not kill the loop
+            logger.error("eval dispatch failed for {a}: {e}", a=asset.asset_id, e=exc)
             log_run_event(self.store, asset.asset_id, "eval", "exception",
                           reason=str(exc)[:200])
-        if fired_deep:
-            st.last_deep = time.time()
-        if fired_learn:
-            st.last_learn = time.time()
-        if fired_eval:
-            st.last_eval = time.time()
+
+    def _spawn_bg_job(self, kind: str, asset: AssetSpec,
+                      *, seed_key: str | None = None) -> None:
+        """Dispatch one cron job as a semaphore-bounded background task.
+
+        The task body mirrors the old inline behavior: the job coroutine runs
+        under the per-asset lock (it queues behind a tick's run_once on the
+        same asset — local, bounded delay — instead of stalling every other
+        asset), failures are logged and audited, and the task removes itself
+        from _bg_tasks when done. Dispatch itself never raises into the loop.
+        ``seed_key`` preserves the eval loop's slot-derived determinism (the
+        tick's ``now``, not the wall clock at execution time).
+        """
+        task = asyncio.create_task(self._run_bg_job(kind, asset, seed_key))
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    async def _run_bg_job(self, kind: str, asset: AssetSpec,
+                          seed_key: str | None = None) -> None:
+        async with self._job_sema:
+            try:
+                if kind == "deep_report":
+                    await self.run_deep_report(asset)
+                elif kind == "learn":
+                    await self.run_learn(asset)
+                elif kind == "eval":
+                    await self.eval_engine.eval_all(
+                        seed_key=seed_key or _now_seed_key(),
+                        asset_filter=asset.asset_id)
+                else:  # pragma: no cover — dispatch only sends known kinds
+                    logger.warning("unknown background job kind: {k}", k=kind)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — a failed job must not kill the loop
+                logger.error("{k} failed for {a}: {e}", k=kind, a=asset.asset_id, e=exc)
+                log_run_event(self.store, asset.asset_id, kind, "exception",
+                              reason=str(exc)[:200])
+
+
+def _now_seed_key() -> str:
+    import datetime as _dt
+    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
 
 
 async def _main(supervisor: Supervisor) -> None:

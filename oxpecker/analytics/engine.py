@@ -375,7 +375,8 @@ def sanitize_samples(samples: list[dict[str, Any]],
 def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
             source: str = "", regime: str = "clean",
             window_start: str | None = None,
-            window_end: str | None = None) -> AnalyticsSnapshot:
+            window_end: str | None = None,
+            config: Any = None) -> AnalyticsSnapshot:
     """Analyze a window of samples into an AnalyticsSnapshot.
 
     Samples pass through the hygiene pipeline first (sort / dedup / window
@@ -388,6 +389,12 @@ def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
     outside the window (a source that ignores start/end, device clock skew)
     are dropped instead of inflating coverage or pushing window_end into the
     future. Without them, clipping is a no-op and hygiene still sorts/dedups.
+
+    ``config`` — optional AdviserConfig. Currently consumed for
+    ``coverage_full_tol`` (P1 real-source calibration: a healthy polled source
+    lands at 0.95–0.98, not exactly 1.0, because device-clock samples straddle
+    the wall-clock window cut). Passing None keeps legacy behavior (zero
+    tolerance) so old callers and stored tests stay bit-for-bit stable.
     """
     # hygiene first: sort by real time, dedup timestamps, clip out-of-window
     # rows. All statistics / coverage / window bounds below use the clean batch.
@@ -440,8 +447,8 @@ def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
     # N2: coverage over the SANITIZED batch — unique timestamps / expected, so
     # duplicate or out-of-window rows can no longer fake full coverage.
     expected, coverage, span = _compute_coverage(asset, samples, ts_min)
-    status = _infer_data_state(results, coverage)
-
+    status = _infer_data_state(results, coverage,
+                               full_tol=getattr(config, "coverage_full_tol", 0.0))
     snap = AnalyticsSnapshot(
         asset_id=asset.asset_id,
         window_start=win_start,
@@ -506,15 +513,27 @@ def _compute_coverage(asset: AssetSpec, samples: list[dict[str, Any]],
     return expected, coverage, span
 
 
-def _infer_data_state(results: list[MetricResult], coverage: float) -> AssetState:
-    """Deterministic data-state from the analysis results alone (no context)."""
+def _infer_data_state(results: list[MetricResult], coverage: float,
+                       *, full_tol: float = 0.0) -> AssetState:
+    """Deterministic data-state from the analysis results alone (no context).
+
+    ``full_tol`` (P1, real-source calibration): coverage within this fraction
+    of 1.0 counts as HEALTHY, not PARTIAL. A real polled source (OPC UA) can
+    never reach exactly 1.0 — its samples carry the DEVICE clock while the
+    analysis window is cut on the LOCAL clock, so one straddling sample falls
+    outside every window boundary (measured 58/60 = 0.967 on a healthy
+    device). The tolerance affects the STATE verdict only: the numeric
+    coverage stays honest in the snapshot (audit / eval / LLM evidence see
+    the true fraction), and it must stay well below coverage_threshold so a
+    genuinely thin window can never be promoted to HEALTHY.
+    """
     if not results:
         return AssetState.UNKNOWN
     if all(r.level == AlertLevel.UNKNOWN for r in results):
         return AssetState.UNKNOWN
     if any(r.level in (AlertLevel.INSUFFICIENT, AlertLevel.UNKNOWN) for r in results):
         return AssetState.INSUFFICIENT
-    if coverage < 1.0:
+    if coverage < 1.0 - max(0.0, full_tol):
         return AssetState.PARTIAL
     return AssetState.HEALTHY
 

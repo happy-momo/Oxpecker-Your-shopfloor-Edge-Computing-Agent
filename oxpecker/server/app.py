@@ -87,34 +87,39 @@ async def _scheduler_loop(state: AppState) -> None:
     Mirrors cli._cmd_serve but bus-aware: each fresh window is announced on the
     event bus (so Monitor pages update live) and fed through alert derivation
     (so alerts fire only on real state transitions).
+
+    P2: asset runs are sharded in parallel via supervisor.run_tick (asyncio
+    gather over max_shard_size assets); bus publish + alert derivation happen
+    in the on_snapshot callback, which run_tick awaits AFTER each asset's
+    snapshot exists — ordering per asset is unchanged, only wall-clock time
+    stops scaling linearly with the fleet. Cron jobs stay fire-and-forget
+    background tasks (P0).
     """
     from ..core.bus import make_snapshot_event
     import datetime as _dt
+
+    async def _deliver(asset, snap):
+        # A snapshot with an "error" note is still a fact (e.g. an
+        # OFFLINE verdict after repeated pull failures) — it must be
+        # broadcast and fed to alert derivation, not skipped, or a
+        # disconnected asset would never raise an alert.
+        try:
+            await state.bus.publish(
+                "snapshot", asset.asset_id,
+                payload=make_snapshot_event(asset.asset_id, snap),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        await publish_alert(state, asset.asset_id, snap)
+
     while True:
         state.heartbeat()  # scheduler liveness for /api/health
+        await state.supervisor.run_tick(on_snapshot=_deliver)
+        # cron-scheduled deep report / learn / eval fire here, at most once per
+        # matching minute-slot, as fire-and-forget background tasks (P0)
         for asset in state.config.assets:
             if not asset.enabled:
                 continue
-            try:
-                snap = await state.supervisor.run_once(asset)
-                # A snapshot with an "error" note is still a fact (e.g. an
-                # OFFLINE verdict after repeated pull failures) — it must be
-                # broadcast and fed to alert derivation, not skipped, or a
-                # disconnected asset would never raise an alert.
-                if not isinstance(snap, dict) or not snap.get("asset_id"):
-                    continue
-                try:
-                    await state.bus.publish(
-                        "snapshot", asset.asset_id,
-                        payload=make_snapshot_event(asset.asset_id, snap),
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
-                await publish_alert(state, asset.asset_id, snap)
-            except Exception:  # noqa: BLE001
-                pass
-            # cron-scheduled deep report / learn (configured via deep_report_cron
-            # / learn_cron) fire here, at most once per matching minute-slot
             try:
                 await state.supervisor.run_due_jobs(
                     asset, _dt.datetime.now(_dt.timezone.utc))

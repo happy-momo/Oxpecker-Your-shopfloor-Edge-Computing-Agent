@@ -332,6 +332,12 @@ def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
         # learn cron (03:00) never hit in this timeline
         await sup.run_due_jobs(asset_cfg, datetime(2026, 11, 19, 3, 0,
                                                    tzinfo=timezone.utc))
+        # P0: jobs are fire-and-forget background tasks now — drain them before
+        # the loop (and assertions) end, or asyncio.run would cancel them mid-flight
+        for _ in range(200):
+            if not sup._bg_tasks:
+                break
+            await asyncio.sleep(0.01)
 
     asyncio.run(scenario())
     assert deep_calls["n"] == 2
