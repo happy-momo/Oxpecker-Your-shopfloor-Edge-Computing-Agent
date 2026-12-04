@@ -39,3 +39,6 @@ config.dev.json
 # dev_server.py logs (redirected stdout/stderr when launched hidden)
 dev_server.stdout.log
 dev_server.stderr.log
+
+# local dev process logs (vite/other dev tools, handle-held while running)
+dev_vite.log
