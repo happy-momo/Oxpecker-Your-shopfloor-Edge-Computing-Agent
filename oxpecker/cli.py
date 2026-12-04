@@ -229,33 +229,36 @@ async def _cmd_serve(c: _Context) -> None:
     import time
     import datetime as _dt
     await sup.start()
+
+    async def _deliver(asset, snap):
+        # P4: surface (rather than discard) a failed/empty window so the
+        # operator sees why a report may be missing.
+        if snap.get("error"):
+            print(f"[serve] {asset.asset_id}: run not OK — {snap.get('error')} "
+                  f"(state={snap.get('status', snap.get('error'))})")
+        # 0.5.1: headless serve derives + persists alerts too — a Docker
+        # deployment without the HMI still needs the alerts.jsonl ledger
+        # (same dedup rule as the web loop) or a critical/offline asset
+        # would never raise an operator-visible alert.
+        try:
+            from .server.alerts import ingest_alert
+            alert = ingest_alert(_ServeAlertSink(c.store), asset.asset_id, snap)
+            if alert:
+                print(f"[serve] ALERT {asset.asset_id}: "
+                      f"[{alert.get('subject')}] {alert.get('headline') or alert.get('reason')}")
+        except Exception as exc:
+            print(f"[serve] alert err {asset.asset_id}: {exc}")
+
     try:
         while True:
+            # P2: sharded-parallel asset runs (max_shard_size via gather);
+            # delivery (printing/alerts) rides the on_snapshot callback
+            await sup.run_tick(on_snapshot=_deliver)
             for asset in c.config.assets:
                 try:
-                    snap = await sup.run_once(asset)
-                except Exception as exc:
-                    print(f"[serve] run err {asset.asset_id}: {exc}")
-                    continue
-                # P4: surface (rather than discard) a failed/empty window so the
-                # operator sees why a report may be missing.
-                if isinstance(snap, dict) and snap.get("error"):
-                    print(f"[serve] {asset.asset_id}: run not OK — {snap.get('error')} "
-                          f"(state={snap.get('status', snap.get('error'))})")
-                # 0.5.1: headless serve derives + persists alerts too — a Docker
-                # deployment without the HMI still needs the alerts.jsonl ledger
-                # (same dedup rule as the web loop) or a critical/offline asset
-                # would never raise an operator-visible alert.
-                if isinstance(snap, dict) and snap.get("asset_id"):
-                    try:
-                        from .server.alerts import ingest_alert
-                        alert = ingest_alert(_ServeAlertSink(c.store), asset.asset_id, snap)
-                        if alert:
-                            print(f"[serve] ALERT {asset.asset_id}: "
-                                  f"[{alert.get('subject')}] {alert.get('headline') or alert.get('reason')}")
-                    except Exception as exc:
-                        print(f"[serve] alert err {asset.asset_id}: {exc}")
-                await sup.run_due_jobs(asset, _dt.datetime.now(_dt.timezone.utc))
+                    await sup.run_due_jobs(asset, _dt.datetime.now(_dt.timezone.utc))
+                except Exception:
+                    pass
             await asyncio.sleep(c.config.monitor_interval_s)
     finally:
         await sup.stop()

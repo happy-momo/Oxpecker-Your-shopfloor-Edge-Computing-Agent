@@ -102,6 +102,16 @@ def load_config(path: str | Path) -> AdviserConfig:
             raise ValueError(
                 f"{field_name} must be one of {allowed}, got {v!r}")
 
+    # P1 (real-source calibration): the HEALTHY-state tolerance must stay well
+    # below coverage_threshold / 2, or a genuinely thin window could be promoted
+    # to HEALTHY (and FULL trust) — fail fast at load time, not silently.
+    coverage_full_tol = float(raw.get("coverage_full_tol", 0.05))
+    coverage_threshold = float(raw.get("coverage_threshold", 0.8))
+    if not (0.0 <= coverage_full_tol < coverage_threshold / 2):
+        raise ValueError(
+            f"coverage_full_tol must be in [0, coverage_threshold/2) — "
+            f"got {coverage_full_tol} with coverage_threshold={coverage_threshold}")
+
     sources: list[SourceSpec] = []
     for d in raw.get("sources", []):
         sources.append(SourceSpec(
@@ -128,10 +138,13 @@ def load_config(path: str | Path) -> AdviserConfig:
         eval_cron=raw.get("eval_cron", ""),
         eval_cases_per_asset=int(raw.get("eval_cases_per_asset", 5)),
         eval_reviewer_role=raw.get("eval_reviewer_role", "routine"),
+        max_concurrent_jobs=max(1, int(raw.get("max_concurrent_jobs", 2))),
+        max_shard_size=max(1, int(raw.get("max_shard_size", 8))),
         history_top_k=raw.get("history_top_k", 6),
         history_max_chars=raw.get("history_max_chars", 2400),
         data_freshness_s=raw.get("data_freshness_s", 3600),
-        coverage_threshold=raw.get("coverage_threshold", 0.8),
+        coverage_threshold=coverage_threshold,
+        coverage_full_tol=coverage_full_tol,
         max_empty_windows=raw.get("max_empty_windows", 3),
         analysis_regime=raw.get("analysis_regime", "clean"),
         read_gate=raw.get("read_gate", "strict"),
