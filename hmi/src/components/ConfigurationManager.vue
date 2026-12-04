@@ -91,6 +91,57 @@ const form = reactive<EditorForm>({
 })
 const metrics = ref<MetricForm[]>([])
 
+// ---- sampling-cadence coherence hint (编辑时即时预估，不阻断保存) ----
+// 四个时间参数各管一层（poll=采集动作 / sample_freq=记账假设 / window=统计
+// 口径 / monitor_interval=调度节奏），后端不做跨参数校验——coverage 是唯一的
+// 事后显示器。这里把关键算术提前到编辑时，参数改一行立即重算。
+// 注意 coverage 是按 sample_freq 记账的自洽指标：保存路径把 poll 钉死为
+// freq（buildConfig），所以“保存后失配”不存在；能预估的是 ① 存档 pair
+// 失配时“当前正在运行”的真实覆盖率（保存会修复它，须向用户点明），
+// ② 窗口期望样本 < 3 时 trend 无法计算（保存后仍存在的硬约束）。
+const editedPollInterval = ref<number | null>(null) // openEdit 回填的存档轮询
+const editedSampleFreq = ref<number | null>(null)  // openEdit 回填的存档采样间隔
+
+const cadenceHint = computed<{ text: string; tone: 'ok' | 'warn' | 'dim' } | null>(() => {
+  const sampleFreq = Number(form.sample_freq_s)
+  const window = Number(form.window_s)
+  if (!Number.isFinite(sampleFreq) || sampleFreq <= 0
+    || !Number.isFinite(window) || window < 1) return null
+  const expected = Math.max(1, Math.round(window / sampleFreq))
+
+  // ① 存档 pair 失配（手改过配置/API 写入的资产）：解释“当前运行”的真实
+  // 节拍——设备每 freq 秒更新而采集每 poll 秒才读一次，实得 = 窗口/poll，
+  // 覆盖率 = freq/poll。保存时 poll 被重置为 freq，此问题自动消失。
+  const poll = editedPollInterval.value
+  const freq = editedSampleFreq.value
+  if (poll !== null && freq !== null && freq > 0 && poll > freq * 1.001) {
+    const runCoverage = Math.min(1, freq / poll)
+    const actual = Math.max(1, Math.round(window / poll))
+    return {
+      text: `存档轮询 ${poll}s 慢于采样间隔 ${freq}s：当前运行每窗口实得约 ${actual}/${expected} 个样本` +
+          `（覆盖率 ${Math.round(runCoverage * 100)}%）。保存时轮询周期将重置为采样间隔，恢复至 100%。`,
+      tone: 'warn',
+    }
+  }
+
+  // ② 窗口间隙：trend（最小二乘）需要 ≥ 3 样本
+  if (expected < 3) {
+    return {
+      text: `窗口 ${window}s ÷ 采样间隔 ${sampleFreq}s ≈ ${expected} 个样本——不足 3 个，趋势（trend）将无法计算。` +
+          ' 建议窗口 ≥ 3 × 采样间隔。',
+      tone: 'warn',
+    }
+  }
+
+  // ③ 保存后预估：opcua/modbus/simulator 保存路径 poll = freq；rest/mqtt
+  // 节奏由服务端/设备侧决定，前端无从预估
+  if (form.connector === 'opcua' || form.connector === 'modbus'
+    || form.connector === 'simulator') {
+    return { text: `保存后每窗口期望 ${expected} 个样本，预期覆盖率 100%。`, tone: 'ok' }
+  }
+  return { text: `每窗口期望 ${expected} 个样本（实际采集节奏由服务端/设备侧决定，以运行后覆盖率为准）。`, tone: 'dim' }
+})
+
 // ---- metrics editor: collapsible cards + paging (a scan can apply dozens) ----
 const METRIC_PAGE_SIZE = 6
 const expandedMetrics = ref<Set<number>>(new Set())
@@ -257,6 +308,8 @@ function openCreate(): void {
   rememberModalOpener()
   editingId.value = ''
   resetForm()
+  editedPollInterval.value = null
+  editedSampleFreq.value = null
   editorOpen.value = true
   focusDialog(() => editorDialog.value)
 }
@@ -301,8 +354,12 @@ function openEdit(asset: AssetConfiguration): void {
       asset.source?.kind === 'opcua' ? 'node_map' : 'field_map'
     ] || {}) as Record<string, string>)
       .map(([target, source]) => `${target}=${source}`).join('\n'),
-    credential_id: asset.source?.credential_id || '',
+      credential_id: asset.source?.credential_id || '',
   })
+  // 回填存档轮询/采样 pair（仅信息展示：失配时提示条会指出当前运行
+  // 覆盖率及保存时的重置行为）
+  editedPollInterval.value = asset.source?.poll_interval_s ?? null
+  editedSampleFreq.value = asset.sample_freq_s ?? null
   metrics.value = asset.metrics.map((metric) => ({
     key: String(metric.key || ''),
     unit: String(metric.unit || ''),
@@ -826,6 +883,11 @@ onMounted(load)
                 <textarea v-model="form.description" rows="2" maxlength="1000" />
               </label>
             </div>
+            <p v-if="cadenceHint" class="cm-cadence" :class="`cm-cadence-${cadenceHint.tone}`">
+              <span v-if="editedPollInterval !== null && editedPollInterval !== Number(form.sample_freq_s)"
+                class="mono">存档轮询周期 {{ editedPollInterval }}s </span>
+              {{ cadenceHint.text }}
+            </p>
           </fieldset>
 
           <fieldset :disabled="saving || testing">
@@ -1085,6 +1147,15 @@ onMounted(load)
 .cm-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .cm-note { margin: 0; color: var(--tx-dim); font-size: 11px; line-height: 1.55; }
+/* cadence coherence hint — same visual language as cm-warning but scoped to
+   the editor's basic-info fieldset; ok=green confirm, warn=amber, dim=neutral */
+.cm-cadence { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line-2);
+  border-radius: var(--r-s); font-size: 11px; line-height: 1.55;
+  color: var(--tx-dim); background: var(--bg2); }
+.cm-cadence-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2)); }
+.cm-cadence-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line-2));
+  background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.cm-cadence-dim { color: var(--tx-dim); }
 .cm-warning { margin: 10px 14px; padding: 9px 11px; border: 1px solid var(--warn);
   color: var(--warn); font-size: 11px; line-height: 1.5; }
 .cm-error { margin: 8px 0; color: var(--crit); font-size: 11px; line-height: 1.5; }
