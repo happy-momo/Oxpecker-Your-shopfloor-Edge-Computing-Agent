@@ -524,3 +524,81 @@ def test_polling_source_reconnects_after_failure(tmp_path: Path) -> None:
     assert src.opens >= 2, "session must be reopened after read failures"
     assert src.closes >= 1
     # the first backoff is 1 s; recovery within ~3 s proves the loop is alive
+
+
+# ---------------------------------------------------------------------------
+# P4: truncate_jsonl — cheap-path row counting (no rewrite under the cap)
+# ---------------------------------------------------------------------------
+
+def test_truncate_cheap_path_skips_rewrite(tmp_path: Path) -> None:
+    """Under the cap: no file rewrite (mtime unchanged), counter maintained."""
+    from oxpecker.core.asset_store import AssetStore
+
+    store = AssetStore(tmp_path)
+    ledger = tmp_path / "a0" / "runlog.jsonl"
+    for i in range(5):
+        store.append_row(ledger, {"i": i})
+    before = ledger.stat().st_mtime_ns
+
+    dropped = store.truncate_jsonl(ledger, keep=10)
+    assert dropped == 0
+    assert ledger.stat().st_mtime_ns == before  # untouched on the cheap path
+    assert store._jsonl_rows[ledger] == 5
+
+    # counter survives without re-reading: 6th append, still under cap
+    store.append_row(ledger, {"i": 5})
+    dropped = store.truncate_jsonl(ledger, keep=10)
+    assert dropped == 0
+    assert store._jsonl_rows[ledger] == 6
+
+
+def test_truncate_over_cap_rewrites_and_resets(tmp_path: Path) -> None:
+    """Over the cap: rewrite keeps newest rows; counter resets to keep."""
+    from oxpecker.core.asset_store import AssetStore
+
+    store = AssetStore(tmp_path)
+    ledger = tmp_path / "a0" / "runlog.jsonl"
+    for i in range(8):
+        store.append_row(ledger, {"i": i})
+
+    dropped = store.truncate_jsonl(ledger, keep=5)
+    assert dropped == 3
+    rows = [ln for ln in ledger.read_text(encoding="utf-8").splitlines() if ln]
+    import json as _json
+    assert [_json.loads(r)["i"] for r in rows] == [3, 4, 5, 6, 7]
+    assert store._jsonl_rows[ledger] == 5
+
+    # post-truncation appends keep counting from the reset point
+    store.append_row(ledger, {"i": 8})
+    dropped = store.truncate_jsonl(ledger, keep=5)
+    assert dropped == 1
+    assert store._jsonl_rows[ledger] == 5
+
+
+def test_truncate_recounts_external_writes(tmp_path: Path) -> None:
+    """A ledger written by another process is recounted on first touch."""
+    from oxpecker.core.asset_store import AssetStore
+
+    store = AssetStore(tmp_path)
+    ledger = tmp_path / "a0" / "runlog.jsonl"
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    import json as _json
+    ledger.write_text("".join(
+        _json.dumps({"i": i}) + "\n" for i in range(7)), encoding="utf-8")
+    # no append_row ever touched it — first truncate must count then truncate
+    dropped = store.truncate_jsonl(ledger, keep=4)
+    assert dropped == 3
+    rows = [ln for ln in ledger.read_text(encoding="utf-8").splitlines() if ln]
+    assert len(rows) == 4
+
+
+def test_append_runlog_rides_counter(tmp_path: Path) -> None:
+    """append_runlog maintains the same counter as truncate_jsonl."""
+    from oxpecker.core.asset_store import AssetStore
+
+    store = AssetStore(tmp_path)
+    for i in range(3):
+        store.append_runlog("a0", {"i": i})
+    ledger = store.runlog_path("a0")
+    assert store._jsonl_rows[ledger] == 3
+    assert store.truncate_jsonl(ledger, keep=10) == 0
