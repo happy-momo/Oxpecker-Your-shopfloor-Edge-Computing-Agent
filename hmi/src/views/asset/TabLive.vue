@@ -115,11 +115,8 @@ function toggleExpanded(key: string): void {
   expandedKeys.value = next
 }
 
-// asset switch clears the drill-down state (rows belong to the old asset)
-watch(() => props.assetId, () => {
-  expandedKeys.value = new Set()
-  overviewPage.value = 0
-})
+// asset switch clears the drill-down state (rows belong to the old asset).
+// Merged into the loadAll watcher below — see that one for history.**
 
 const unitOf = (key: string): string => specOf(key).unit || ''
 
@@ -213,6 +210,10 @@ watch(live, (v) => {
   if (i >= 0) {
     const existing = history.value[i]
     const hasMetrics = Array.isArray(incoming.metrics) && incoming.metrics.length > 0
+    // in-place splice keeps the ARRAY REFERENCE — Vue's reactivity flags a
+    // mutation but every consumer (MetricChart props.points, computed list)
+    // still sees the same identity, so the chart's incremental-update path
+    // can diff against the last render instead of forcing a full rebuild.
     history.value.splice(
       i, 1,
       hasMetrics ? incoming : { ...existing, ...incoming, metrics: existing.metrics },
@@ -221,7 +222,9 @@ watch(live, (v) => {
     history.value.push(incoming)
   }
   history.value.sort((a, b) => (a.window_end || '').localeCompare(b.window_end || ''))
-  history.value = history.value.slice(-60)
+  // cap in place — never rebind the array; NaN-safe as all window_ends are strings
+  const capAt = Math.max(0, history.value.length - 60)
+  if (capAt > 0) history.value.splice(0, capAt)
 })
 
 // 立即采集 without SSE (SSE down → no snapshot tick): the parent bumps
@@ -477,7 +480,10 @@ async function loadAll() {
 
 onMounted(() => { loadAll() })
 
-// asset switch (route param change → new prop value) reloads everything
+// asset switch (route param change → new prop value) reloads everything.
+// history MUST also reset: charts pull their feed from history (currents'
+// fallback path reads the newest metrics-bearing row), so keeping the old
+// asset's rows would draw the PREVIOUS device's curve under the new header.
 watch(() => props.assetId, (v, o) => {
   if (!v || v === o) return
   report.value = null
@@ -485,6 +491,7 @@ watch(() => props.assetId, (v, o) => {
   alertsFailed.value = false
   expandedKeys.value = new Set()
   overviewPage.value = 0
+  history.value = []   // killing the old asset's series immediately (P0 fix)
   loadAll()
 })
 </script>

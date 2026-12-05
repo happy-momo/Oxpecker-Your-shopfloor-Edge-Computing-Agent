@@ -11,8 +11,12 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { MessageSquare, RefreshCw } from '@lucide/vue'
-import { useRuntime, type SnapshotPayload } from '../stores/runtime'
+import { ChevronLeft, ChevronRight, MessageSquare, RefreshCw } from '@lucide/vue'
+import {
+  SelectContent, SelectItem, SelectItemIndicator, SelectItemText, SelectRoot,
+  SelectTrigger, SelectValue,
+} from 'reka-ui'
+import { useRuntime, type AssetCard, type SnapshotPayload } from '../stores/runtime'
 import { fetchReports, runNow } from '../api'
 import { levelMeta, stateMeta, trustMeta, type AlertLevel, type AssetState, type TrustLevel } from '../theme/meta'
 import { localizeConditionText } from '../copy'
@@ -58,6 +62,48 @@ watch([() => rt.overviewCards.length, () => route.params.assetId], () => {
 }, { immediate: true })
 
 const known = computed(() => !!rt.assetById(assetId.value))
+
+// ------------------------------------------------------ asset switcher --
+// fleet order = overviewCards' current order (backend render order). The rail's
+// 资产 entry lands on /asset (no param) → resolves first card; from there the
+// ◀ ▶ + dropdown switch without a detour back to the overview.
+const orderedCards = computed(() => rt.overviewCards)
+const fleetIndex = computed(() =>
+  orderedCards.value.findIndex((c) => c.asset_id === assetId.value))
+
+// dropdown v-model: staging the pick before navigating (SelectItem value must be
+// a string; navigating inside a SelectItem click handler is racy, so we let the
+// model change, then push the URL from a watcher).
+//
+// watch ONLY the staging ref — never a combined [selectedAsset, assetId] source.
+// The route param and this ref are two INDEPENDENT writers to the SAME slot: a
+// programmatic nav (◀▶ buttons, /asset deep-link) changes assetId while
+// selectedAsset is still the old value; a combined watcher would then see a
+// "mismatch" and re-push to the STALE asset, bouncing the just-arrived nav back
+// (UI looked stuck, and the assetId ping-pong re-rendered the view every frame,
+// making the hovered element swap and the cursor flicker).
+const selectedAsset = ref(assetId.value)
+watch(selectedAsset, () => {
+  if (selectedAsset.value && selectedAsset.value !== assetId.value) {
+    router.push({ path: `/asset/${selectedAsset.value}` })
+  }
+})
+
+/** jump to a neighbor asset, wrapping around the fleet list */
+function stepAsset(delta: number) {
+  const n = orderedCards.value.length
+  if (!n) return
+  const i = fleetIndex.value
+  if (i < 0) { router.push({ path: `/asset/${orderedCards.value[0].asset_id}` }); return }
+  const next = orderedCards.value[(i + delta + n) % n]
+  router.push({ path: `/asset/${next.asset_id}` })
+}
+
+/** asset state → stateMeta color (backend vocab maps onto the design system) */
+function stateColorOf(c: AssetCard): string {
+  const st = (c.runtime?.state || '') as AssetState
+  return stateMeta[st]?.color || stateMeta.unknown.color
+}
 
 // ----------------------------------------------------------- verdict header --
 const card = computed(() => rt.assetById(assetId.value))
@@ -234,17 +280,51 @@ onMounted(() => {
 
 watch(assetId, () => {
   loadReportCount()
+  selectedAsset.value = assetId.value   // keep dropdown in sync on any nav
   activeTab.value = 'live'   // a different asset starts on 实时 again
 })
 </script>
 
 <template>
   <div class="ad">
-    <!-- ─── breadcrumb ─────────────────────────────────────────────────────── -->
+    <!-- ─── breadcrumb + asset switcher ─────────────────────────────────────── -->
     <nav class="crumb" aria-label="面包屑">
-      <button type="button" class="crumb-link" @click="router.push({ name: 'overview' })">总览</button>
-      <span class="crumb-sep">/</span>
-      <span class="crumb-cur mono">{{ assetId || '…' }}</span>
+      <div class="crumb-trail">
+        <button type="button" class="crumb-link" @click="router.push({ name: 'overview' })">总览</button>
+        <span class="crumb-sep">/</span>
+        <span class="crumb-cur mono">{{ assetId || '…' }}</span>
+      </div>
+
+      <div v-if="orderedCards.length" class="crumb-switch">
+        <button
+          type="button" class="asw-btn" :disabled="orderedCards.length <= 1"
+          aria-label="上一个设备" title="上一个设备"
+          @click="stepAsset(-1)"
+        ><ChevronLeft :size="14" :stroke-width="1.5" /></button>
+
+        <SelectRoot v-model="selectedAsset">
+          <SelectTrigger class="asw-sel" aria-label="切换设备">
+            <span class="asw-dot" :style="{ background: stateColorOf(rt.assetById(assetId) as AssetCard) }" />
+            <SelectValue :placeholder="displayName" />
+          </SelectTrigger>
+          <SelectContent class="asw-pop" position="popper" :side-offset="4">
+            <SelectItem
+              v-for="c in orderedCards" :key="c.asset_id"
+              :value="c.asset_id" class="asw-item"
+            >
+              <span class="asw-dot" :style="{ background: stateColorOf(c) }" />
+              <SelectItemText>{{ c.name }}</SelectItemText>
+              <SelectItemIndicator class="asw-check">✓</SelectItemIndicator>
+            </SelectItem>
+          </SelectContent>
+        </SelectRoot>
+
+        <button
+          type="button" class="asw-btn" :disabled="orderedCards.length <= 1"
+          aria-label="下一个设备" title="下一个设备"
+          @click="stepAsset(1)"
+        ><ChevronRight :size="14" :stroke-width="1.5" /></button>
+      </div>
     </nav>
 
     <!-- ─── verdict header ─────────────────────────────────────────────────── -->
@@ -352,13 +432,42 @@ watch(assetId, () => {
 <style scoped>
 .ad { display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; }
 
-/* ── breadcrumb ── */
-.crumb { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+/* ── breadcrumb + switcher ── */
+.crumb { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 11px; }
+.crumb-trail { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .crumb-link { background: none; border: 0; padding: 0; color: var(--tx-dim);
   cursor: pointer; font-size: 11px; letter-spacing: .04em; }
 .crumb-link:hover { color: var(--cyan); }
 .crumb-sep { color: var(--tx-dim); opacity: .6; }
 .crumb-cur { color: var(--tx); letter-spacing: .06em; }
+
+/* ── asset switcher (◀ selector ▶) ── */
+.crumb-switch { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.asw-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border: 1px solid var(--line-2);
+  background: var(--bg2); color: var(--tx); border-radius: var(--r-s);
+  cursor: pointer; padding: 0;
+}
+.asw-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
+.asw-btn:disabled { opacity: .4; cursor: default; }
+.asw-sel {
+  display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
+  font-size: 12px; padding: 4px 10px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 26px; min-width: 0; max-width: 180px;
+}
+.asw-sel:hover { border-color: var(--cyan-dim); }
+.asw-sel:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
+.asw-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  box-shadow: 0 0 4px currentColor; }
+.asw-pop { border: 1px solid var(--line-2); background: var(--bg1);
+  border-radius: var(--r-s); z-index: 70; max-height: 300px; overflow-y: auto; }
+.asw-item { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+  font-size: 11.5px; color: var(--tx); cursor: pointer; }
+.asw-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
+.asw-check { margin-left: auto; color: var(--cyan); font-size: 12px; }
 
 /* ── header ── */
 .head { display: flex; align-items: flex-start; justify-content: space-between;
@@ -422,5 +531,7 @@ watch(assetId, () => {
 @media (max-width: 699.98px) {
   .head-actions { width: 100%; }
   .tab { padding: 8px 10px; }
+  .crumb { flex-wrap: wrap; row-gap: 6px; }
+  .crumb-switch { margin-left: auto; }
 }
 </style>

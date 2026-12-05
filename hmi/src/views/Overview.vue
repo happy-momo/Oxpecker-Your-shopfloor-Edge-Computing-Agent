@@ -420,7 +420,7 @@ onMounted(() => {
 .vrow-main {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(140px, 1.1fr) minmax(150px, 1.4fr) auto auto;
+  grid-template-columns: auto minmax(140px, 1.1fr) minmax(150px, 1.4fr) auto auto auto;
   gap: 14px;
   align-items: center;
   cursor: pointer;
@@ -456,7 +456,9 @@ onMounted(() => {
   border: 1px solid var(--line-2); border-radius: 999px;
   padding: 1px 7px; background: var(--bg2);
 }
-.vrow-badge { position: absolute; top: 8px; right: 12px; }
+/* badge sits as its own grid column AFTER the actions — never absolute,
+   or it lands on top of 问 AI when a row has unacked alerts */
+.vrow-badge { text-align: center; }
 .vrow-headline { margin-top: 8px; font-size: 11.5px; color: var(--tx-dim); }
 
 /* ── fault rows (compact) ── */

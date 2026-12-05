@@ -33,6 +33,9 @@ workspace/**/alerts.jsonl
 # Local dev runtime (dev_server.py reads this; contains real device endpoints/PIN)
 config.dev.json
 
+# Local OPC UA mock data source (development testing only, not versioned)
+mock_opcua_server.py
+
 # Keep the reference workspace knowledge-assets if you want them versioned;
 # remove the `workspace/` line above to track ASSET.md / MEMORY.md / reports
 
@@ -42,3 +45,11 @@ dev_server.stderr.log
 
 # local dev process logs (vite/other dev tools, handle-held while running)
 dev_vite.log
+
+# local dev process logs (dev_server / mock OPC UA, handle-held while running)
+dev_server.log
+mock_opcua_server.log
+backend_local.log
+
+# ad-hoc no-reload runner (Windows uvicorn --reload spawn workaround)
+_run_no_reload.py

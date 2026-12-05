@@ -4,8 +4,8 @@
 // and alert state as props and reports navigation intent through emits.
 //
 // Desktop: icon buttons 32px, active = --bg2 fill + 1px inset cyan-25% border +
-// cyan icon; brand symbol ◈ on top; bottom block = LIVE conn + unacked-alert
-// badge (crit red when >0) + vertical EDGE ADVISER wordmark.
+// cyan icon; optional DEMO flag on top; bottom block = LIVE conn + unacked-alert
+// badge (crit red when >0) + two-line EDGE ADVISER wordmark.
 // Narrow: same entries as a bottom bar (icons 44px+), no wordmark.
 import { computed } from 'vue'
 import { Gauge, Activity, BellRing, MessagesSquare, ScrollText, Settings } from '@lucide/vue'
@@ -78,7 +78,6 @@ function onEntry(name: string, isQa: boolean) {
   <nav class="rail" aria-label="主导航">
     <div class="rail-top">
       <span v-if="demo" class="demo-flag" title="演示模式：模拟数据">DEMO</span>
-      <span class="brand" title="Oxpecker" aria-hidden="true">◈</span>
     </div>
 
     <div class="rail-entries">
@@ -100,7 +99,7 @@ function onEntry(name: string, isQa: boolean) {
 
     <div class="rail-foot">
       <ConnStatus :conn="connProp" :last-event-at="lastEventAt" class="rail-conn" />
-      <span class="wordmark" aria-hidden="true">EDGE ADVISER</span>
+      <span class="wordmark" aria-hidden="true"></span>
     </div>
   </nav>
 </template>
@@ -124,7 +123,6 @@ function onEntry(name: string, isQa: boolean) {
   font-family: var(--font-mono); font-size: 8px; letter-spacing: 1px; font-weight: 600;
   background: var(--crit); color: var(--bg0);
   border-radius: 2px; padding: 4px 1px; margin-bottom: 4px; line-height: 1; }
-.brand { color: var(--cyan); font-size: 17px; line-height: 1; }
 
 .rail-entries { display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 10px 0; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
@@ -150,9 +148,12 @@ function onEntry(name: string, isQa: boolean) {
 .rail-conn :deep(.cs-age) { display: none; }
 .rail-conn :deep(.cs) { padding: 3px 6px; }
 .rail-conn :deep(.cs-dot) { width: 6px; height: 6px; }
-.wordmark { writing-mode: vertical-rl; text-orientation: mixed;
-  font-size: 7px; letter-spacing: 2px; color: var(--tx-dim); text-transform: uppercase;
-  user-select: none; }
+.wordmark { display: flex; flex-direction: column; align-items: center; gap: 2px;
+  font-family: var(--font-mono); font-size: 6.5px; letter-spacing: .14em;
+  color: var(--tx-dim); text-transform: uppercase; user-select: none; line-height: 1;
+  margin-top: 2px; white-space: nowrap; }
+.wordmark::before { content: 'EDGE'; }
+.wordmark::after { content: 'ADVISER'; }
 </style>
 
 <style>
@@ -174,7 +175,6 @@ function onEntry(name: string, isQa: boolean) {
   }
   .mode-bottom .rail-top { position: absolute; inset: auto auto 100% 0; padding: 0;
     flex-direction: row; gap: 6px; align-items: center; }
-  .mode-bottom .brand { display: none; }
   .mode-bottom .demo-flag { writing-mode: horizontal-tb; text-orientation: initial;
     margin-bottom: 0; padding: 1px 5px; font-size: 8px; }
   .mode-bottom .rail-entries { flex-direction: row; justify-content: space-around;

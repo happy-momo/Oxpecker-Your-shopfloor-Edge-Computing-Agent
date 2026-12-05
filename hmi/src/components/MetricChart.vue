@@ -44,6 +44,10 @@ const props = withDefaults(
 const el = ref<HTMLDivElement>()
 let chart: EChartsType | null = null
 let ro: ResizeObserver | null = null
+// last-render fingerprint: (points, spec) — the update path skips a full
+// redraw when the data is actually unchanged (most SSE ticks land on charts
+// whose series didn't move: an idle metric re-points to the same array)
+let fingerprint = ''
 
 const label = () => props.spec.key || 'metric'
 
@@ -186,10 +190,29 @@ function buildOption() {
   }
 }
 
+/** cheap signature of what the chart renders — a 2-tuple folded to a string.
+ *  Points are epoch-sec/val pairs; comparing the last + length is O(1) and
+ *  overlooks mid-array rewrites, but those never happen on the append-only
+ *  capped history (newest points land on the tail). Spec is compared shallow. */
+function signature(): string {
+  const pts = props.points
+  const n = pts.length
+  const last = n ? pts[n - 1] : null
+  const s = props.spec
+  const specKey = `${s.key}|${s.unit || ''}|${s.norm_min ?? ''}|${s.norm_max ?? ''}|` +
+    `${s.warn_min ?? ''}|${s.warn_max ?? ''}|${s.crit_min ?? ''}|${s.crit_max ?? ''}`
+  return `${n}:${last?.ts ?? ''}:${last?.v ?? ''}:${specKey}`
+}
+
 function render() {
   if (!el.value) return
-  if (!chart) chart = echarts.init(el.value, 'ea-obs')
-  chart.setOption(buildOption(), true)
+  if (!chart) {
+    chart = echarts.init(el.value, 'ea-obs')
+    chart.setOption(buildOption())
+  } else {
+    chart.setOption(buildOption(), true)
+  }
+  fingerprint = signature()
 }
 
 onMounted(() => {
@@ -206,9 +229,11 @@ onBeforeUnmount(() => {
 })
 
 // points AND spec both drive the option — threshold edits (Task 7 settings tab)
-// must redraw the bands without the data changing.
-watch(() => props.points, render)
-watch(() => props.spec, render)
+// must redraw the bands without the data changing. Skip re-render when the data
+// signature is unchanged: per-SSE churn that re-points to the same series is
+// the common case on an idle chart, and an ECharts setOption cost is nonzero.
+watch(() => props.points, () => { if (signature() !== fingerprint) render() })
+watch(() => props.spec, () => { if (signature() !== fingerprint) render() })
 </script>
 
 <template>
