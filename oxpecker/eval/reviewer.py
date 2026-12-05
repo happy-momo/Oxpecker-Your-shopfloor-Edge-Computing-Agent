@@ -94,6 +94,29 @@ def _trends(snap: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _change_points(snap: dict[str, Any]) -> list[dict[str, Any]]:
+    """Trustworthy change-point summaries the answerer was shown.
+
+    The analytics engine records a segmented-means change point per metric
+    (engine.py _change_point): a jump in level with left/right means. The
+    answerer reads it from the snapshot block, so the reviewer's ground truth
+    must carry it too — otherwise a correct citation reads as "invented".
+    """
+    out: list[dict[str, Any]] = []
+    for m in snap.get("metrics") or []:
+        cp = m.get("change_point")
+        if isinstance(cp, dict):
+            out.append({
+                "key": m.get("key"),
+                "at_sample": cp.get("at_sample"),
+                "frac": cp.get("frac"),
+                "left_mean": cp.get("left_mean"),
+                "right_mean": cp.get("right_mean"),
+                "gap": cp.get("gap"),
+            })
+    return out
+
+
 def ground_truth_pack(asset: AssetSpec, snap: dict[str, Any], store: AssetStore,
                       *, now: datetime | None = None,
                       alerts_window_min: int = 15,
@@ -112,6 +135,7 @@ def ground_truth_pack(asset: AssetSpec, snap: dict[str, Any], store: AssetStore,
             "metrics_in_warn": _metrics_in_band(snap, asset, "warn"),
             "metrics_in_crit": _metrics_in_band(snap, asset, "crit"),
             "trends": _trends(snap),
+            "change_points": _change_points(snap),
             "headline": snap.get("headline", ""),
         },
         "alerts_in_window": [],

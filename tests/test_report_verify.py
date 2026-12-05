@@ -41,6 +41,40 @@ def test_verify_report_rejects_fabricated_number() -> None:
     assert 123.4 in result.untraceable_numbers
 
 
+def _asset_with_bands() -> AssetSpec:
+    from oxpecker.config.model import MetricSpec
+    return AssetSpec(
+        asset_id="pump1",
+        name="Pump",
+        metrics=[
+            MetricSpec(key="temp", unit="degC",
+                       norm_min=60.0, norm_max=68.0,
+                       warn_min=60.0, warn_max=68.0,
+                       crit_min=66.0, crit_max=73.0),
+        ],
+    )
+
+
+def test_verify_report_allows_asset_thresholds_when_passed() -> None:
+    """A model citing ASSET.md thresholds is quoting prompt material → allowed."""
+    result = verify_report_numbers(
+        "温度均值 62.1 度，峰值 64.0 度。临界阈值 73 度。",
+        snapshot(),
+        asset=_asset_with_bands(),
+    )
+    assert result.ok, f"untraceable: {result.untraceable_numbers}"
+
+
+def test_verify_report_flags_threshold_when_no_asset_passed() -> None:
+    """Backward-compat: without asset, threshold values stay untraceable."""
+    result = verify_report_numbers(
+        "临界阈值 73 度。",
+        snapshot(),
+    )
+    assert not result.ok
+    assert 73.0 in result.untraceable_numbers
+
+
 def test_stamp_archives_with_numbers_verified_false(tmp_path: Path) -> None:
     asset = AssetSpec(asset_id="pump1", name="Pump")
     store = AssetStore(tmp_path)

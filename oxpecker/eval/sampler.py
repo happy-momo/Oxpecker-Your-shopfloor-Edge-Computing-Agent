@@ -46,7 +46,6 @@ _NOMINAL_QUESTION = (
     "有无值得关注的早期信号？"
 )
 
-_LEVELS = ("info", "warning", "critical")
 
 
 def _seeded_rng(asset_id: str, seed_key: str) -> random.Random:
@@ -56,10 +55,18 @@ def _seeded_rng(asset_id: str, seed_key: str) -> random.Random:
 
 
 def _question_for(snapshot: dict[str, Any]) -> tuple[str, str]:
-    """Pick the question template from the snapshot's own verdict."""
+    """Pick the question template from the snapshot's own verdict.
+
+    Incident (warn/critical) windows warrant the mechanism question; everything
+    else (info, and the data-coverage verdicts insufficient/unknown) reads as
+    "was it running normally". The level is matched by membership, not a tuple
+    index: archived snapshots carry ``AlertLevel.WARN.value`` = "warn", and the
+    "warning" spelling is tolerated for historical archives. An .index() based
+    check raises ValueError on every warn archive and kills the whole eval pass.
+    """
     level = str(snapshot.get("overall_level", "info"))
     when = str(snapshot.get("window_end", ""))
-    if _LEVELS.index(level) >= _LEVELS.index("warning"):
+    if level in ("warn", "warning", "critical"):
         return _INCIDENT_QUESTION.format(when=when), "incident"
     return _NOMINAL_QUESTION.format(when=when), "nominal"
 

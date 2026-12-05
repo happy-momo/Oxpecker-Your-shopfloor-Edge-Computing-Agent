@@ -51,6 +51,30 @@ def _snap() -> dict:
 # --------------------------------------------------------------------------- #
 # ground_truth_pack
 # --------------------------------------------------------------------------- #
+def test_gt_pack_includes_change_points(tmp_path) -> None:
+    """The answerer reads change points from the snapshot; the reviewer's
+    ground truth must carry them too (close the "correct citation → 'invented'"
+    scoring gap by including change_point summaries in the pack)."""
+    snap = _snap()
+    snap["metrics"][0]["change_point"] = {
+        "at_sample": 40, "frac": 0.667, "left_mean": 68.0,
+        "right_mean": 72.0, "gap": 4.0, "score": 3.2}
+    store = AssetStore(tmp_path / "ws")
+    pack = ground_truth_pack(_asset(), snap, store)
+    cps = pack["snapshot_verdict"]["change_points"]
+    assert cps == [{
+        "key": "temp", "at_sample": 40, "frac": 0.667,
+        "left_mean": 68.0, "right_mean": 72.0, "gap": 4.0,
+    }]
+
+
+def test_gt_pack_skips_missing_change_points(tmp_path) -> None:
+    """Metrics without a change point stay out of the list."""
+    store = AssetStore(tmp_path / "ws")
+    pack = ground_truth_pack(_asset(), _snap(), store)
+    assert pack["snapshot_verdict"]["change_points"] == []
+
+
 def test_gt_pack_classifies_bands(tmp_path) -> None:
     store = AssetStore(tmp_path / "ws")
     pack = ground_truth_pack(_asset(), _snap(), store)
