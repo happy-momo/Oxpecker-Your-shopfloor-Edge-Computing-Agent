@@ -120,6 +120,31 @@ def evidence_values_from_snapshot(snapshot: dict[str, Any]) -> list[float]:
     return out
 
 
+def evidence_values_from_asset(asset: Any) -> list[float]:
+    """Every deterministic number the *asset spec* injects into prompts.
+
+    Report prompts render ASSET.md, whose parameter bands come from the asset
+    spec (loader.asset_to_asset_md: normal=[...] warn=[...] critical=[...]).
+    A model that cites those thresholds is quoting the prompt's own material —
+    that is legitimate reference, not fabrication. But the verifier's allowed
+    set was built only from snapshot values, so such citations were flagged
+    untraceable and the conclusion withheld from learning.
+
+    This closes the gap: the config thresholds are part of the evidence the
+    model was given, so they belong in the allowed-number set. The learn path
+    does NOT inject ASSET.md, so its validator is unaffected unless the caller
+    opts in by passing this asset's values too — see builder callers.
+    """
+    out: list[float] = []
+    for m in asset.metrics:
+        for key in ("norm_min", "norm_max", "warn_min", "warn_max",
+                    "crit_min", "crit_max"):
+            v = getattr(m, key, None)
+            if isinstance(v, (int, float)):
+                out.append(float(v))
+    return out
+
+
 def evidence_lines(snapshots: list[dict[str, Any]], limit: int = 6) -> list[str]:
     """Render the deterministic evidence block injected into learn prompts.
 

@@ -124,6 +124,7 @@ class ReportGenerator:
         verification = verify_report_numbers(
             report_md,
             snapshot,
+            asset=asset,
             tol_abs=getattr(self.config, "learn_trace_tol_abs", 0.5),
             tol_rel=getattr(self.config, "learn_trace_tol_rel", 0.05),
         )
