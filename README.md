@@ -213,6 +213,9 @@ only when building or developing the HMI.
 
 ### Try it offline in 60 seconds
 
+> Requires the install step below to be done once, with the venv **activated**
+> (`source .venv/bin/activate` on POSIX, `\.venv\Scripts\activate` on Windows).
+
 ```bash
 oxpecker web config.demo.json --demo
 ```
@@ -225,11 +228,16 @@ plant network. Evaluate the full product surface, then swap in real config.
 ```bash
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
 cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
-python3 -m venv .venv && source .venv/bin/activate
+
+python3 -m venv .venv
+source .venv/bin/activate        # POSIX (Windows: .venv\Scripts\activate)
 pip install -e .
-# Browser HMI frontend (optional but recommended):
+# optional but recommended — build the browser HMI once:
 cd hmi && npm ci && npm run build && cd ..
 ```
+
+> Every `oxpecker` command below assumes this venv is **activated**. From a new
+> terminal, re-activate it first before running anything.
 
 ### 2. Configure
 
@@ -296,7 +304,11 @@ oxpecker web config.json --host 0.0.0.0 --port 8000
 `oxpecker run` collects, analyzes, and archives one window; it does not require
 an LLM. The web command starts the recurring collector, cron jobs, API, and
 HMI. Open `http://localhost:8000` to use the fleet overview, asset details,
-alerts, engineering Q&A, audit log, and settings. The SPA must be built first
+alerts, engineering Q&A, audit log, and settings. Every REST endpoint is
+self-documented: with the backend running, browse the interactive API reference
+at `http://localhost:8000/docs` (the OpenAPI JSON is at
+`http://localhost:8000/openapi.json`) to integrate Oxpecker into your own tools.
+The SPA must be built first
 for this production-serving mode. Set a non-default `hmi_pin` and terminate
 TLS before exposing the service to a network; see [Deployment](#deployment).
 

@@ -5,8 +5,8 @@
 # oxpecker package. Result: a single image, no node in the runtime layer,
 # workspace data lives entirely in a mounted volume.
 #
-# Build (from repo root):
-#   docker build -f oxpecker/Dockerfile -t oxpecker:latest .
+# Build (from the repository root, where this Dockerfile lives):
+#   docker build -t oxpecker:latest .
 #
 # Multi-arch: this build is amd64+arm64 clean (all pip deps publish aarch64
 # wheels; node/python base images are multi-arch). CI builds both platforms

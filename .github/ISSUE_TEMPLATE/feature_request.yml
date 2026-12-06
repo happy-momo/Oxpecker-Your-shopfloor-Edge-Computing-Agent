@@ -1,0 +1,42 @@
+name: Feature request
+description: Propose an improvement to Oxpecker's agent, connectors, HMI, or tooling
+labels: [enhancement, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Short, focused feature proposals get the best response. If you are proposing a
+        product direction rather than a concrete feature, start in GitHub Discussions.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can't you do today that this feature would enable? A sentence or two.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How you'd expect it to behave. Mention which layer it touches if you know — connector / analytics / trust gate / LLM route / HMI / CLI.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternative
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you already tried, or why this is better than the status quo.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: I am able / willing to implement this
+        - label: This also benefits demo mode (offline, no model account)
+        - label: This should run without an LLM (deterministic path)
