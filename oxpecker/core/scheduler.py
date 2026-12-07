@@ -401,14 +401,8 @@ class Supervisor:
         return await qa.ask(asset, question, role=ModelRole.ROUTINE)
 
     async def _latest(self, asset: AssetSpec) -> dict[str, Any] | None:
-        files = self.store.list_snapshots(asset.asset_id, limit=1)
-        if not files:
-            return None
-        try:
-            import json
-            return json.loads(files[0].read_text(encoding="utf-8"))
-        except Exception:
-            return None
+        # v0.8.4: route through the store's mtime-keyed snapshot cache
+        return self.store.latest_snapshot(asset.asset_id)
 
     async def run_deep_report(self, asset: AssetSpec) -> dict[str, Any]:
         """Full deep report via strong model + archive.

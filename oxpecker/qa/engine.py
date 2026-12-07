@@ -36,14 +36,10 @@ class QAEngine:
         self.gateway = gateway
 
     def _latest_snapshot(self, asset_id: str) -> dict[str, Any] | None:
-        files = self.store.list_snapshots(asset_id, limit=1)
-        if not files:
-            return None
-        try:
-            import json
-            return json.loads(files[0].read_text(encoding="utf-8"))
-        except Exception:
-            return None
+        # v0.8.4: route through the store's mtime-keyed snapshot cache —
+        # returning the cached dict (read-only view) instead of re-reading and
+        # re-parsing the file on every interactive ask.
+        return self.store.latest_snapshot(asset_id)
 
     async def ask(self, asset: AssetSpec, question: str,
                   *, role: ModelRole = ModelRole.ROUTINE,

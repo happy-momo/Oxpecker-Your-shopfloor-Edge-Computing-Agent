@@ -45,10 +45,19 @@ class AssetStore:
         # resolved path. truncate_jsonl used to re-READ and re-WRITE the whole
         # ledger on EVERY scheduler tick (and publish_alert re-read it on top);
         # with N assets that is N full-file passes per tick for files that are
-        # almost never over the cap. The counter tracks appends (+1 per row
-        # written through this store) and truncations, and is only a heuristic:
-        # external writes reset it via the file mtime/size check below.
+        # almost never over the cap. The counter is maintained by append_row /
+        # rewrite_rows / truncate_jsonl itself (the single write paths for
+        # ledgers routed through this store). It is a heuristic, NOT a guarantee:
+        # writes that bypass the store do NOT invalidate it — such a ledger can
+        # over- or under-truncate until the next store-routed rewrite. All
+        # in-repo writers route through the store (single-writer discipline).
         self._jsonl_rows: dict[Path, int] = {}
+        # Hot-path read cache keyed by (path, mtime): snapshots/ASSET.md are
+        # immutable once written, so a mtime-keyed parse cache is safe without
+        # TTL. A file replaced via os.replace gets a new mtime -> auto invalidation;
+        # same-mtime-same-second rewrites are disambiguated by comparing size too.
+        # Values are the PARSED payloads (dict for snapshots, str for markdown).
+        self._file_cache: dict[Path, tuple[float, int, Any]] = {}
 
     # ------------------------------------------------------------------ #
     # layout helpers
@@ -131,11 +140,17 @@ class AssetStore:
 
     def read_asset_md(self, asset_id: str) -> str:
         p = self.asset_md(asset_id)
-        return p.read_text(encoding="utf-8") if p.exists() else ""
+        if not p.exists():
+            return ""
+        cached = self._cached_read(p)
+        return cached if isinstance(cached, str) else ""
 
     def read_memory_md(self, asset_id: str) -> str:
         p = self.memory_md(asset_id)
-        return p.read_text(encoding="utf-8") if p.exists() else ""
+        if not p.exists():
+            return ""
+        cached = self._cached_read(p)
+        return cached if isinstance(cached, str) else ""
 
     def write_memory_md(self, asset_id: str, content: str) -> Path:
         p = self.memory_md(asset_id)
@@ -188,9 +203,11 @@ class AssetStore:
 
         P4: cheap-path via the row counter — the file is only re-read and
         re-written when the counter says the cap is exceeded. The counter is
-        maintained by append_row (the single append path for ledgers written
-        through this store) and reset on truncation; a ledger touched by any
-        other writer is detected by mtime/size drift and recounted lazily.
+        maintained by append_row / rewrite_rows (the single write paths for
+        ledgers routed through this store) and reset on truncation. Writes that
+        bypass the store are NOT detected: a ledger must be either routed
+        through the store entirely or rewritten via rewrite_rows to reset the
+        counter (see the single-writer discipline note in __init__).
         """
         if keep <= 0 or not path.exists():
             return 0
@@ -231,14 +248,76 @@ class AssetStore:
 
         P4: the single append path for ledgers written through this store —
         it keeps the truncate_jsonl row counter honest without re-reading
-        the file. Callers that open() the ledger directly (runlog/alerts
-        writers) should migrate here; external writes are still tolerated
-        (truncate recounts on first touch this process).
+        the file. Bypassing it (raw open("a")) silently desyncs the counter.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         self._jsonl_rows[path] = self._jsonl_rows.get(path, 0) + 1
+
+    def rewrite_rows(self, path: Path, rows: list[dict[str, Any]]) -> None:
+        """Atomically replace a .jsonl ledger's full content with ``rows``.
+
+        The full-rewrite counterpart of append_row (the "modify all rows" path
+        — alert acknowledgment rewrites the ledger in place). Atomic via
+        tmp + os.replace: a crash mid-write on a plain open("w") truncates the
+        ledger, silently losing every row (the same hazard _atomic_write guards
+        the snapshots/MEMORY.md against). Afterwards the row counter equals
+        len(rows), keeping the truncate cheap-path honest.
+        """
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+        tmp = path.with_suffix(".jsonl.tmp")
+        tmp.write_text(data, encoding="utf-8")
+        os.replace(tmp, path)
+        self._jsonl_rows[path] = len(rows)
+
+    # ------------------------------------------------------------------ #
+    # hot-path read cache (mtime-keyed, immutable-after-write files)
+    # ------------------------------------------------------------------ #
+    def _cached_read(self, path: Path) -> Any:
+        """Parse-once read cache keyed by (mtime, size).
+
+        Valid for immutable-after-write artifacts (snapshots, ASSET.md,
+        MEMORY.md). A rewritten file gets a new mtime or size and reparses.
+        """
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        key = (st.st_mtime, st.st_size)
+        cached = self._file_cache.get(path)
+        if cached is not None and (cached[0], cached[1]) == key:
+            return cached[2]
+        if path.suffix == ".json":
+            try:
+                value = json.loads(path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                return None
+        else:
+            try:
+                value = path.read_text(encoding="utf-8")
+            except OSError:
+                return None
+        self._file_cache[path] = (key[0], key[1], value)
+        return value
+
+    def latest_snapshot(self, asset_id: str) -> dict[str, Any] | None:
+        """The newest archived snapshot, parsed (read-through cache).
+
+        The QA read gate / scheduler ask for the newest snapshot on every
+        request; re-reading + re-parsing the (growing) file each time is pure
+        IO amplification on the interactive path. Cached by (mtime, size):
+        a new snapshot is a new file, so the cache invalidates naturally.
+
+        The returned dict is a SHARED CACHED OBJECT — callers must treat it as
+        read-only (no in-place mutation) or they poison every later reader.
+        """
+        files = self.list_snapshots(asset_id, limit=1)
+        if not files:
+            return None
+        snap = self._cached_read(files[0])
+        return snap if isinstance(snap, dict) else None
 
     def list_snapshots(self, asset_id: str, limit: int = 50) -> list[Path]:
         files = sorted(self.snapshots_dir(asset_id).glob("*.json"), reverse=True)

@@ -64,17 +64,17 @@ class EvalEngine:
         return out
 
     def _append_eval_row(self, asset_id: str, row: dict[str, Any]) -> None:
-        """Append one case record; prune to the retention cap atomically."""
+        """Append one case record; prune to the retention cap.
+
+        Single-writer discipline (see asset_store): appending through the
+        store keeps the truncate_jsonl row counter honest, so the cap is
+        actually enforced. The previous version rewrote the WHOLE ledger on
+        every append (read + write N rows per case) and then under-truncated
+        via the desynced counter — an O(N²) write pattern with unbounded growth.
+        """
         p = self.evals_path(asset_id)
-        rows = self.read_evals(asset_id)
-        rows.append(row)
-        tmp = p.with_suffix(".jsonl.tmp")
-        tmp.write_text(
-            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
-            encoding="utf-8")
-        os.replace(tmp, p)
-        if len(rows) > _EVAL_LEDGER_CAP:
-            self.store.truncate_jsonl(p, _EVAL_LEDGER_CAP)
+        self.store.append_row(p, row)
+        self.store.truncate_jsonl(p, _EVAL_LEDGER_CAP)
 
     # ------------------------------------------------------------------ #
     # scoring

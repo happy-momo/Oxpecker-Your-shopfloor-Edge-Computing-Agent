@@ -141,7 +141,7 @@ async def acknowledge(state: AppState, asset_id: str, ts: float, note: str = "")
                     r["ack_note"] = note[:2000]
                 changed = True
         if changed:
-            _write(p, recs)
+            _write(state.store, p, recs)
         return changed
 
 
@@ -168,7 +168,7 @@ async def acknowledge_many(state: AppState, asset_id: str, subject: str | None =
                 r["ack_note"] = note[:2000]
             n += 1
         if n:
-            _write(p, recs)
+            _write(state.store, p, recs)
         return n
 
 
@@ -194,15 +194,16 @@ def _read(path: Path) -> list[dict[str, Any]]:
 
 
 def _append(store, asset_id: str, rec: dict[str, Any]) -> None:
-    p = _alerts_path(store, asset_id)
-    with open(p, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    # Single-writer discipline: append through the store so the truncate_jsonl
+    # row counter stays honest (a raw open("a") desyncs it and the ledger
+    # silently outgrows its cap — see asset_store rewrite/append docs).
+    store.append_row(_alerts_path(store, asset_id), rec)
 
 
-def _write(path: Path, recs: list[dict[str, Any]]) -> None:
-    with open(path, "w", encoding="utf-8") as f:
-        for r in recs:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+def _write(store, path: Path, recs: list[dict[str, Any]]) -> None:
+    # Atomic full rewrite (acknowledge paths): tmp + os.replace so a crash
+    # mid-write cannot truncate the whole ledger.
+    store.rewrite_rows(path, recs)
 
 
 async def publish_alert(state: AppState, asset_id: str, snapshot: dict[str, Any]) -> None:

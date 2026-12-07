@@ -151,15 +151,12 @@ def gate_snapshot_for_read(
     deterministic layer rather than left to LLM honesty.
     """
     now = now or datetime.now(timezone.utc)
-    files = store.list_snapshots(asset.asset_id, limit=1)
-    if not files:
+    # v0.8.4: mtime-keyed cache inside the store — the hot read path (every
+    # QA ask / monitor / report) no longer re-reads + re-parses the snapshot
+    # file on each call; "latest" is still exactly what is on disk.
+    snap = store.latest_snapshot(asset.asset_id)
+    if snap is None:
         return GateResult(False, None, AssetState.UNKNOWN, "no_snapshot")
-    import json
-
-    try:
-        snap = json.loads(files[0].read_text(encoding="utf-8"))
-    except Exception:
-        return GateResult(False, None, AssetState.UNKNOWN, "unreadable_snapshot")
     if not _safe_iso(snap.get("window_end")):
         return GateResult(False, snap, AssetState.UNKNOWN, "empty_window_end")
     if not is_fresh(snap, now, config.data_freshness_s):
