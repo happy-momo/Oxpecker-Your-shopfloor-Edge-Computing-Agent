@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from ..analytics.gates import gate_snapshot_for_read
 from ..config.model import ModelRole
 from ..core.bus import KIND_ALERT, KIND_SNAPSHOT, KIND_TASK, make_snapshot_event
+from ..llm.gateway import interactive_llm_scope
 from .deps import AppState
 from .schemas import fail, ok
 from .streaming import stream_bus
@@ -124,31 +125,36 @@ async def report(request: Request, asset_id: str,
 
     token = uuid4().hex  # minted HERE so the client's stream matches the task
     async def _run() -> None:
-        async with _task(state, asset_id, "report", token=token) as task:
-            started = time.time()
-            try:
-                res = await asyncio.wait_for(
-                    state.supervisor.run_deep_report(asset), timeout=TASK_TIMEOUT_S)
-                from ..core.runlog import log_run_event
-                if isinstance(res, dict) and res.get("error"):
-                    log_run_event(state.store, asset_id, "deep_report", "gated",
-                                  reason=res["error"][:200], actor="hmi",
+        # v0.8.4: the operator clicked this button and is watching the task
+        # stream — a manual report/learn is interactive traffic even though it
+        # runs as a background task. Scope INSIDE the coroutine: BackgroundTasks
+        # run after the endpoint returns, when the request contextvar is gone.
+        with interactive_llm_scope():
+            async with _task(state, asset_id, "report", token=token) as task:
+                started = time.time()
+                try:
+                    res = await asyncio.wait_for(
+                        state.supervisor.run_deep_report(asset), timeout=TASK_TIMEOUT_S)
+                    from ..core.runlog import log_run_event
+                    if isinstance(res, dict) and res.get("error"):
+                        log_run_event(state.store, asset_id, "deep_report", "gated",
+                                      reason=res["error"][:200], actor="hmi",
+                                      elapsed_s=round(time.time() - started, 3))
+                        task.mark_failed(res["error"])
+                        return
+                    log_run_event(state.store, asset_id, "deep_report", "ok",
+                                  reason=f"provider={res.get('provider', '')}",
+                                  actor="hmi",
+                                  elapsed_s=round(time.time() - started, 3),
+                                  detail=str(res.get("report_dir", ""))[:200])
+                except asyncio.TimeoutError:
+                    from ..core.runlog import log_run_event
+                    log_run_event(state.store, asset_id, "deep_report", "exception",
+                                  reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
                                   elapsed_s=round(time.time() - started, 3))
-                    task.mark_failed(res["error"])
-                    return
-                log_run_event(state.store, asset_id, "deep_report", "ok",
-                              reason=f"provider={res.get('provider', '')}",
-                              actor="hmi",
-                              elapsed_s=round(time.time() - started, 3),
-                              detail=str(res.get("report_dir", ""))[:200])
-            except asyncio.TimeoutError:
-                from ..core.runlog import log_run_event
-                log_run_event(state.store, asset_id, "deep_report", "exception",
-                              reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
-                              elapsed_s=round(time.time() - started, 3))
-                task.mark_timed_out(f"任务超时（>{TASK_TIMEOUT_S}s），已终止")
-            except Exception as exc:  # noqa: BLE001 — must not kill the worker
-                task.mark_failed(str(exc))
+                    task.mark_timed_out(f"任务超时（>{TASK_TIMEOUT_S}s），已终止")
+                except Exception as exc:  # noqa: BLE001 — must not kill the worker
+                    task.mark_failed(str(exc))
 
     background.add_task(_run)
     await state.bus.publish(KIND_TASK, asset_id,
@@ -168,30 +174,33 @@ async def learn(request: Request, asset_id: str,
 
     token = uuid4().hex
     async def _run() -> None:
-        async with _task(state, asset_id, "learn", token=token) as task:
-            started = time.time()
-            try:
-                res = await asyncio.wait_for(
-                    state.supervisor.run_learn(asset), timeout=TASK_TIMEOUT_S)
-                from ..core.runlog import log_run_event
-                if res.error:
-                    err = res.error if res.error.startswith(("no_", "insufficient_data")) \
-                        else f"provider_failed: {res.error}"
-                    log_run_event(state.store, asset_id, "learn", "gated",
-                                  reason=err[:200], actor="hmi",
+        # v0.8.4: manual learn is interactive traffic (operator watching the
+        # task stream) — same rationale as /report above.
+        with interactive_llm_scope():
+            async with _task(state, asset_id, "learn", token=token) as task:
+                started = time.time()
+                try:
+                    res = await asyncio.wait_for(
+                        state.supervisor.run_learn(asset), timeout=TASK_TIMEOUT_S)
+                    from ..core.runlog import log_run_event
+                    if res.error:
+                        err = res.error if res.error.startswith(("no_", "insufficient_data")) \
+                            else f"provider_failed: {res.error}"
+                        log_run_event(state.store, asset_id, "learn", "gated",
+                                      reason=err[:200], actor="hmi",
+                                      elapsed_s=round(time.time() - started, 3))
+                        task.mark_failed(err)
+                        return
+                    log_run_event(state.store, asset_id, "learn", "ok", actor="hmi",
                                   elapsed_s=round(time.time() - started, 3))
-                    task.mark_failed(err)
-                    return
-                log_run_event(state.store, asset_id, "learn", "ok", actor="hmi",
-                              elapsed_s=round(time.time() - started, 3))
-            except asyncio.TimeoutError:
-                from ..core.runlog import log_run_event
-                log_run_event(state.store, asset_id, "learn", "exception",
-                              reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
-                              elapsed_s=round(time.time() - started, 3))
-                task.mark_timed_out(f"任务超时（>{TASK_TIMEOUT_S}s），已终止")
-            except Exception as exc:  # noqa: BLE001
-                task.mark_failed(str(exc))
+                except asyncio.TimeoutError:
+                    from ..core.runlog import log_run_event
+                    log_run_event(state.store, asset_id, "learn", "exception",
+                                  reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
+                                  elapsed_s=round(time.time() - started, 3))
+                    task.mark_timed_out(f"任务超时（>{TASK_TIMEOUT_S}s），已终止")
+                except Exception as exc:  # noqa: BLE001
+                    task.mark_failed(str(exc))
 
     background.add_task(_run)
     await state.bus.publish(KIND_TASK, asset_id,
@@ -216,9 +225,12 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
         return fail("question is required")
     started = time.time()
     # B3: freshness gate lives in QAEngine.ask itself; we surface its refusal
-    # without driving the model when there is no fresh snapshot.
-    res = await state.qa.ask(asset, body.question, role=ModelRole.ROUTINE,
-                             allow_stale=body.allow_stale)
+    # without driving the model when there is no fresh snapshot. v0.8.4: the
+    # ask is THE interactive path (a person waiting) — mark it so the gateway
+    # priority lane puts it ahead of learn/eval/report traffic.
+    with interactive_llm_scope():
+        res = await state.qa.ask(asset, body.question, role=ModelRole.ROUTINE,
+                                 allow_stale=body.allow_stale)
     elapsed = round(time.time() - started, 3)
     # QAEngine.ask returns a Chinese *explanation* content even on a gate refusal,
     # but always sets error="no_fresh_snapshot: ...". The refusal must not look

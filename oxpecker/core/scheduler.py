@@ -533,24 +533,33 @@ class Supervisor:
 
     async def _run_bg_job(self, kind: str, asset: AssetSpec,
                           seed_key: str | None = None) -> None:
-        async with self._job_sema:
-            try:
-                if kind == "deep_report":
-                    await self.run_deep_report(asset)
-                elif kind == "learn":
-                    await self.run_learn(asset)
-                elif kind == "eval":
-                    await self.eval_engine.eval_all(
-                        seed_key=seed_key or _now_seed_key(),
-                        asset_filter=asset.asset_id)
-                else:  # pragma: no cover — dispatch only sends known kinds
-                    logger.warning("unknown background job kind: {k}", k=kind)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — a failed job must not kill the loop
-                logger.error("{k} failed for {a}: {e}", k=kind, a=asset.asset_id, e=exc)
-                log_run_event(self.store, asset.asset_id, kind, "exception",
-                              reason=str(exc)[:200])
+        # v0.8.4: a background job must never inherit an interactive priority
+        # context (a request handler spawning tasks would leak "interactive"
+        # into the batch lane). create_task snapshots the CURRENT context, so
+        # pin this task back to batch before any LLM call happens.
+        from ..llm.gateway import BATCH, LLM_PRIORITY
+        _prio_token = LLM_PRIORITY.set(BATCH)
+        try:
+            async with self._job_sema:
+                try:
+                    if kind == "deep_report":
+                        await self.run_deep_report(asset)
+                    elif kind == "learn":
+                        await self.run_learn(asset)
+                    elif kind == "eval":
+                        await self.eval_engine.eval_all(
+                            seed_key=seed_key or _now_seed_key(),
+                            asset_filter=asset.asset_id)
+                    else:  # pragma: no cover — dispatch only sends known kinds
+                        logger.warning("unknown background job kind: {k}", k=kind)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 — a failed job must not kill the loop
+                    logger.error("{k} failed for {a}: {e}", k=kind, a=asset.asset_id, e=exc)
+                    log_run_event(self.store, asset.asset_id, kind, "exception",
+                                  reason=str(exc)[:200])
+        finally:
+            LLM_PRIORITY.reset(_prio_token)
 
 
 def _now_seed_key() -> str:

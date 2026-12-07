@@ -12,8 +12,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from nanobot import Nanobot, RequestContext, RuntimeContextBlock
 
@@ -23,6 +26,144 @@ from .context import ContextBuilder
 
 class ProviderUnavailable(RuntimeError):
     """Raised when every configured provider fails (e.g. fully offline)."""
+
+
+# ------------------------------------------------------------------ #
+# v0.8.4 governance: interactive priority lane + per-provider breaker
+# ------------------------------------------------------------------ #
+# Interactive (human-waiting) requests jump ahead of batch traffic inside
+# the gateway's concurrency gate: QA answers a person standing at the HMI,
+# learn/eval/report can wait a few seconds. Background jobs inherit "batch"
+# even when spawned from an interactive request context (the scheduler
+# resets the context explicitly), so a manual action cannot permanently
+# starve cron work — it only wins the queue while a human is waiting.
+LLM_PRIORITY: ContextVar[str] = ContextVar("LLM_PRIORITY", default="batch")
+
+INTERACTIVE = "interactive"
+BATCH = "batch"
+
+
+@contextmanager
+def interactive_llm_scope():
+    """Mark LLM calls made inside this scope as human-interactive."""
+    token = LLM_PRIORITY.set(INTERACTIVE)
+    try:
+        yield
+    finally:
+        LLM_PRIORITY.reset(token)
+
+
+class _PrioritySemaphore:
+    """Permit gate where interactive callers queue ahead of batch callers.
+
+    Same-priority FIFO (arrival order); an interactive waiter is inserted
+    before the first strictly lower-priority waiter. Cancellation-safe: a
+    waiter granted a permit but cancelled while waking up returns it, so a
+    cancelled request can never leak a permit.
+    """
+
+    def __init__(self, permits: int):
+        self._free = permits
+        # (priority, seq, future); seq keeps FIFO within a priority class
+        self._waiters: list[tuple[int, int, asyncio.Future]] = []
+        self._seq = 0
+
+    async def acquire(self, priority: int = 0) -> None:
+        if self._free > 0 and not self._waiters:
+            self._free -= 1
+            return
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        entry = (priority, self._seq, fut)
+        self._seq += 1
+        for i, (p, _s, _f) in enumerate(self._waiters):
+            if p < priority:
+                self._waiters.insert(i, entry)
+                break
+        else:
+            self._waiters.append(entry)
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if fut.done() and not fut.cancelled():
+                # the permit was handed over right as the task got cancelled —
+                # give it back or the semaphore leaks one permit per cancel
+                self.release()
+            elif entry in self._waiters:
+                self._waiters.remove(entry)
+            raise
+
+    def release(self) -> None:
+        while self._waiters:
+            _prio, _seq, fut = self._waiters.pop(0)
+            if not fut.cancelled() and not fut.done():
+                fut.set_result(None)  # hand the permit over; waiter keeps it
+                return
+            # cancelled waiters clean themselves up in acquire's except arm
+        self._free += 1
+
+
+class _CircuitBreaker:
+    """Per-provider consecutive-failure breaker with exponential cooldown.
+
+    closed → threshold consecutive failures → open(cooldown × 2^(n-1), capped)
+    open  → cooldown elapsed (checked lazily) → half-open (next request probes)
+    half-open: success resets fully; one more failure re-opens (doubling).
+    Rationale: without this, a dead online provider makes EVERY request pay
+    the full timeout before degrading — the operator waits 30+ s per ask.
+    """
+
+    def __init__(self, threshold: int, cooldown_s: float,
+                 clock: Callable[[], float] = time.monotonic,
+                 max_cooldown_s: float = 900.0):
+        self._threshold = max(1, threshold)
+        self._cooldown_s = cooldown_s
+        self._max_cooldown_s = max_cooldown_s
+        self._clock = clock
+        self._states: dict[str, dict[str, float]] = {}
+
+    def _state(self, key: str) -> dict[str, float]:
+        return self._states.setdefault(
+            key, {"fails": 0.0, "open_until": 0.0, "opens": 0.0})
+
+    def open(self, key: str) -> bool:
+        """True while the provider's cooldown window is still active.
+
+        Lazily transitions an expired window to half-open (returns False so
+        the next request can probe the provider).
+        """
+        st = self._states.get(key)
+        if not st or st["open_until"] <= 0:
+            return False
+        if self._clock() >= st["open_until"]:
+            st["open_until"] = 0.0  # half-open: let the next request probe
+            return False
+        return True
+
+    def success(self, key: str) -> None:
+        st = self._state(key)
+        st["fails"] = 0.0
+        st["open_until"] = 0.0
+        st["opens"] = 0.0
+
+    def fail(self, key: str) -> None:
+        st = self._state(key)
+        st["fails"] += 1
+        if st["fails"] >= self._threshold:
+            st["opens"] += 1
+            cd = self._cooldown_s * (2 ** (int(st["opens"]) - 1))
+            st["open_until"] = self._clock() + min(cd, self._max_cooldown_s)
+
+    def health(self) -> dict[str, dict[str, float]]:
+        now = self._clock()
+        return {
+            key: {
+                "consecutive_failures": st["fails"],
+                "open": bool(st["open_until"] > 0 and now < st["open_until"]),
+                "cooldown_s": max(0.0, st["open_until"] - now),
+                "open_cycles": st["opens"],
+            }
+            for key, st in self._states.items()
+        }
 
 
 @dataclass
@@ -42,7 +183,8 @@ class LLMResult:
 
 
 class LLMGateway:
-    def __init__(self, config: AdviserConfig, context_builder: ContextBuilder):
+    def __init__(self, config: AdviserConfig, context_builder: ContextBuilder,
+                 *, clock: Callable[[], float] = time.monotonic):
         self.config = config
         self.ctx = context_builder
         self._bot: Nanobot | None = None
@@ -51,6 +193,14 @@ class LLMGateway:
         self._online_spec = config.providers.get("online")
         self._offline_spec = config.providers.get("offline")
         self._routine_spec = config.providers.get("routine")
+        # v0.8.4 governance: skip dead providers fast; gate all LLM calls
+        # behind one priority semaphore (interactive > batch).
+        self._breaker = _CircuitBreaker(
+            threshold=config.provider_breaker_threshold,
+            cooldown_s=config.provider_breaker_cooldown_s,
+            clock=clock,
+        )
+        self._sema = _PrioritySemaphore(config.llm_max_concurrent)
 
     # ------------------------------------------------------------------ #
     # lifecycle
@@ -114,6 +264,10 @@ class LLMGateway:
 
         Tries each candidate preset in order; on error or empty result, moves to
         the next. `degraded=True` is set when the first (preferred) provider fails.
+
+        v0.8.4: providers sitting in breaker cooldown are skipped without
+        paying their timeout; the whole candidate loop holds one gateway
+        permit, and callers inside `interactive_llm_scope()` jump the queue.
         """
         candidates = self._role_for(role)
         if model_preset:
@@ -123,30 +277,53 @@ class LLMGateway:
             forced = ProviderSpec(role=ModelRole.ROUTINE, model_preset=model_preset)
             candidates = [forced] + [c for c in candidates
                                      if c.model_preset != model_preset]
-
-        attrs = dict(attributes or {})
-        if blocks is not None:
-            attrs["ea_blocks"] = blocks
-
-        last_err: str | None = None
-        for idx, spec in enumerate(candidates):
-            try:
-                res = await self._run_once(prompt, spec, session_key,
-                                           parse_json=parse_json, attributes=attrs)
-                if res.error:
-                    raise RuntimeError(res.error)
-                res.degraded = idx > 0
-                res.used_role = role
-                return res
-            except (ProviderUnavailable, RuntimeError, asyncio.TimeoutError) as exc:
-                last_err = str(exc)
-                # try next preset
         # If we have no configured providers at all, surface a clear error.
         if not candidates:
             raise ProviderUnavailable(
                 "No provider configured for role. Add providers.online/offline/routine."
             )
-        return LLMResult(error=f"all providers failed: {last_err}")
+
+        attrs = dict(attributes or {})
+        if blocks is not None:
+            attrs["ea_blocks"] = blocks
+
+        priority = 1 if LLM_PRIORITY.get() == INTERACTIVE else 0
+        # acquire sits OUTSIDE the try: if cancelled while queued, acquire
+        # itself returns the (never-granted) wait slot — release must not run.
+        await self._sema.acquire(priority)
+        try:
+            last_err: str | None = None
+            skipped: list[str] = []
+            for idx, spec in enumerate(candidates):
+                key = spec.model_preset or spec.model or "default"
+                if self._breaker.open(key):
+                    # dead provider: skip fast instead of eating timeout_s
+                    skipped.append(key)
+                    last_err = f"provider {key} in circuit-breaker cooldown"
+                    continue
+                try:
+                    res = await self._run_once(prompt, spec, session_key,
+                                               parse_json=parse_json, attributes=attrs)
+                    if res.error:
+                        raise RuntimeError(res.error)
+                    self._breaker.success(key)
+                    res.degraded = idx > 0
+                    res.used_role = role
+                    return res
+                except (ProviderUnavailable, RuntimeError, asyncio.TimeoutError) as exc:
+                    last_err = str(exc)
+                    self._breaker.fail(key)
+                    # try next preset
+            if len(skipped) == len(candidates):
+                return LLMResult(
+                    error=f"all providers skipped (circuit open): {last_err}")
+            return LLMResult(error=f"all providers failed: {last_err}")
+        finally:
+            self._sema.release()
+
+    def provider_health(self) -> dict[str, dict[str, float]]:
+        """Per-provider breaker state (tests + future /metrics endpoint)."""
+        return self._breaker.health()
 
     async def _run_once(
         self,

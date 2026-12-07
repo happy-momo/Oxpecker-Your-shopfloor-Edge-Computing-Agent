@@ -243,6 +243,9 @@ async def suggest(request: Request, body: SuggestInput) -> Any:
     if len(points) > _SUGGEST_MAX_POINTS:
         return fail(f"点位数量超过建议上限（{_SUGGEST_MAX_POINTS}）", status=400)
     from ..config.model import ModelRole
-    result = await suggest_metric_mappings(
-        kind, points, intent, state.gateway, role=ModelRole.ROUTINE)
+    from ..llm.gateway import interactive_llm_scope
+    # v0.8.4: an operator is waiting on this suggestion — interactive lane.
+    with interactive_llm_scope():
+        result = await suggest_metric_mappings(
+            kind, points, intent, state.gateway, role=ModelRole.ROUTINE)
     return ok(data=result)

@@ -90,6 +90,7 @@ def load_config(path: str | Path) -> AdviserConfig:
     # typo fails fast instead of silently disabling a safety gate
     _ENUM_FIELDS = {
         "learn_validation": ("on", "off"),
+        "memory_index": ("off", "keywords", "fts"),
         "memory_conflict_policy": ("off", "flag", "conservative"),
         "report_number_check": ("off", "stamp", "strict"),
         "read_gate": ("strict", "off"),
@@ -111,6 +112,17 @@ def load_config(path: str | Path) -> AdviserConfig:
         raise ValueError(
             f"coverage_full_tol must be in [0, coverage_threshold/2) — "
             f"got {coverage_full_tol} with coverage_threshold={coverage_threshold}")
+
+    # v0.8.4 gateway governance: sane breaker / concurrency bounds
+    provider_breaker_threshold = int(raw.get("provider_breaker_threshold", 3))
+    if provider_breaker_threshold < 1:
+        raise ValueError(f"provider_breaker_threshold must be >= 1, got {provider_breaker_threshold}")
+    provider_breaker_cooldown_s = float(raw.get("provider_breaker_cooldown_s", 60.0))
+    if not (0.0 < provider_breaker_cooldown_s <= 3600.0):
+        raise ValueError(f"provider_breaker_cooldown_s must be in (0, 3600], got {provider_breaker_cooldown_s}")
+    llm_max_concurrent = int(raw.get("llm_max_concurrent", 3))
+    if llm_max_concurrent < 1:
+        raise ValueError(f"llm_max_concurrent must be >= 1, got {llm_max_concurrent}")
 
     sources: list[SourceSpec] = []
     for d in raw.get("sources", []):
@@ -140,6 +152,9 @@ def load_config(path: str | Path) -> AdviserConfig:
         eval_reviewer_role=raw.get("eval_reviewer_role", "routine"),
         max_concurrent_jobs=max(1, int(raw.get("max_concurrent_jobs", 2))),
         max_shard_size=max(1, int(raw.get("max_shard_size", 8))),
+        provider_breaker_threshold=provider_breaker_threshold,
+        provider_breaker_cooldown_s=provider_breaker_cooldown_s,
+        llm_max_concurrent=llm_max_concurrent,
         history_top_k=raw.get("history_top_k", 6),
         history_max_chars=raw.get("history_max_chars", 2400),
         data_freshness_s=raw.get("data_freshness_s", 3600),

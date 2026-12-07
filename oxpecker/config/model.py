@@ -259,6 +259,22 @@ class AdviserConfig:
     # 1 reproduces legacy strictly-serial behavior for debugging.
     max_shard_size: int = 8
 
+    # v0.8.4 (reliability): LLM gateway governance — per-provider circuit
+    # breaker + interactive-vs-batch priority lane.
+    # After provider_breaker_threshold consecutive failures a provider is
+    # skipped for provider_breaker_cooldown_s seconds (doubling up to 15 min
+    # on repeated outages). Without this, every request against a dead
+    # online provider pays the full timeout_s before degrading — an operator
+    # asking a question during an outage waits 30+ s for EVERY ask.
+    provider_breaker_threshold: int = 3
+    provider_breaker_cooldown_s: float = 60.0
+    # Gateway-level concurrency cap across ALL LLM calls (QA, reports, learn,
+    # eval). The local-model sweet spot is 1-2; the default leaves one spare
+    # permit so an interactive QA can slip past two in-flight background jobs
+    # (priority lane) instead of queueing behind them. Tune with your model's
+    # real concurrency budget, not your CPU count.
+    llm_max_concurrent: int = 3
+
     # context budget for offline model routing
     history_top_k: int = 6
     history_max_chars: int = 2400
@@ -321,7 +337,10 @@ class AdviserConfig:
     learn_trace_tol_abs: float = 0.5
     learn_trace_tol_rel: float = 0.05
     # N6: memory retrieval. off = legacy "most recent" retrieval; keywords = a
-    # lightweight stdlib relevance index (query-driven top-k).
+    # lightweight stdlib relevance index (query-driven top-k); fts = SQLite
+    # FTS5 bm25 ranking (v0.8.4, opt-in) — same interface, better ranking once
+    # MEMORY.md grows past a few dozen sections. Falls back to keywords when
+    # the sqlite build has no FTS5 support.
     memory_index: str = "off"
     # N8: memory conflict/staleness handling. off = ignore; flag = track claims
     # and mark numeric contradictions + expired facts for the retriever.

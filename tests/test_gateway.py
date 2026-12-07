@@ -26,6 +26,7 @@ from oxpecker.llm.gateway import (  # noqa: E402
     LLMResult,
     ProviderUnavailable,
     _resolve_config_path,
+    interactive_llm_scope,
 )
 
 
@@ -76,6 +77,16 @@ def _config(tmp_path: Path, **providers) -> AdviserConfig:
                                                      model_preset="routine-p"),
                              **providers,
                          })
+
+
+class _FakeClock:
+    """Deterministic monotonic clock for circuit-breaker state tests."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
 
 
 def _gateway(tmp_path: Path, bot: _FakeBot, **providers) -> LLMGateway:
@@ -342,3 +353,281 @@ def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
     asyncio.run(scenario())
     assert deep_calls["n"] == 2
     assert learn.calls == 1
+
+
+# --------------------------------------------------------------------------- #
+# v0.8.4: circuit breaker (fake-clock driven, no real waiting)
+# --------------------------------------------------------------------------- #
+def _breaker_gw(tmp_path: Path, bot: _FakeBot, clock: _FakeClock,
+                threshold: int = 3, cooldown: float = 60.0) -> LLMGateway:
+    cfg = _config(tmp_path)
+    cfg.provider_breaker_threshold = threshold
+    cfg.provider_breaker_cooldown_s = cooldown
+    gw = LLMGateway(cfg, None, clock=clock)  # type: ignore[arg-type]
+    gw._bot = bot
+    return gw
+
+
+def test_breaker_opens_after_consecutive_failures(tmp_path: Path) -> None:
+    """3 strikes → the dead provider is skipped WITHOUT calling it again."""
+    clock = _FakeClock()
+    bot = _FakeBot(fail_presets={"online-p", "routine-p"})
+    gw = _breaker_gw(tmp_path, bot, clock, threshold=3, cooldown=60.0)
+
+    async def scenario():
+        out = []
+        for _ in range(4):
+            res = await gw.run("q", role=ModelRole.ONLINE)
+            out.append(res.used_provider)
+            clock.t += 1.0
+        return out
+
+    out = asyncio.run(scenario())
+    # run 1..3: online fails (breaker fails accumulate) -> offline answers
+    # run 4: online is now OPEN -> skipped entirely, offline answers directly
+    assert out == ["offline-p"] * 4
+    # the dead provider was called exactly threshold times, not 4
+    assert bot.calls.count("online-p") == 3
+    # breaker state is visible for /metrics-style consumers
+    health = gw.provider_health()["online-p"]
+    assert health["open"] is True and health["consecutive_failures"] >= 3
+
+
+def test_breaker_cooldown_expiry_half_open_probe(tmp_path: Path) -> None:
+    """After the cooldown the breaker lets a probe through (half-open)."""
+    clock = _FakeClock()
+    bot = _FakeBot(fail_presets={"online-p"})
+    gw = _breaker_gw(tmp_path, bot, clock, threshold=2, cooldown=60.0)
+
+    async def scenario():
+        await gw.run("q", role=ModelRole.ONLINE)  # fail 1
+        clock.t += 1.0
+        await gw.run("q", role=ModelRole.ONLINE)  # fail 2 -> open
+        clock.t += 30.0
+        r3 = await gw.run("q", role=ModelRole.ONLINE)  # still open -> skipped
+        clock.t += 31.0  # t=62 >= open_until(60) -> half-open
+        bot.fail_presets = set()  # provider recovered
+        r4 = await gw.run("q", role=ModelRole.ONLINE)  # probe SUCCEEDS
+        return r3, r4
+
+    r3, r4 = asyncio.run(scenario())
+    assert r3.used_provider == "offline-p"  # degraded via skip, not timeout
+    assert r4.used_provider == "online-p" and r4.degraded is False
+    # success fully reset the breaker
+    assert gw.provider_health()["online-p"]["consecutive_failures"] == 0
+
+
+def test_breaker_all_open_fails_fast(tmp_path: Path) -> None:
+    """Every candidate in cooldown -> immediate error, no timeout burned."""
+    clock = _FakeClock()
+    bot = _FakeBot()
+    gw = _breaker_gw(tmp_path, bot, clock, threshold=1, cooldown=60.0)
+
+    async def scenario():
+        # force-open both candidates directly through the breaker
+        gw._breaker.fail("online-p")
+        gw._breaker.fail("offline-p")
+        return await gw.run("q", role=ModelRole.ONLINE)
+
+    res = asyncio.run(scenario())
+    assert res.error and "circuit open" in res.error
+    assert bot.calls == []  # nothing was called — fast failure
+
+
+def test_breaker_success_resets_and_doubles_cooldown(tmp_path: Path) -> None:
+    """Repeated openings back off exponentially (60 → 120 → 240 s); success resets."""
+    from oxpecker.llm.gateway import _CircuitBreaker
+
+    clock = _FakeClock()
+    br = _CircuitBreaker(threshold=1, cooldown_s=60.0, clock=clock)
+    br.fail("k")            # opens=1: open until t=60
+    assert br.open("k") is True
+    clock.t = 61.0
+    assert br.open("k") is False  # cooldown elapsed -> half-open
+    br.fail("k")            # re-open: 60*2^1=120 -> open until t=181
+    clock.t = 130.0
+    assert br.open("k") is True, "130 < 181: exponential backoff still open"
+    clock.t = 182.0
+    assert br.open("k") is False  # half-open again
+    br.fail("k")            # re-open: 60*2^2=240 -> open until t=422
+    clock.t = 423.0
+    assert br.open("k") is False
+    br.success("k")
+    assert br.open("k") is False
+    h = br.health()["k"]
+    assert h["consecutive_failures"] == 0
+    assert h["open_cycles"] == 0, "success must fully reset the breaker"
+
+
+def test_breaker_isolated_per_provider(tmp_path: Path) -> None:
+    """A failing online provider does not poison the offline one."""
+    clock = _FakeClock()
+    bot = _FakeBot(fail_presets={"online-p"})
+    gw = _breaker_gw(tmp_path, bot, clock, threshold=2, cooldown=60.0)
+
+    async def scenario():
+        for _ in range(2):
+            await gw.run("q", role=ModelRole.ONLINE)
+        return await gw.run("q", role=ModelRole.ONLINE)
+
+    res = asyncio.run(scenario())
+    assert res.used_provider == "offline-p"
+    assert gw.provider_health()["offline-p"]["consecutive_failures"] == 0
+    assert gw.provider_health()["online-p"]["open"] is True
+
+
+# --------------------------------------------------------------------------- #
+# v0.8.4: interactive priority lane (_PrioritySemaphore)
+# --------------------------------------------------------------------------- #
+class _OrderBot:
+    """Records call START order (by prompt); holds each until released."""
+
+    def __init__(self):
+        self.started: list[str] = []
+        self.gates: list[asyncio.Event] = []
+        self.runtime = _FakeRuntime()
+
+    async def run(self, prompt, *, session_key="", model_preset=None,
+                  model=None, attributes=None, **kw):
+        ev = asyncio.Event()
+        self.gates.append(ev)
+        self.started.append(str(prompt))
+        await ev.wait()
+        return _FakeBotResult(content="ok")
+
+    def release_one(self) -> None:
+        if self.gates:
+            self.gates.pop(0).set()
+
+
+def test_interactive_jumps_queue_ahead_of_earlier_batch(tmp_path: Path) -> None:
+    """1 permit: an interactive call queued LAST starts FIRST."""
+    bot = _OrderBot()
+    cfg = _config(tmp_path)
+    cfg.llm_max_concurrent = 1
+    gw = LLMGateway(cfg, None)  # type: ignore[arg-type]
+    gw._bot = bot
+
+    async def scenario():
+        t1 = asyncio.create_task(gw.run("b1", role=ModelRole.ONLINE))
+        await asyncio.sleep(0.01)          # t1 acquires the permit
+        t2 = asyncio.create_task(gw.run("b2", role=ModelRole.ONLINE))
+        await asyncio.sleep(0.01)          # t2 queues (batch)
+        with interactive_llm_scope():
+            t4 = asyncio.create_task(gw.run("i2", role=ModelRole.ONLINE))
+        await asyncio.sleep(0.05)          # i2 queues AHEAD of b2
+        bot.release_one()                  # t1 finishes; queue head runs next
+        await asyncio.sleep(0.05)
+        start_order = list(bot.started)    # ["b1", next-starter, ...]
+        # drain: each release lets the next queued call start (its gate is
+        # appended only after the previous task is scheduled, so yield)
+        for _ in range(100):
+            if bot.gates:
+                bot.release_one()
+            if t1.done() and t2.done() and t4.done():
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(t1, t2, t4, return_exceptions=True)
+        return start_order, list(bot.started)
+
+    start_order, final_order = asyncio.run(scenario())
+    assert start_order[0] == "b1"
+    # the interactive task (queued last) started BEFORE the earlier batch b2
+    assert start_order[1] == "i2", "interactive waiter must jump the batch queue"
+    assert final_order[:3] == ["b1", "i2", "b2"]
+
+
+def test_interactive_scope_routing_only_affects_current_context(tmp_path: Path) -> None:
+    """contextvar scoping: default batch, scope flips to interactive, resets."""
+    from oxpecker.llm.gateway import LLM_PRIORITY, INTERACTIVE, BATCH
+
+    assert LLM_PRIORITY.get() == BATCH
+    with interactive_llm_scope():
+        assert LLM_PRIORITY.get() == INTERACTIVE
+    assert LLM_PRIORITY.get() == BATCH
+
+
+def test_priority_semaphore_cancellation_returns_permit() -> None:
+    """A waiter cancelled after being granted a permit must give it back."""
+    from oxpecker.llm.gateway import _PrioritySemaphore
+
+    async def scenario():
+        sema = _PrioritySemaphore(1)
+        await sema.acquire(0)  # permit taken
+        queued = asyncio.create_task(sema.acquire(0))
+        await asyncio.sleep(0.01)  # queued is waiting
+        # grant the permit to queued, then cancel it in the same tick
+        sema.release()
+        queued.cancel()
+        try:
+            await queued
+        except asyncio.CancelledError:
+            pass
+        # the permit was handed to queued, which was then cancelled — it MUST
+        # have been returned, otherwise this next acquire would deadlock
+        sema_with_free = asyncio.create_task(sema.acquire(0))
+        await asyncio.wait_for(sema_with_free, timeout=1.0)
+        sema.release()
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=5.0))
+
+
+def test_priority_semaphore_fifo_within_same_priority(tmp_path: Path) -> None:
+    """Same-priority waiters start in arrival order (no starvation)."""
+    from oxpecker.llm.gateway import _PrioritySemaphore
+
+    async def scenario():
+        sema = _PrioritySemaphore(1)
+        await sema.acquire(0)
+        order: list[int] = []
+
+        async def worker(i: int) -> None:
+            await sema.acquire(0)
+            order.append(i)
+            sema.release()
+
+        tasks = [asyncio.create_task(worker(i)) for i in range(4)]
+        await asyncio.sleep(0.05)
+        sema.release()  # start the chain
+        await asyncio.gather(*tasks)
+        return order
+
+    order = asyncio.run(scenario())
+    assert order == [0, 1, 2, 3]
+
+
+def test_gateway_concurrency_cap_enforced(tmp_path: Path) -> None:
+    """llm_max_concurrent=2 -> at most 2 bot calls in flight at once."""
+    bot = _OrderBot()
+    cfg = _config(tmp_path)
+    cfg.llm_max_concurrent = 2
+    gw = LLMGateway(cfg, None)  # type: ignore[arg-type]
+    gw._bot = bot
+
+    async def scenario():
+        tasks = [asyncio.create_task(gw.run(f"q{i}", role=ModelRole.ONLINE))
+                 for i in range(5)]
+        peak = 0
+        # watch until every call started, releasing nothing yet — in-flight =
+        # started-but-not-finished; a released gate means the call returned
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            in_flight = sum(1 for g in bot.gates if not g.is_set()) \
+                + (len(bot.started) - len(bot.gates))
+            peak = max(peak, in_flight)
+            if len(bot.started) == 5 and all(g.is_set() for g in bot.gates):
+                break
+        # drain asynchronously: each finished call frees a permit and the
+        # next queued one starts (appending a NEW gate) — must yield between
+        for _ in range(200):
+            if bot.gates and not bot.gates[0].is_set():
+                bot.release_one()
+            if all(t.done() for t in tasks):
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return peak, len(bot.started)
+
+    peak, started = asyncio.run(scenario())
+    assert started == 5
+    assert peak <= 2, "concurrency cap must hold: at most llm_max_concurrent in flight"
