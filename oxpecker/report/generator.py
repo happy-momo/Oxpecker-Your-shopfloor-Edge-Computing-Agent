@@ -18,6 +18,7 @@ from typing import Any
 
 from ..config.model import AdviserConfig, AssetSpec, ModelRole
 from ..core.asset_store import AssetStore
+from ..llm.context import ContextBuilder
 from ..llm.gateway import LLMGateway, LLMResult
 from ..llm.providers import asset_session
 from .badge import build_badge, render_frontmatter
@@ -61,10 +62,17 @@ Current date: {date_text}
 
 
 class ReportGenerator:
-    def __init__(self, config: AdviserConfig, store: AssetStore, gateway: LLMGateway):
+    def __init__(self, config: AdviserConfig, store: AssetStore, gateway: LLMGateway,
+                 *, context_builder: ContextBuilder | None = None):
         self.config = config
         self.store = store
         self.gateway = gateway
+        # v0.8.6: share the builder (per-asset MemoryService cache) with the
+        # gateway/QAEngine so retrieval indexes survive across requests.
+        if context_builder is not None:
+            self.builder = context_builder
+        else:
+            self.builder = getattr(gateway, "ctx", None) or ContextBuilder(config, store)
 
     async def generate(
         self,
@@ -76,9 +84,7 @@ class ReportGenerator:
         regime: str = "",
     ) -> LLMResult:
         """Run the LLM to interpret a snapshot and return the report markdown."""
-        from ..llm.context import ContextBuilder
-
-        builder = ContextBuilder(self.config, self.store)
+        builder = self.builder
         blocks: list[Any] = []
         ab = builder.build_asset_block(asset)
         if ab:

@@ -12,6 +12,7 @@ from typing import Any
 from ..config.model import AdviserConfig, AssetSpec, ModelRole
 from ..analytics.gates import gate_snapshot_for_read
 from ..core.asset_store import AssetStore
+from ..llm.context import ContextBuilder
 from ..llm.gateway import LLMGateway, LLMResult
 from ..llm.providers import asset_session
 
@@ -30,10 +31,19 @@ to answer.
 
 
 class QAEngine:
-    def __init__(self, config: AdviserConfig, store: AssetStore, gateway: LLMGateway):
+    def __init__(self, config: AdviserConfig, store: AssetStore, gateway: LLMGateway,
+                 *, context_builder: ContextBuilder | None = None):
         self.config = config
         self.store = store
         self.gateway = gateway
+        # v0.8.6: share the context builder (per-asset MemoryService cache)
+        # with the gateway so retrieval indexes survive across requests.
+        # Prefer an explicit builder, then the gateway's own (LLMGateway.ctx),
+        # else build a local one (tests with stub gateways).
+        if context_builder is not None:
+            self.builder = context_builder
+        else:
+            self.builder = getattr(gateway, "ctx", None) or ContextBuilder(config, store)
 
     def _latest_snapshot(self, asset_id: str) -> dict[str, Any] | None:
         # v0.8.4: route through the store's mtime-keyed snapshot cache —
@@ -71,9 +81,7 @@ class QAEngine:
         snapshot). Attaches the snapshot's provenance to the result so any UI
         badge reflects the data the answer was actually built from.
         """
-        from ..llm.context import ContextBuilder
-
-        builder = ContextBuilder(self.config, self.store)
+        builder = self.builder
         blocks: list[Any] = []
         ab = builder.build_asset_block(asset)
         if ab:

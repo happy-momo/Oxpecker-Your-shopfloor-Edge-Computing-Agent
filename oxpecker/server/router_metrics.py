@@ -11,7 +11,6 @@ EventSource precedent) when PIN mode is on.
 
 from __future__ import annotations
 
-import json
 import time
 from typing import Any
 
@@ -26,7 +25,9 @@ router = APIRouter(prefix="/api", tags=["metrics"])
 def render_metrics(*, assets: int, snapshots: dict[str, int],
                    provider_calls: int, provider_ok: int, gated: int,
                    unacked: int, tick_age: float | None,
-                   sse_active_n: int, pin_failures: int) -> str:
+                   sse_active_n: int, pin_failures: int,
+                   breaker: dict[str, dict[str, Any]] | None = None,
+                   queue: dict[str, int] | None = None) -> str:
     lines: list[str] = []
 
     def gauge(name: str, help_: str, val: Any) -> None:
@@ -56,6 +57,29 @@ def render_metrics(*, assets: int, snapshots: dict[str, int],
           -1 if tick_age is None else round(tick_age, 1))
     gauge("oxpecker_sse_streams_active", "open SSE streams (bus subscriptions)", sse_active_n)
     counter("oxpecker_pin_failed_attempts_total", "wrong PIN exchanges since process start", pin_failures)
+    # v0.8.6 gateway governance: breaker state (per provider) and the
+    # concurrency-gate queue watermark. Labeled gauges; absent (None) means
+    # this gateway type exposes no governance state (mock/demo) and the
+    # series is simply omitted for that process.
+    if breaker:
+        lines.append("# HELP oxpecker_llm_breaker_open Provider circuit breaker is open (1) or closed (0)")
+        lines.append("# TYPE oxpecker_llm_breaker_open gauge")
+        lines.append("# HELP oxpecker_llm_breaker_consecutive_failures Consecutive failures per provider")
+        lines.append("# TYPE oxpecker_llm_breaker_consecutive_failures gauge")
+        lines.append("# HELP oxpecker_llm_breaker_cooldown_seconds Remaining breaker cooldown")
+        lines.append("# TYPE oxpecker_llm_breaker_cooldown_seconds gauge")
+        for key in sorted(breaker):
+            st = breaker[key]
+            safe = key.replace('"', "'")
+            lines.append(f'oxpecker_llm_breaker_open{{provider="{safe}"}} {1 if st.get("open") else 0}')
+            lines.append(f'oxpecker_llm_breaker_consecutive_failures{{provider="{safe}"}} {st.get("consecutive_failures", 0)}')
+            lines.append(f'oxpecker_llm_breaker_cooldown_seconds{{provider="{safe}"}} {round(float(st.get("cooldown_s", 0.0)), 1)}')
+    if queue:
+        lines.append("# HELP oxpecker_llm_queue_waiters Requests queued at the LLM concurrency gate, per lane")
+        lines.append("# TYPE oxpecker_llm_queue_waiters gauge")
+        lines.append(f'oxpecker_llm_queue_waiters{{lane="interactive"}} {queue.get("interactive", 0)}')
+        lines.append(f'oxpecker_llm_queue_waiters{{lane="batch"}} {queue.get("batch", 0)}')
+        gauge("oxpecker_llm_permits_free", "LLM concurrency permits free", queue.get("free", 0))
     return "\n".join(lines) + "\n"
 
 
@@ -75,22 +99,18 @@ async def metrics(request: Request) -> Any:
         adir = state.store.asset_dir(asset.asset_id)
         snap_counts[asset.asset_id] = len(
             state.store.list_snapshots(asset.asset_id, limit=100000))
-        for name, use in (("runlog.jsonl", True), ("alerts.jsonl", False)):
-            path = adir / name
-            if not path.exists():
-                continue
-            try:
-                rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()
-                        if l.strip()]
-            except Exception:  # noqa: BLE001 — a corrupt ledger must not kill the scrape
-                continue
-            if use:
-                provider_rows.extend(rows)
-            else:
-                unacked += sum(1 for r in rows if not r.get("acked"))
+        # v0.8.6: cached parses (mtime+size keyed) instead of full-file
+        # re-reads on every Prometheus scrape
+        provider_rows.extend(state.store.read_runlog(asset.asset_id, limit=0))
+        unacked += sum(1 for r in state.store.read_alerts(asset.asset_id)
+                       if not r.get("acked"))
     prov = _provider_stats(provider_rows)
     tick_age = (time.time() - state.last_tick) if state.last_tick else None
     limiter = getattr(state, "pin_limiter", None)
+    # v0.8.6: live governance state; getattr keeps MockGateway/demo-mode
+    # gateways (run() only) scrapable without a 500.
+    ph = getattr(state.gateway, "provider_health", None)
+    qs = getattr(state.gateway, "queue_stats", None)
     body = render_metrics(
         assets=len([a for a in state.config.assets if a.enabled]),
         snapshots=snap_counts,
@@ -98,5 +118,7 @@ async def metrics(request: Request) -> Any:
         gated=prov["gated_refusals"],
         unacked=unacked, tick_age=tick_age,
         sse_active_n=state.bus.watcher_count(),
-        pin_failures=getattr(limiter, "total_failures", 0) if limiter else 0)
+        pin_failures=getattr(limiter, "total_failures", 0) if limiter else 0,
+        breaker=ph() if callable(ph) else None,
+        queue=qs() if callable(qs) else None)
     return PlainTextResponse(body, media_type="text/plain; version=0.0.4; charset=utf-8")

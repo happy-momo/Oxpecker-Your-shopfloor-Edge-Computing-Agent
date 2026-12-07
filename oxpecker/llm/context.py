@@ -17,7 +17,7 @@ from nanobot import RequestContext, RuntimeContextBlock
 
 from ..config.model import AdviserConfig, AssetSpec
 from ..core.asset_store import AssetStore
-from ..core.memory_service import MemoryService
+from ..core.memory_service import MemoryService, build_conflict_block
 
 
 def _encode(text: str) -> str:
@@ -39,26 +39,47 @@ def _block(source: str, text: str) -> RuntimeContextBlock:
 
 
 class ContextBuilder:
-    """Assembles the per-turn injection plan for an asset + mode."""
+    """Assembles the per-turn injection plan for an asset + mode.
+
+    v0.8.6: holds the per-asset MemoryService instances so their retrieval
+    indexes (keyword TF maps / FTS5 tables, mtime-keyed) survive across
+    QA requests — previously every call rebuilt the index from scratch
+    (full MEMORY.md re-read + re-tokenize + FTS insert), which on the
+    interactive path is the same IO amplification 0.8.4 fixed for snapshots.
+    Keyed by asset_id only: the memory index / conflict policy / decay knobs
+    are process-wide (config file edits of assets/sources do not touch them;
+    a config reload is a restart in this deployment).
+    """
 
     def __init__(self, config: AdviserConfig, store: AssetStore):
         self.config = config
         self.store = store
+        self._mem_svcs: dict[str, MemoryService] = {}
 
-    # -- retrieval: pull the most relevant knowledge from the asset's MEMORY.md --
-    def retrieve_knowledge(self, asset_id: str, query: str = "") -> list[str]:
-        # N6: when the keyword/fts index is enabled, retrieve by query relevance;
-        # otherwise keep the legacy naive "most recent" retrieval byte-for-byte.
-        if self.config.memory_index in ("keywords", "fts"):
-            asset = self.config.asset(asset_id)
-            if asset is None:
-                return []
+    def memory_service(self, asset_id: str) -> MemoryService | None:
+        """The (shared) MemoryService for an asset, or None if unconfigured."""
+        asset = self.config.asset(asset_id)
+        if asset is None:
+            return None
+        svc = self._mem_svcs.get(asset_id)
+        if svc is None:
             svc = MemoryService(
                 asset, self.config.workspace,
                 index=self.config.memory_index,
                 conflict_policy=self.config.memory_conflict_policy,
                 decay_s=self.config.memory_decay_s,
             )
+            self._mem_svcs[asset_id] = svc
+        return svc
+
+    # -- retrieval: pull the most relevant knowledge from the asset's MEMORY.md --
+    def retrieve_knowledge(self, asset_id: str, query: str = "") -> list[str]:
+        # N6: when the keyword/fts index is enabled, retrieve by query relevance;
+        # otherwise keep the legacy naive "most recent" retrieval byte-for-byte.
+        if self.config.memory_index in ("keywords", "fts"):
+            svc = self.memory_service(asset_id)
+            if svc is None:
+                return []
             return svc.retrieve(query=query, top_k=self.config.history_top_k,
                                 max_chars=self.config.history_max_chars)
         # ---- legacy naive retrieval (unchanged) ----
@@ -135,15 +156,12 @@ class ContextBuilder:
         never reached the prompt (dead code). Wiring it through means the model
         can caveat or avoid superseded conclusions instead of repeating them.
         """
-        from ..core.memory_service import build_conflict_block, MemoryService
-        asset = self.config.asset(asset_id)
-        if asset is None or self.config.memory_conflict_policy == "off":
+        if self.config.memory_conflict_policy == "off":
+            return None
+        svc = self.memory_service(asset_id)
+        if svc is None:
             return None
         try:
-            svc = MemoryService(asset, self.config.workspace,
-                                index=self.config.memory_index,
-                                conflict_policy=self.config.memory_conflict_policy,
-                                decay_s=self.config.memory_decay_s)
             text = build_conflict_block(svc)
         except Exception:  # noqa: BLE001 — a broken ledger must not break QA
             return None

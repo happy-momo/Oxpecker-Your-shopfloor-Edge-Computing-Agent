@@ -22,6 +22,7 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
+from ..core.asset_store import AssetStore
 from .deps import AppState
 from .schemas import ok
 
@@ -52,15 +53,10 @@ def _read_jsonl(path: Path, limit_rows: int = 0) -> list[dict[str, Any]]:
     return out
 
 
-def _dir_size(path: Path) -> int:
-    total = 0
-    try:
-        for p in path.rglob("*"):
-            if p.is_file():
-                total += p.stat().st_size
-    except OSError:
-        pass
-    return total
+def _dir_size(store: AssetStore, path: Path) -> int:
+    """Throttled delegate — /stats polls this per page load and the tree walk
+    is the expensive part (v0.8.6: store.dir_size TTL cache)."""
+    return store.dir_size(path)
 
 
 def _provider_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -174,11 +170,11 @@ async def fleet_stats(request: Request) -> Any:
 
     for asset in state.config.assets:
         adir = state.store.asset_dir(asset.asset_id)
-        size = _dir_size(adir)
+        size = _dir_size(state.store, adir)
         total_bytes += size
         snap_count = len(state.store.list_snapshots(asset.asset_id, limit=100000))
-        runlog = _read_jsonl(adir / "runlog.jsonl")
-        alerts = _read_jsonl(adir / "alerts.jsonl")
+        runlog = state.store.read_runlog(asset.asset_id, limit=0)
+        alerts = state.store.read_alerts(asset.asset_id)
         all_alerts.extend(alerts)
         for r in runlog:
             per_kind[(r.get("kind") or "?") + ":" + (r.get("outcome") or "?")] += 1
@@ -198,10 +194,20 @@ async def fleet_stats(request: Request) -> Any:
     import shutil
     usage = shutil.disk_usage(state.config.workspace)
 
+    # v0.8.6: live LLM gateway governance state (breaker + queue watermark).
+    # getattr: MockGateway (demo mode) and test stubs expose run() only —
+    # they report null instead of raising a 500 on the settings page.
+    ph = getattr(state.gateway, "provider_health", None)
+    qs = getattr(state.gateway, "queue_stats", None)
+
     return ok(data={
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "assets": assets_out,
         "providers": _provider_stats(provider_rows),
+        "llm": {
+            "breaker": ph() if callable(ph) else None,
+            "queue": qs() if callable(qs) else None,
+        },
         "alerts": {
             "total": len(all_alerts),
             "unacked": sum(1 for a in all_alerts if not a.get("acked")),

@@ -56,8 +56,11 @@ class AssetStore:
         # immutable once written, so a mtime-keyed parse cache is safe without
         # TTL. A file replaced via os.replace gets a new mtime -> auto invalidation;
         # same-mtime-same-second rewrites are disambiguated by comparing size too.
-        # Values are the PARSED payloads (dict for snapshots, str for markdown).
+        # Values are the PARSED payloads (dict for snapshots, str for markdown,
+        # list[dict] for jsonl ledgers routed through _cached_jsonl).
         self._file_cache: dict[Path, tuple[float, int, Any]] = {}
+        # v0.8.6: throttled dir-size cache for /stats (path -> (monotonic, bytes))
+        self._dir_sizes: dict[Path, tuple[float, int]] = {}
 
     # ------------------------------------------------------------------ #
     # layout helpers
@@ -113,23 +116,13 @@ class AssetStore:
                       json.dumps(state, ensure_ascii=False, indent=2))
 
     def read_alerts(self, asset_id: str) -> list[dict[str, Any]]:
-        """All alert records for an asset, oldest first (acked flag included)."""
-        p = self.alerts_path(asset_id)
-        if not p.exists():
-            return []
-        out: list[dict[str, Any]] = []
-        try:
-            for line in p.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-        except OSError:
-            return []
-        return out
+        """All alert records for an asset, oldest first (acked flag included).
+
+        v0.8.6: parsed through the (mtime, size)-keyed cache — the HMI
+        overview/stats poll this per page load. The returned list is a copy;
+        callers may mutate it freely.
+        """
+        return list(self._cached_jsonl(self.alerts_path(asset_id)))
 
     # ------------------------------------------------------------------ #
     # asset metadata
@@ -302,6 +295,65 @@ class AssetStore:
         self._file_cache[path] = (key[0], key[1], value)
         return value
 
+    def _cached_jsonl(self, path: Path) -> list[dict[str, Any]]:
+        """Parse-once list cache for append-only .jsonl ledgers (v0.8.6).
+
+        /stats and /metrics re-read runlog/alerts in full on every poll;
+        with N assets that is N full-file parses per scrape. The cache is
+        keyed by (mtime, size): an append changes the size, a truncation or
+        rewrite_rows swap changes mtime (or size) — both invalidate. Safe
+        under the 0.8.4 single-writer discipline (every jsonl writer routes
+        through append_row/rewrite_rows/truncate_jsonl).
+
+        Returns a SHARED list — callers must not mutate it in place (they
+        read/aggregate; the existing read_runlog callers already treat the
+        returned rows as read-only).
+        """
+        try:
+            st = path.stat()
+        except OSError:
+            return []
+        key = (st.st_mtime, st.st_size)
+        cached = self._file_cache.get(path)
+        if cached is not None and (cached[0], cached[1]) == key \
+                and isinstance(cached[2], list):
+            return cached[2]
+        out: list[dict[str, Any]] = []
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line:
+                    try:
+                        out.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        continue
+        except OSError:
+            return []
+        self._file_cache[path] = (key[0], key[1], out)
+        return out
+
+    def dir_size(self, path: Path, *, ttl_s: float = 5.0) -> int:
+        """Total size of files under ``path`` (throttled cache, v0.8.6).
+
+        /stats walks the whole asset tree per poll; the numbers move only
+        when a file is written, so a short TTL keeps the Settings page cheap
+        without a background thread.
+        """
+        import time as _t
+        clock = _t.monotonic()
+        cached = self._dir_sizes.get(path)
+        if cached is not None and clock - cached[0] < ttl_s:
+            return cached[1]
+        total = 0
+        try:
+            for p in path.rglob("*"):
+                if p.is_file():
+                    total += p.stat().st_size
+        except OSError:
+            pass
+        self._dir_sizes[path] = (clock, total)
+        return total
+
     def latest_snapshot(self, asset_id: str) -> dict[str, Any] | None:
         """The newest archived snapshot, parsed (read-through cache).
 
@@ -431,20 +483,11 @@ class AssetStore:
 
         Retention already caps the file (max_runlog_rows), so limit=0 reads a
         bounded file — used by the CSV export and cursor pagination.
+        v0.8.6: parsed through the (mtime, size)-keyed cache; the returned
+        list is a copy, callers may mutate it.
         """
-        p = self.runlog_path(asset_id)
-        if not p.exists():
-            return []
-        out: list[dict[str, Any]] = []
-        with open(p, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    try:
-                        out.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        continue
-        return out[-limit:] if limit > 0 else out
+        rows = self._cached_jsonl(self.runlog_path(asset_id))
+        return list(rows[-limit:]) if limit > 0 else list(rows)
 
 
 def create_asset_memory_store(asset: AssetSpec, workspace: Path):

@@ -4,6 +4,27 @@
 
 ---
 
+## 0.8.6 — 2026-12-07（读路径节流与网关治理可观测）
+
+兑 0.8.4 可靠性加固留下的两笔观测债：热路径重复读盘/建索引，以及熔断与优先级通道的治理状态从未暴露。后端测试 420 项全绿（新增 17 项）。
+
+### 读路径节流
+
+- **A1 检索索引复用**：`ContextBuilder` 持 per-asset `MemoryService` 实例缓存——此前每次 QA/报告/学习都在函数内临时新建实例，FTS5/关键词索引每问一次重建一次（几十毫秒到秒级），per-asset 键控缓存后索引常驻；未知资产仍返回 None 不毒化缓存。`QAEngine`/`ReportGenerator` 构造时改为共享 builder：优先采纳注入的 `context_builder`，否则 `getattr(gateway, "ctx", None)`（LLMGateway 早已持有共享 builder），MockGateway/测试桩无 ctx 属性则自建——行为兼容。
+- **A2 台账读缓存**：`AssetStore` 新增 `_cached_jsonl()`（(mtime, size) 二元组键）供 `read_runlog`/`read_alerts` 使用——追加必变 size、原子重写必变 mtime，缓存不会 stale；返回共享 list 的拷贝防调用方污染。`/api/stats`、`/api/metrics`（Prometheus 每 scrape 全量读盘）、`/api/overview` 的未确认告警计数全部改走 store 接口。`dir_size()` 新增 TTL 节流（默认 5s）：/stats 每页加载的 rglob 整树走免变成至多每 5s 一次。
+
+### 网关治理可观测（B1+B2）
+
+- **B1 熔断状态暴露**：`provider_health()` 接线到两处观测面：`/api/metrics` 新增 `oxpecker_llm_breaker_open`/`_consecutive_failures`/`_cooldown_seconds` 三组带 provider 标签的 gauge；`/api/stats` 新增 `llm.breaker` JSON 块。0.8.4 的熔断器至此真正可见——死 provider 处于冷却、半开探测、指数退避到第几轮，运维一眼可查。
+- **B2 队列水位指标**：`_PrioritySemaphore.stats()` 暴露空闲许可数 + 等待队列按 lane（interactive/batch）分桶计数，`LLMGateway.queue_stats()` 转发；`/api/metrics` 新增 `oxpecker_llm_queue_waiters{lane=...}` 与 `oxpecker_llm_permits_free`，`/api/stats` 同步 JSON。交互请求排队积压（人等机器）在 Prometheus 告警规则里可以直接写阈值了。
+- **防御性接线**：两处端点均用 `getattr(state.gateway, "provider_health", None)` 探测——MockGateway（demo 模式）只暴露 run()，拿不到治理方法时该组指标序列静默缺席（/metrics）/字段为 null（/stats），不 500。`render_metrics` 新参数带默认值，既有直接调用测试零改动通过。
+
+### 兼容性
+
+- 零新配置键零行为变化；缓存失效语义依赖 0.8.4 建立的 jsonl 单写路径纪律（追加/重写必经 `append_row`/`rewrite_rows`）与 0.8.5 的账本收编；配置热重载只编辑 assets/sources，memory_* 全局键不可变，per-asset 缓存无失效风险。
+
+---
+
 ## 0.8.5 — 2026-12-07（N8 账本治理：claims/conflicts 无限增长与检索误伤修复）
 
 兑0.8.4 兼容性节末尾留的债：`memory_claims`/`memory_conflicts` 账本无限增长，且检索排除语义存在误伤 bug。后端测试 403 项全绿（新增 7 项）。

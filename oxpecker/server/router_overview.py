@@ -104,26 +104,10 @@ def _unacked_alert_count(state: AppState, asset_id: str) -> int:
 
     Alerts are derived and stored under the asset dir as an append-only JSONL
     `alerts.jsonl` (see the write-side alert emitter); entries carry acked flag.
+    v0.8.6: counted over the store's cached parse instead of re-reading the
+    file on every overview poll.
     """
-    import json
-    p = state.store.asset_dir(asset_id) / "alerts.jsonl"
-    if not p.exists():
-        return 0
-    n = 0
-    try:
-        for line in p.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not rec.get("acked"):
-                n += 1
-    except OSError:
-        return 0
-    return n
+    return sum(1 for r in state.store.read_alerts(asset_id) if not r.get("acked"))
 
 
 @router.get("/config")

@@ -101,6 +101,12 @@ class _PrioritySemaphore:
             # cancelled waiters clean themselves up in acquire's except arm
         self._free += 1
 
+    def stats(self) -> dict[str, int]:
+        """Queue watermark for /metrics: free permits + waiters per lane."""
+        interactive = sum(1 for p, _s, _f in self._waiters if p > 0)
+        batch = len(self._waiters) - interactive
+        return {"free": self._free, "interactive": interactive, "batch": batch}
+
 
 class _CircuitBreaker:
     """Per-provider consecutive-failure breaker with exponential cooldown.
@@ -322,8 +328,14 @@ class LLMGateway:
             self._sema.release()
 
     def provider_health(self) -> dict[str, dict[str, float]]:
-        """Per-provider breaker state (tests + future /metrics endpoint)."""
+        """Per-provider breaker state (tests + /metrics + /stats)."""
         return self._breaker.health()
+
+    def queue_stats(self) -> dict[str, int]:
+        """Concurrency-gate watermark (v0.8.6): permits free + queued waiters
+        split by lane, so a saturated gateway is visible before humans notice
+        the queue delay."""
+        return self._sema.stats()
 
     async def _run_once(
         self,
