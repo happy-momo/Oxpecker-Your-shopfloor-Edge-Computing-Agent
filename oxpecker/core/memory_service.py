@@ -11,7 +11,11 @@ Edges:
     into claims; numerically contradictory claims mark the older one
     ``superseded`` (a conflict ledger records it), and claims older than
     ``memory_decay_s`` are treated as ``stale`` during retrieval. Configurable
-    via ``memory_conflict_policy`` (off | flag).
+    via ``memory_conflict_policy`` (off | flag). The ledger is bounded
+    (v0.8.5): each write re-records every section, so rows are compacted to
+    the latest row per (heading, status) with a hard cap, conflicts are
+    capped, and retrieval judges a heading by its latest claim row (a
+    historical supersede retires the old value, not the topic).
 
 These sit entirely in oxpecker/ and wrap nanobot's MemoryStore (which owns
 git-versioned persistence of memory/MEMORY.md) rather than modifying nanobot.
@@ -265,8 +269,21 @@ def _numeric_conflict(old: list[tuple[str, float]], new: list[tuple[str, float]]
     return False
 
 
+# Ledger bounds (v0.8.5): module constants so tests monkeypatch them the
+# same way as eval._EVAL_LEDGER_CAP.
+_CLAIM_LEDGER_CAP = 200
+_CONFLICT_LEDGER_CAP = 50
+
+
 class MemoryConflictLedger:
-    """Append-only sidecar tracking claims, conflicts, and staleness (N8)."""
+    """Append-only sidecar tracking claims, conflicts, and staleness (N8).
+
+    Bounded (v0.8.5): record_claims re-records every section of a
+    rewrite-merged MEMORY.md on each write, so unchanged sections are
+    skipped, the claims file is compacted to the latest row per
+    (heading, status) and capped at _CLAIM_LEDGER_CAP, and conflicts are
+    capped at _CONFLICT_LEDGER_CAP.
+    """
 
     def __init__(self, asset_dir: Path):
         self.claims_path = asset_dir / "memory_claims.jsonl"
@@ -291,6 +308,14 @@ class MemoryConflictLedger:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
+    def _rewrite(self, path: Path, rows: list[dict]) -> None:
+        # atomic rewrite: readers never observe a partially truncated file
+        tmp = path.with_suffix(".jsonl.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            for rec in rows:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        tmp.replace(path)
+
     def record_claims(
         self,
         memory_md: str,
@@ -299,13 +324,30 @@ class MemoryConflictLedger:
         evidence_values: set[float] | frozenset[float] | None = None,
         policy: str = "flag",
     ) -> None:
-        """Break a newly-learned MEMORY.md into claims and append them."""
+        """Break a newly-learned MEMORY.md into claims and append them.
+
+        MEMORY.md is rewrite-merged, so a section whose topic already holds
+        a claim row with identical text is NOT re-appended — otherwise every
+        learn round would grow the ledger by N rows for zero new knowledge.
+        The comparison uses the LATEST row per topic whatever its status, so
+        a contested judgment survives a re-write of the same content instead
+        of being whitewashed into a fresh active row. Changed sections append
+        a fresh row; _check_conflicts then marks the old one
+        superseded/contested and compacts.
+        """
         evidence = frozenset(float(v) for v in (evidence_values or set()))
+        latest_text: dict[str, str] = {}
+        for claim in self._read(self.claims_path):
+            # file order: the last row of a topic wins, whatever its status
+            latest_text[_claim_key(claim.get("heading", ""))] = claim.get("text", "")
         for sec in split_sections(memory_md):
+            text = sec.title + " " + sec.body
+            if latest_text.get(_claim_key(sec.title)) == text:
+                continue
             rec = {
                 "id": _claim_id(sec.title),
                 "heading": sec.title,
-                "text": sec.title + " " + sec.body,
+                "text": text,
                 "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "source_window": source_window,
                 "status": "active",
@@ -354,15 +396,36 @@ class MemoryConflictLedger:
                     "status": "contested" if contested else "superseded",
                 })
             active[key] = claim
-        # atomic rewrite: readers never observe a partially rewritten claim ledger
-        tmp = self.claims_path.with_suffix(".jsonl.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            for claim in claims:
-                f.write(json.dumps(claim, ensure_ascii=False) + "\n")
-        tmp.replace(self.claims_path)
+        # atomic rewrite with compaction: latest row per (heading, status),
+        # capped at _CLAIM_LEDGER_CAP — the ledger cannot grow unboundedly
+        self._rewrite(self.claims_path, _compact_claim_rows(claims))
+        # bound the conflict ledger too: keep the most recent rows only
+        conflicts = self._read(self.conflicts_path)
+        if len(conflicts) > _CONFLICT_LEDGER_CAP:
+            self._rewrite(self.conflicts_path, conflicts[-_CONFLICT_LEDGER_CAP:])
 
     def conflicts_for(self, heading: str) -> list[dict]:
         return [c for c in self._read(self.conflicts_path) if heading in c.get("heading", "")]
+
+
+def _compact_claim_rows(rows: list[dict]) -> list[dict]:
+    """Keep the latest row per (heading, status), then cap the total.
+
+    The superseded row is the conflict witness (what the value used to be),
+    the active/contested row is the live claim — one of each per topic.
+    Rows are dropped from the head when over _CLAIM_LEDGER_CAP (oldest
+    topics go first). Pre-0.8.5 ledgers compact on the first write.
+    """
+    latest: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        key = (str(row.get("heading", "")), str(row.get("status", "active")))
+        if key in latest:
+            del latest[key]  # re-append at the end = newest position
+        latest[key] = row
+    out = list(latest.values())
+    if _CLAIM_LEDGER_CAP and len(out) > _CLAIM_LEDGER_CAP:
+        out = out[-_CLAIM_LEDGER_CAP:]
+    return out
 
 
 def _claim_id(heading: str) -> str:
@@ -460,12 +523,19 @@ class MemoryService:
         excluded = set()
         if self._conflict_policy != "off":
             claims = self._ledger._read(self._ledger.claims_path)
+            # latest row per heading wins (file order): a superseded row is
+            # the historical witness of an OLD value — the topic stays live
+            # once a newer row exists. Judging by ANY row (pre-0.8.5) burned
+            # topics permanently, because the ledger re-recorded sections
+            # every write and one historical supersede excluded the topic
+            # forever.
+            latest: dict[str, dict] = {}
             for c in claims:
-                heading = c.get("heading", "")
-                if c.get("status") in ("contested", "superseded"):
+                latest[str(c.get("heading", ""))] = c
+            for heading, c in latest.items():
+                status = str(c.get("status", "active"))
+                if status in ("contested", "superseded"):
                     excluded.add(heading)
-                if c.get("status") == "stale":
-                    staled.add(heading)
                 age = 0.0
                 try:
                     created = datetime.fromisoformat(c.get("created_at", ""))
@@ -477,7 +547,7 @@ class MemoryService:
                     age = (datetime.now(timezone.utc) - created).total_seconds()
                 except (ValueError, TypeError):
                     pass
-                if c.get("status") == "stale" or (self._decay_s and age > self._decay_s):
+                if status == "stale" or (self._decay_s and age > self._decay_s):
                     staled.add(heading)
         for idx, title, _score in ranked:
             if self._index_mode in ("keywords", "fts"):
