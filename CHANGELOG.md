@@ -4,6 +4,37 @@
 
 ---
 
+## 0.8.4 — 2026-12-07（可靠性加固：账本单写路径与 LLM 网关治理）
+
+针对评审确认的五个实际使用与性能问题：两条账本无限增长缺陷（含 v0.8.3 P4 计数器静默失效的诚实指认）、网关无熔断、交互请求排在后台任务后的优先级倒置、热路径逐请求读盘、知识检索太浅。后端测试 396 项全绿（新增 23 项）。
+
+### 账本单写路径（问题 1：alerts/eval 无限增长）
+
+- **根因（诚实指认自己埋的 bug）**：v0.8.3 的 `_jsonl_rows` 计数器只在首次 touch 计数一次；`alerts._append` 走裸 `open("a")`、`eval._append_eval_row` 自带全量重写，都不经 `append_row` → `cached <= keep` 恒真 → **截断永不发生**，两本账在长期运行部署上无界增长。docstring 里声称的“外部写入由 mtime/size 漂移检测懒重计”从未实现。
+- 修法不是实现漂移检测（复杂且为谎言缝补），而是**单写路径纪律**：所有 jsonl 写入经 `AssetStore`——`append_row`（计数 +1，已有）+ 新增 `rewrite_rows`（tmp+`os.replace` 原子全量重写，写后计数 = len(rows)）。`alerts._append`/`_write`、`eval._append_eval_row` 全部改走 store，顺带修复 alerts ack 裸 `open("w")` 崩溃截账本的隐患，并消除 eval 每 append 全量重读的 O(N²) 写模式；注释与 docstring 同步改为如实契约。
+
+### 网关熔断（问题 2：死 provider 每次请求吃满 timeout）
+
+- `LLMGateway` 新增按 provider 键的熔断器：连续 `provider_breaker_threshold`（默认 3）次失败 → 打开冷却 `provider_breaker_cooldown_s`（默认 60s，重复开启指数退避 ×2 封顶 900s）；冷却到期自然半开探测，成功全复位。`run()` 候选循环先查熔断：打开的 provider 直接跳过；全部跳过 → 立即返回快失败（不再烧 timeout）。时钟可注入（测试假时钟驱动状态机）；`provider_health()` 暴露状态供未来 /metrics 消费。
+
+### 交互优先级通道（问题 3：操作工 QA 排在 learn 后面）
+
+- `LLM_PRIORITY` contextvar + `interactive_llm_scope()` 上下文管理器；新 `_PrioritySemaphore`（`llm_max_concurrent`，默认 3）：交互请求插队到等待队列前部，同优先级 FIFO 保序，取消安全（已授予后取消则归还许可）。QA 问答 / 手动报告 / 手动学习 / 扫描建议四个 HTTP 入口包 scope；`_run_bg_job` 显式置回 batch（防交互上下文泄漏进 cron 后台任务）。交互抢占只在人排队时发生，不产生持续饿死。
+
+### 热路径快照缓存（问题 4：QA 每问一次读一次盘）
+
+- `AssetStore` 新增 (mtime, size) 键缓存：`latest_snapshot()`（QA 读门禁/`_latest` 三调用点接线）、`read_asset_md`/`read_memory_md`。快照文件不可变（新快照 = 新文件名），缓存自然失效；返回共享 dict 钥只读视图，调用方不得原地修改（docstring 钉死）。
+
+### FTS5 检索（问题 5：知识检索太浅，opt-in）
+
+- `memory_index` 枚举扩展 `fts`：SQLite FTS5 bm25 排序，接口与 keywords 完全同形。**自分词策略**：复用现有 `_tokens`（英文词 + CJK 2-gram），token 拼接喂 unicode61 表——绕开 trigram 对 2 字中文查询的失效问题，插入/查询同源分词；title token 双写加权；无命中回落最近条目。`:memory:` 库 + mtime 失效重建（无 sidecar 文件无迁移）；FTS5 不可用时透明回落 keywords + log 一次。默认仍 keywords，存量行为零变化。
+
+### 兼容性
+
+- 四个新配置键（`provider_breaker_threshold` / `provider_breaker_cooldown_s` / `llm_max_concurrent` / `memory_index: fts`）全部带默认值，存量配置零改动可加载；默认值下除熔断/优先级新增行为外语义不变；fts 为 opt-in。`memory_claims`/`conflicts` 账本治理留待后续版本（牵动 N8 superseded 语义）。
+
+---
+
 ## 0.8.3 — 2026-12-04（规模化改造：调度雪崩修复与采集层统一）
 
 面向多资产部署（数十到百级设备）的四阶段改造：tick 内长任务串行引发的“03:00 雪崩”、coverage 零容差误判、资产串行采集、采集循环重复实现、账本全量重写。后端测试 365 项全绿（新增 18 项）。

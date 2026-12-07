@@ -92,14 +92,14 @@ class Learner:
         numbers never reach MEMORY.md either (v0.8).
         """
         asset_id = asset.asset_id
-        # N6/N8: when the keyword index / conflict ledger is enabled, write back
-        # through MemoryService so MEMORY.md is versioned and claims tracked.
+        # N6/N8: when the keyword/fts index or conflict ledger is enabled, write
+        # back through MemoryService so MEMORY.md is versioned and claims tracked.
         from ..core.memory_service import MemoryService
-        use_mem_svc = (self.config.memory_index == "keywords"
-                       or self.config.memory_conflict_policy != "off")
+        _routed = self.config.memory_index in ("keywords", "fts")
+        use_mem_svc = (_routed or self.config.memory_conflict_policy != "off")
         mem_svc = MemoryService(
             asset, self.config.workspace,
-            index="keywords" if self.config.memory_index == "keywords" else "off",
+            index=self.config.memory_index if _routed else "off",
             conflict_policy=self.config.memory_conflict_policy,
             decay_s=self.config.memory_decay_s,
         ) if use_mem_svc else None

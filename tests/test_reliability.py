@@ -26,6 +26,14 @@ import pytest  # noqa: E402
 
 from oxpecker.config.model import AdviserConfig, AssetSpec  # noqa: E402
 from oxpecker.core.asset_store import AssetStore  # noqa: E402
+from oxpecker.core.memory_service import (  # noqa: E402
+    FtsMemoryIndex,
+    KeywordMemoryIndex,
+    MemoryService,
+    _fts5_available,
+    _new_memory_index,
+    split_sections,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -169,3 +177,111 @@ def test_latest_snapshot_handles_rewrite_and_missing(tmp_path: Path) -> None:
     _time.sleep(0.01)
     os.utime(p)  # force an mtime bump on coarse-resolution filesystems
     assert store.latest_snapshot("pump1") == {"v": 2}
+
+
+# --------------------------------------------------------------------------- #
+# D5: FTS5 retrieval
+# --------------------------------------------------------------------------- #
+_FTS_MEMORY = """# Memory
+
+## temp drift over time
+temperature climbed from 70 to 85 degrees under load; correlation with feed rate.
+
+## pump vibration baseline
+vibration stays around 2.5 mm/s. spikes above 4 when bearing is worn.
+
+## 电机振动观察
+电机在高速运行时振动升高，与负载电流相关。
+"""
+
+
+def _write_memory(tmp_path: Path, content: str) -> Path:
+    d = tmp_path / "assets" / "pump1" / "memory"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / "MEMORY.md"
+    p.write_text(content, encoding="utf-8")
+    return p
+
+
+@pytest.mark.skipif(not _fts5_available(), reason="sqlite build lacks FTS5")
+def test_fts_ranks_relevant_section_over_irrelevant(tmp_path: Path) -> None:
+    p = _write_memory(tmp_path, _FTS_MEMORY)
+    idx = FtsMemoryIndex()
+    hits = idx.query(p, "vibration bearing worn", top_k=2)
+    assert hits, "FTS must match English terms"
+    titles = [h[1] for h in hits]
+    assert "pump vibration baseline" in titles
+
+
+@pytest.mark.skipif(not _fts5_available(), reason="sqlite build lacks FTS5")
+def test_fts_matches_two_char_chinese_query(tmp_path: Path) -> None:
+    """The reason self-tokenization exists: 2-char CJK queries must match."""
+    p = _write_memory(tmp_path, _FTS_MEMORY)
+    idx = FtsMemoryIndex()
+    hits = idx.query(p, "振动", top_k=3)
+    assert hits, "2-char Chinese query must match CJK 2-gram tokenization"
+    titles = " ".join(h[1] for h in hits)
+    assert "振动" in titles
+
+
+@pytest.mark.skipif(not _fts5_available(), reason="sqlite build lacks FTS5")
+def test_fts_no_match_falls_back_to_recent(tmp_path: Path) -> None:
+    p = _write_memory(tmp_path, _FTS_MEMORY)
+    idx = FtsMemoryIndex()
+    hits = idx.query(p, "zzz qqq xyz", top_k=2)
+    assert hits, "unmatched query must fall back to recent sections"
+    sections = split_sections(p.read_text(encoding="utf-8"))
+    assert [h[0] for h in hits] == list(
+        range(len(sections) - 2, len(sections)))  # the newest 2, oldest-first
+
+
+@pytest.mark.skipif(not _fts5_available(), reason="sqlite build lacks FTS5")
+def test_fts_rebuilds_on_mtime_change(tmp_path: Path) -> None:
+    p = _write_memory(tmp_path, _FTS_MEMORY)
+    idx = FtsMemoryIndex()
+    idx.query(p, "vibration", top_k=2)
+    # rewrite with an extra section; new mtime (content mtime granularity is
+    # seconds on some filesystems — force it) -> index must rebuild
+    import os
+    import time as _time
+
+    p.write_text(_FTS_MEMORY + "\n## brand new section\nfresh knowledge\n",
+                 encoding="utf-8")
+    _time.sleep(0.01)
+    os.utime(p)
+    hits = idx.query(p, "brand new section fresh", top_k=2)
+    assert hits and hits[0][1] == "brand new section"
+
+
+def test_new_memory_index_fallback_routing() -> None:
+    idx, mode = _new_memory_index("keywords")
+    assert isinstance(idx, KeywordMemoryIndex) and mode == "keywords"
+    idx, mode = _new_memory_index("off")
+    assert isinstance(idx, KeywordMemoryIndex) and mode == "off"
+    idx, mode = _new_memory_index("fts")
+    if _fts5_available():
+        assert isinstance(idx, FtsMemoryIndex) and mode == "fts"
+    else:
+        assert isinstance(idx, KeywordMemoryIndex) and mode == "keywords"
+
+
+def test_memory_service_retrieve_fts_mode(tmp_path: Path) -> None:
+    """MemoryService routes 'fts' through the FTS index end-to-end."""
+    _write_memory(tmp_path, _FTS_MEMORY)
+    asset = AssetSpec(asset_id="pump1", name="Pump")
+    svc = MemoryService(asset, tmp_path, index="fts", conflict_policy="off")
+    out = svc.retrieve(query="vibration bearing", top_k=2)
+    assert out, "fts-mode retrieval must return knowledge blocks"
+    joined = "\n".join(out)
+    assert "vibration baseline" in joined
+
+
+def test_memory_service_off_mode_unchanged(tmp_path: Path) -> None:
+    """off = legacy most-recent behavior, byte-for-byte."""
+    _write_memory(tmp_path, _FTS_MEMORY)
+    asset = AssetSpec(asset_id="pump1", name="Pump")
+    svc = MemoryService(asset, tmp_path, index="off", conflict_policy="off")
+    out = svc.retrieve(query="vibration", top_k=1, max_chars=10_000)
+    # legacy mode ignores the query and returns the NEWEST section
+    assert len(out) == 1
+    assert out[0].startswith("## 电机振动观察")

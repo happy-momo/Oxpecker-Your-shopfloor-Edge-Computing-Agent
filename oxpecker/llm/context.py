@@ -47,15 +47,15 @@ class ContextBuilder:
 
     # -- retrieval: pull the most relevant knowledge from the asset's MEMORY.md --
     def retrieve_knowledge(self, asset_id: str, query: str = "") -> list[str]:
-        # N6: when the keyword index is enabled, retrieve by query relevance;
+        # N6: when the keyword/fts index is enabled, retrieve by query relevance;
         # otherwise keep the legacy naive "most recent" retrieval byte-for-byte.
-        if self.config.memory_index == "keywords":
+        if self.config.memory_index in ("keywords", "fts"):
             asset = self.config.asset(asset_id)
             if asset is None:
                 return []
             svc = MemoryService(
                 asset, self.config.workspace,
-                index="keywords",
+                index=self.config.memory_index,
                 conflict_policy=self.config.memory_conflict_policy,
                 decay_s=self.config.memory_decay_s,
             )

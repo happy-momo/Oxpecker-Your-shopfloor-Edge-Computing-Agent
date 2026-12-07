@@ -3,8 +3,10 @@
 Edges:
   * N6 — upgraded retrieval: a lightweight stdlib keyword (TF) index that ranks
     MEMORY.md sections by *query relevance* instead of the legacy "most recent
-    few sections". Configurable (``memory_index``: off | keywords). ``off`` keeps
-    byte-for-byte legacy behavior.
+    few sections". Configurable (``memory_index``: off | keywords | fts).
+    ``fts`` (v0.8.4, opt-in) is a SQLite FTS5 bm25 index with the same
+    interface; it falls back to ``keywords`` when the sqlite build lacks FTS5.
+    ``off`` keeps byte-for-byte legacy behavior.
   * N8 — conflict & staleness handling: each learned MEMORY.md write is broken
     into claims; numerically contradictory claims mark the older one
     ``superseded`` (a conflict ledger records it), and claims older than
@@ -18,13 +20,16 @@ git-versioned persistence of memory/MEMORY.md) rather than modifying nanobot.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
+import sqlite3
 import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from ..config.model import AssetSpec
 from ..core.asset_store import create_asset_memory_store
@@ -121,6 +126,118 @@ class KeywordMemoryIndex:
             for i in range(max(0, len(sections) - top_k), len(sections)):
                 out.append((i, sections[i].title, 0.0))
         return out
+
+    def sections(self, path: Path) -> list[_Section]:
+        """Current section list (shared protocol with FtsMemoryIndex)."""
+        return self.get(path)[1]
+
+
+# --------------------------------------------------------------------------- #
+# v0.8.4: FTS5 bm25 index (same protocol as KeywordMemoryIndex)
+# --------------------------------------------------------------------------- #
+class FtsMemoryIndex:
+    """SQLite FTS5 bm25 index over MEMORY.md sections (v0.8.4, opt-in).
+
+    Tokenization deliberately reuses ``_tokens`` (English words + CJK 2-grams)
+    so insertion and query share one vocabulary: FTS5's own trigram tokenizer
+    cannot match 2-character Chinese queries, and unicode61 alone does not
+    segment CJK at all. Tokens are joined by spaces into unicode61 documents;
+    title tokens are inserted twice for a light relevance boost.
+
+    The database lives in :memory: and is rebuilt on mtime change — no sidecar
+    files, no migrations, no stale index on disk (MEMORY.md holds at most a
+    few hundred sections; a rebuild is single-digit milliseconds).
+    """
+
+    def __init__(self) -> None:
+        self._cache: dict[str, tuple[float, sqlite3.Connection, list[_Section]]] = {}
+
+    def _build(self, path: Path) -> tuple[sqlite3.Connection, list[_Section]]:
+        sections = split_sections(path.read_text(encoding="utf-8"))
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.execute(
+            "CREATE VIRTUAL TABLE sections USING fts5("
+            "title, body, tokenize='unicode61')")
+        for i, s in enumerate(sections):
+            # unique tokens per field; title twice for a light boost. The
+            # dict-from-Counter trick preserves order while deduplicating.
+            title_toks = " ".join(dict.fromkeys(_tokens(s.title)))
+            body_toks = " ".join(dict.fromkeys(_tokens(s.body)))
+            conn.execute(
+                "INSERT INTO sections(rowid, title, body) VALUES (?, ?, ?)",
+                (i, title_toks, title_toks + " " + body_toks))
+        conn.commit()
+        return conn, sections
+
+    def get(self, path: Path) -> tuple[sqlite3.Connection | None, list[_Section]]:
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            self._cache.pop(str(path), None)  # file removed: drop stale index
+            return None, []
+        cached = self._cache.get(str(path))
+        if cached and cached[0] == mtime:
+            return cached[1], cached[2]
+        conn, sections = self._build(path)
+        self._cache[str(path)] = (mtime, conn, sections)
+        return conn, sections
+
+    def query(self, path: Path, query: str, top_k: int,
+              *, decay: bool = False) -> list[tuple[int, str, float]]:
+        """Return [(section_idx, title, score)] ranked by bm25 (desc)."""
+        conn, sections = self.get(path)
+        if conn is None or not sections:
+            return []
+        q = _tokens(query)
+        if not q:
+            return []
+        # tokens are [a-z0-9_]+ or CJK 2-grams — no FTS5 query-syntax chars,
+        # so joining with OR needs no escaping. OR (not implicit AND) because
+        # a QA query whose terms only partially cover a section must still
+        # match it; bm25 ranking sorts the noise out.
+        match = " OR ".join(sorted(dict.fromkeys(q)))
+        try:
+            rows = conn.execute(
+                "SELECT rowid, bm25(sections) AS r FROM sections "
+                "WHERE sections MATCH ? ORDER BY r LIMIT ?",
+                (match, top_k)).fetchall()
+        except sqlite3.Error:
+            rows = []
+        out = [(int(r), sections[int(r)].title, -float(s)) for r, s in rows]
+        if not out:
+            # fall back to legacy "most recent" (same behavior as keywords)
+            for i in range(max(0, len(sections) - top_k), len(sections)):
+                out.append((i, sections[i].title, 0.0))
+        return out
+
+    def sections(self, path: Path) -> list[_Section]:
+        """Current section list (shared protocol with KeywordMemoryIndex)."""
+        return self.get(path)[1]
+
+
+def _fts5_available() -> bool:
+    """Probe this sqlite build for the FTS5 extension."""
+    try:
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute("CREATE VIRTUAL TABLE t USING fts5(x)")
+        finally:
+            conn.close()
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def _new_memory_index(mode: str) -> tuple[Any, str]:
+    """Build the retrieval index for a mode; fts falls back to keywords."""
+    if mode == "fts" and _fts5_available():
+        return FtsMemoryIndex(), "fts"
+    if mode == "fts":
+        logging.getLogger(__name__).warning(
+            "memory_index=fts requested but this sqlite build has no FTS5 "
+            "support; falling back to keywords (same interface, TF ranking)")
+        return KeywordMemoryIndex(), "keywords"
+    return KeywordMemoryIndex(), mode
 
 
 # --------------------------------------------------------------------------- #
@@ -276,7 +393,10 @@ class MemoryService:
         self._index_mode = index
         self._conflict_policy = conflict_policy
         self._decay_s = decay_s
-        self._index = KeywordMemoryIndex()
+        # v0.8.4: "fts" uses the FTS5 bm25 index (falls back to keywords when
+        # the sqlite build lacks FTS5); the effective mode is recorded so
+        # retrieve() can branch on what actually got built.
+        self._index, self._index_eff = _new_memory_index(index)
         self._ledger = MemoryConflictLedger(self.asset_dir)
         self._migrate()
 
@@ -320,13 +440,14 @@ class MemoryService:
     def retrieve(self, query: str = "", top_k: int = 6, max_chars: int = 2400) -> list[str]:
         """Retrieve knowledge sections for a query.
 
-        With memory_index=keywords: TF-relevance ranking; with off: legacy
-        most-recent sections (byte-for-byte legacy behavior). Honors max_chars.
+        With memory_index=keywords/fts: relevance ranking (TF / bm25); with
+        off: legacy most-recent sections (byte-for-byte legacy behavior).
+        Honors max_chars.
         """
         path = self._memory_path()
         if not path.exists():
             return []
-        if self._index_mode == "keywords" and query:
+        if self._index_mode in ("keywords", "fts") and query:
             ranked = self._index.query(path, query, top_k)
         else:
             sections = split_sections(path.read_text(encoding="utf-8"))
@@ -359,8 +480,10 @@ class MemoryService:
                 if c.get("status") == "stale" or (self._decay_s and age > self._decay_s):
                     staled.add(heading)
         for idx, title, _score in ranked:
-            sections = self._index.get(path)[1] if self._index_mode == "keywords" \
-                else split_sections(path.read_text(encoding="utf-8"))
+            if self._index_mode in ("keywords", "fts"):
+                sections = self._index.sections(path)
+            else:
+                sections = split_sections(path.read_text(encoding="utf-8"))
             sec = sections[idx]
             if sec.title in excluded:
                 continue
