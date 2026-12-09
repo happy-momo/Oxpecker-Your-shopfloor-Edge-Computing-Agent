@@ -280,7 +280,7 @@ HMI 布局，不代表真实生产现场。
 
 | 命令 | 用途 |
 |---|---|
-| `oxpecker setup config.json [--noop]` | 校验配置，生成各资产 `ASSET.md` 档案 |
+| `oxpecker setup config.json` | 校验配置，生成各资产 `ASSET.md` 档案 |
 | `oxpecker run config.json <asset>` | 采集、分析并归档一个窗口的快照 |
 | `oxpecker monitor config.json <asset>` | 例行状态（路由到例行/本地 Provider） |
 | `oxpecker report config.json <asset>` | 深度报告（路由到强/在线 Provider） |

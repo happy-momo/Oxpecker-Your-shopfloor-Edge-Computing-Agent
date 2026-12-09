@@ -23,12 +23,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 from pathlib import Path
 
 from .config import load_config
+from . import __version__
 from .core import AssetStore
-from .core.asset_store import create_asset_memory_store  # reused pattern
 from .core.credential_vault import CredentialVault
 from .core.scheduler import Supervisor
 from .ingest import create_source
@@ -40,7 +41,7 @@ from .qa.engine import QAEngine
 from .report.generator import ReportGenerator
 
 
-def _build(config_path: str | Path) -> "Context":
+def _build(config_path: str | Path) -> "_Context":  # noqa: UP037 — forward ref
     config = load_config(config_path)
     # Resolve a relative workspace against the config file's directory (same rule
     # as server.deps.build_state) so CLI runs are independent of the process CWD
@@ -109,7 +110,6 @@ async def _cmd_run_once(c: _Context, asset_id: str) -> None:
 
 
 def _make_source(c: _Context, asset_id: str):
-    from .config.model import SourceSpec
     spec = next((s for s in c.config.sources if s.asset_id == asset_id), None)
     if spec is None:
         raise SystemExit(f"no source for asset {asset_id}")
@@ -222,11 +222,15 @@ class _ServeAlertSink:
         self.store = store
 
 
-async def _cmd_serve(c: _Context) -> None:
+async def _cmd_serve(c: _Context, *, max_ticks: int | None = None) -> None:
+    """Headless supervisor loop.
+
+    ``max_ticks`` bounds the loop for tests (None = run forever, the only
+    production behavior); the parameter is not exposed on the CLI.
+    """
     sup = _supervisor(c)
     # monitor each asset every monitor_interval_s; deep-report/learn fire on
     # their configured cron expressions (no more hardcoded daily)
-    import time
     import datetime as _dt
     await sup.start()
 
@@ -249,16 +253,20 @@ async def _cmd_serve(c: _Context) -> None:
         except Exception as exc:
             print(f"[serve] alert err {asset.asset_id}: {exc}")
 
+    ticks = 0
     try:
-        while True:
+        while max_ticks is None or ticks < max_ticks:
             # P2: sharded-parallel asset runs (max_shard_size via gather);
             # delivery (printing/alerts) rides the on_snapshot callback
             await sup.run_tick(on_snapshot=_deliver)
+            ticks += 1
             for asset in c.config.assets:
                 try:
-                    await sup.run_due_jobs(asset, _dt.datetime.now(_dt.timezone.utc))
+                    await sup.run_due_jobs(asset, _dt.datetime.now(_dt.UTC))
                 except Exception:
                     pass
+            if max_ticks is not None and ticks >= max_ticks:
+                break
             await asyncio.sleep(c.config.monitor_interval_s)
     finally:
         await sup.stop()
@@ -278,6 +286,24 @@ async def _cmd_web(c: _Context, host: str | None, port: int | None,
                      demo=demo or None)
     bind_host = host or getattr(c.config, "hmi_host", "0.0.0.0")
     bind_port = port or getattr(c.config, "hmi_port", 8000)
+    # Safety inversion: an unauthenticated HMI bound to a non-loopback
+    # interface is the single most dangerous default in this codebase —
+    # refuse it rather than silently exposing thresholds, fleet acks and
+    # LLM spend to the LAN. OXPECKER_ALLOW_OPEN_HMI is the documented escape
+    # hatch for deliberately air-gapped/isolated deployments.
+    pin = getattr(c.config, "hmi_pin", "none")
+    if pin == "none" and bind_host not in ("127.0.0.1", "localhost", "::1"):
+        if os.environ.get("OXPECKER_ALLOW_OPEN_HMI") == "1":
+            print("[web] WARNING: OXPECKER_ALLOW_OPEN_HMI=1 — unauthenticated "
+                  "HMI exposed beyond loopback")
+        else:
+            print("[web] refusing to start: hmi_pin=\"none\" with a "
+                  f"non-loopback bind ({bind_host}) exposes write, scan and "
+                  "LLM-spend endpoints to the network without auth.", file=sys.stderr)
+            print("[web]   fix: set \"hmi_pin\" in the config, bind "
+                  "--host 127.0.0.1 (behind a reverse proxy), or export "
+                  "OXPECKER_ALLOW_OPEN_HMI=1 to override.", file=sys.stderr)
+            return 2
     if not _DIST.exists():
         print(f"[web] frontend not built; expected at {_DIST}")
         print("[web]   cd hmi && npm install && npm run build")
@@ -296,6 +322,9 @@ def json_dumps(obj) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="oxpecker", description=__doc__)
+    # SECURITY.md points vulnerability reporters here — keep it working.
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     def add(cmd, help_):
@@ -303,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("config", type=Path)
         return p
 
-    add("setup", "validate config & materialize ASSET.md").add_argument("--noop", action="store_true")
+    add("setup", "validate config & materialize ASSET.md")
     p = add("run", "pull+analyze+archive one window"); p.add_argument("asset")
     p = add("monitor", "routine status"); p.add_argument("asset")
     p = add("report", "deep report"); p.add_argument("asset")

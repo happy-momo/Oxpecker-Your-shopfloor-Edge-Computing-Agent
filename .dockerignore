@@ -1,0 +1,39 @@
+# Keep local secrets, runtime data, and VCS metadata out of the build
+# context: everything sent to `docker build` (and any remote builder) must
+# be safe to leak. The Dockerfile only COPYs pyproject.toml, oxpecker/,
+# nanobot.runtime.json and hmi/ — this list is defense in depth.
+.git
+.github
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# local configuration and secrets
+config.dev.json
+config.json
+deploy/config.json
+.env*
+**/.hmi_secret
+**/.connector_credentials.enc
+*.key
+*.pem
+
+# runtime data / workspaces
+workspace*
+deploy/data
+sessions/
+*.log
+
+# HMI build artifacts and dependencies (rebuilt in stage 1)
+hmi/node_modules
+hmi/dist
+
+# docs and CI artifacts not needed inside the image
+docs/screenshots
+*.md
+!README.md

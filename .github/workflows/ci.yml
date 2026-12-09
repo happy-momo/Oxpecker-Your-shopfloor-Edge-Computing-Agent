@@ -7,6 +7,19 @@ on:
   pull_request:
 
 jobs:
+  # ── lint: ruff over the backend source (high-signal rule families) ─────────
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ruff
+        run: pip install ruff
+      - name: Ruff check
+        run: ruff check oxpecker/
+
   # ── backend: install editable + test deps, run the offline suite ───────────
   backend:
     runs-on: ubuntu-latest
@@ -23,7 +36,7 @@ jobs:
       - name: Install oxpecker + test deps
         run: |
           pip install -e .
-          pip install pytest pytest-asyncio httpie
+          pip install pytest pytest-asyncio
       - name: Run backend tests
         run: pytest -q
 
@@ -82,4 +95,21 @@ jobs:
           context: .
           file: Dockerfile
           push: false
+          load: true
           tags: oxpecker:ci
+      # The image must actually BOOT: a previous CMD used `serve` flags that
+      # the CLI does not accept (argparse exit on startup), and the HMI bundle
+      # was missing from site-packages resolution — neither visible to a
+      # build-only job. Smoke: container starts, health is served, and "/" is
+      # the SPA (HTML) rather than the "frontend not built" JSON hint.
+      - name: Smoke test image
+        run: |
+          docker run -d --name oxpecker-smoke -p 8000:8000 oxpecker:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/health > /dev/null; then break; fi
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:8000/api/health
+          curl -sf http://127.0.0.1:8000/ | grep -qi '<html\|<div id=' \
+            || { echo '"/" did not return the SPA shell'; docker logs oxpecker-smoke; exit 1; }
+          docker rm -f oxpecker-smoke

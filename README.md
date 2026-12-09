@@ -332,7 +332,7 @@ All commands take the config path as the first argument:
 
 | Command | Purpose |
 |---|---|
-| `oxpecker setup config.json [--noop]` | Validate config, materialize per-asset `ASSET.md` profiles |
+| `oxpecker setup config.json` | Validate config, materialize per-asset `ASSET.md` profiles |
 | `oxpecker run config.json <asset>` | Collect, analyze, and archive one snapshot window |
 | `oxpecker monitor config.json <asset>` | Routine status line (routes to the routine/local provider) |
 | `oxpecker report config.json <asset>` | Deep report (routes to the strong/online provider) |

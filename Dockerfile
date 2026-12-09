@@ -42,14 +42,19 @@ WORKDIR /app
 # edits; nanobot-ai pulls the SDK, the rest are oxpecker's direct deps.
 COPY pyproject.toml ./pyproject.toml
 COPY oxpecker ./oxpecker
+COPY nanobot.runtime.json ./nanobot.runtime.json
 RUN pip install .
 
 # Static HMI bundle from stage 1 — served by FastAPI at "/".
 COPY --from=hmi-build /build/dist ./hmi/dist
+# The bundle lives outside site-packages; the resolver checks this path first.
+ENV OXPECKER_HMI_DIST=/app/hmi/dist
 
 # Default workspace INSIDE the container; mount a volume here (or point
 # --workspace elsewhere) so snapshots/reports/knowledge survive restarts.
-RUN mkdir -p /data
+RUN mkdir -p /data && useradd --system --uid 10001 --no-create-home oxpecker \
+    && chown oxpecker:oxpecker /data
+USER oxpecker
 ENV OXPECKER_WORKSPACE=/data
 
 EXPOSE 8000
@@ -60,8 +65,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD python -c "import urllib.request,sys; \
     sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status < 500 else 1)"
 
-# config.json is bind-mounted read-only (see compose / unit docs). The
-# threshold-editing PATCH endpoint needs it writable — mount it without :ro
-# if you use that feature; threshold edits then persist across restarts.
-CMD ["oxpecker", "serve", "--config", "/app/config.json", \
+# config.json is bind-mounted (see compose / unit docs). `web` (not `serve`)
+# is the container entrypoint: `serve` runs the headless supervisor loop and
+# takes no --host/--port — a previous CMD using it crashed at argparse on boot.
+CMD ["oxpecker", "web", "/app/config.json", \
      "--host", "0.0.0.0", "--port", "8000"]

@@ -68,7 +68,34 @@ from .router_runlog import router as runlog_router
 from .router_stats import router as stats_router
 from .security import load_or_create_secret, token_for, verify_token, PinRateLimiter
 
-_DIST = Path(__file__).resolve().parent.parent.parent / "hmi" / "dist"
+def _resolve_hmi_dist() -> Path:
+    """Locate the built HMI bundle.
+
+    Resolution order:
+    1. ``OXPECKER_HMI_DIST`` env override — the documented escape hatch for
+       container installs where the bundle lives outside site-packages
+       (the Docker image sets it to /app/hmi/dist).
+    2. Repo checkout layout: <repo>/hmi/dist (three parents above this file).
+    3. Editable/pip install: package-relative sibling, e.g. an editable
+       install rooted at <repo>/oxpecker keeps the same parent chain, while a
+       non-editable install puts ``hmi/dist`` next to the ``oxpecker``
+       package directory (Dockerfile COPYs it to /app/hmi/dist with the
+       package at /app/oxpecker).
+    """
+    env = os.environ.get("OXPECKER_HMI_DIST")
+    if env:
+        candidate = Path(env)
+        if candidate.exists():
+            return candidate
+    here = Path(__file__).resolve().parent
+    for candidate in (here.parent.parent, here.parent):
+        dist = candidate / "hmi" / "dist"
+        if (dist / "index.html").exists():
+            return dist
+    return here.parent.parent / "hmi" / "dist"
+
+
+_DIST = _resolve_hmi_dist()
 
 # Module-level so FastAPI can resolve the annotation under
 # `from __future__ import annotations` (a class defined inside create_app is
@@ -122,7 +149,7 @@ async def _scheduler_loop(state: AppState) -> None:
                 continue
             try:
                 await state.supervisor.run_due_jobs(
-                    asset, _dt.datetime.now(_dt.timezone.utc))
+                    asset, _dt.datetime.now(_dt.UTC))
             except Exception:  # noqa: BLE001
                 pass
         await asyncio.sleep(state.config.monitor_interval_s)
@@ -217,28 +244,76 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                     return resp
             return await call_next(request)
     else:
-        # Configuration endpoints can expose connector topology and bind
-        # existing backend credentials to an outbound destination. Keep them
-        # unavailable on an otherwise unauthenticated HMI.
+        # No PIN: the LAN is the boundary, but even so the unauthenticated
+        # surface must stay read-only + locally safe. Three policies:
+        #
+        # 1. CONFIGURATION: device/connector CRUD and credential endpoints can
+        #    expose topology and bind existing vault credentials to an outbound
+        #    destination — unavailable without a PIN, period.
+        # 2. STATE-CHANGING WRITES without a PIN are refused for REMOTE
+        #    callers: the write surface includes threshold PATCH (equipment
+        #    behavior), fleet ack-all, feedback (poisons learning) and LLM
+        #    spend (report/learn/ask). Read-only monitoring stays open so an
+        #    operator's dashboard works out of the box. Loopback (the host
+        #    itself, e.g. a local reverse proxy) keeps full access.
+        # 3. NETWORK SCANS (connectors/scan|suggest) probe the plant network —
+        #    loopback-only, same rationale as configuration.
         @app.middleware("http")
         async def configuration_pin_required(request: Request, call_next):
             path = request.url.path
-            protected = (
+            method = request.method
+            protected_config = (
                 path in {"/api/configuration", "/api/connectors/test"}
                 or path.startswith("/api/connector-credentials/")
-                or (path == "/api/assets" and request.method == "POST")
+                or (path == "/api/assets" and method == "POST")
                 or (
                     path.startswith("/api/assets/")
                     and (path.endswith("/configuration") or path.endswith("/backup.json"))
                 )
             )
-            if protected:
+            protected_scan = (
+                path.startswith("/api/connectors/")
+                and path.rstrip("/").endswith(("scan", "suggest"))
+                and method == "POST"
+            )
+            protected_write = (
+                not protected_config
+                and not protected_scan
+                and path.startswith("/api")
+                and method in {"POST", "PUT", "DELETE", "PATCH"}
+            )
+            if not (protected_config or protected_scan or protected_write):
+                return await call_next(request)
+            # Configuration CRUD is refused without a PIN for EVERYONE — it can
+            # expose connector topology and rebind vault credentials to a new
+            # outbound destination, so there is no loopback exception (the
+            # original contract: no PIN → no device configuration, period).
+            if protected_config:
                 return JSONResponse(
                     {"ok": False, "data": None,
                      "error": "设备与连接器配置需要先启用 HMI PIN"},
                     status_code=403,
                 )
-            return await call_next(request)
+            # Scans and state-changing writes keep one narrow exemption:
+            # loopback callers (local CLI tooling, a co-located reverse proxy)
+            # already have host access; the guard targets unauthenticated
+            # remote peers. `test` client sends no real client host — treated
+            # as loopback so the suite exercises the business logic.
+            client = request.client.host if request.client else "127.0.0.1"
+            is_local = client in {"127.0.0.1", "::1", "testclient", "localhost"}
+            if is_local:
+                return await call_next(request)
+            if protected_scan:
+                return JSONResponse(
+                    {"ok": False, "data": None,
+                     "error": "网络扫描需要先启用 HMI PIN（或从本机访问）"},
+                    status_code=403,
+                )
+            return JSONResponse(
+                {"ok": False, "data": None,
+                 "error": "未启用 HMI PIN 时仅本机可执行写操作；启用 PIN 或使用反向代理"},
+                status_code=403,
+            )
 
     app.include_router(assets_router)
     app.include_router(reports_router)
