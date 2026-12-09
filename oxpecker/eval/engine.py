@@ -10,10 +10,8 @@ scores, and everything is auditable in the runlog.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +22,7 @@ from ..core.asset_store import AssetStore
 from ..core.runlog import log_run_event
 from ..qa.engine import QAEngine
 from .reviewer import EvalVerdict, ground_truth_pack, review
-from .sampler import EvalCase, eval_date_key, sample_cases
+from .sampler import eval_date_key, sample_cases
 
 _ANSWER_MAX_CHARS = 2000
 _EVAL_LEDGER_CAP = 2000  # rows per asset; same retention discipline as runlog
@@ -104,7 +102,7 @@ class EvalEngine:
                     "reason": "insufficient_history"}
 
         rows: list[dict[str, Any]] = []
-        ts = datetime.now(timezone.utc).timestamp()
+        ts = datetime.now(UTC).timestamp()
         for case in cases:
             # answer from the sampled historical snapshot with the CURRENT
             # knowledge base — alerts/feedback are withheld from the answerer
@@ -157,7 +155,7 @@ class EvalEngine:
         A per-asset failure is isolated (logged, recorded as skipped) so one
         broken asset cannot cost the rest of the fleet their daily score.
         """
-        seed_key = seed_key or eval_date_key(datetime.now(timezone.utc))
+        seed_key = seed_key or eval_date_key(datetime.now(UTC))
         per_asset: dict[str, Any] = {}
         all_rows: list[dict[str, Any]] = []
         for asset in self.config.assets:

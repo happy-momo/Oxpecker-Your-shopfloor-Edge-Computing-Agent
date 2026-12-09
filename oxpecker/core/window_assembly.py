@@ -55,7 +55,9 @@ def compute_pull_bounds(last_pull_end: _dt.datetime | None,
       message time, which can lag the local clock by hundreds of ms — cutting
       the drain at the wall clock would permanently drop the one straddling
       sample at every tick boundary. Cutting at the observed-sample max makes
-      the drain contiguous in the device clock domain instead. ``None``
+      the drain contiguous in the device clock domain instead. A watermark
+      AHEAD of the wall clock (device clock running fast) drains
+      ``[now, last_pull_end)`` rather than stalling. ``None``
       (first pull ever) anchors to the full window so the first snapshot
       still has depth instead of a sliver of "now".
     """
@@ -63,12 +65,22 @@ def compute_pull_bounds(last_pull_end: _dt.datetime | None,
         return now - _dt.timedelta(seconds=window_s), now
     if last_pull_end is None:
         return now - _dt.timedelta(seconds=window_s), now
-    start = min(last_pull_end, now)
-    if start >= now:
-        # device clock ahead of the local clock: nothing new to drain this
-        # tick (zero span would violate connector contracts)
+    if last_pull_end > now:
+        # device clock AHEAD of the local clock (OPC UA SourceTimestamp on a
+        # device with a wrong wall clock): cutting at ``now`` would stall the
+        # drain — start==now violates the connectors' positive-span contract
+        # and the watermark cannot advance until the wall clock catches up
+        # (an hour of empty windows for a +1 h skew). Drain the ahead-stamped
+        # span ``[now, last_pull_end)`` instead: the accounting stays
+        # contiguous in the device domain, the ahead-stamped samples land in
+        # the buffer now and appear in analysis windows once the wall clock
+        # reaches them (honest — no sample is silently dropped).
+        return now, last_pull_end
+    if last_pull_end == now:
+        # same-instant rerun: nothing new to drain (zero span would violate
+        # connector contracts)
         return now, now
-    return start, now
+    return last_pull_end, now
 
 
 class WindowBuffer:
@@ -110,7 +122,7 @@ class WindowBuffer:
             ts = _dt.datetime.fromisoformat(raw)
         except ValueError:
             return None
-        return ts if ts.tzinfo else ts.replace(tzinfo=_dt.timezone.utc)
+        return ts if ts.tzinfo else ts.replace(tzinfo=_dt.UTC)
 
     def extend(self, samples: list[Sample], *, now: _dt.datetime,
                pull_end: _dt.datetime | None = None) -> int:

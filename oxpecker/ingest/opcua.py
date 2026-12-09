@@ -9,9 +9,10 @@ device SourceTimestamp semantics (clock-domain behavior unchanged).
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import math
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -154,26 +155,45 @@ class OpcUaSource(PollingSource):
             pass
 
     async def _read_one_sample(self, session: Client) -> Sample:
+        # P1 (v0.8.7) single-node fault isolation: one dead/misconfigured node
+        # used to raise out of _read_one_sample, which the poll loop treats as a
+        # CONNECTION failure — session torn down, backoff, and a fully empty
+        # window even though the other nodes answered fine. Now a failing node
+        # is skipped and recorded in the sample's "metric_errors"; only a
+        # total read failure (no node produced a usable value+timestamp)
+        # still raises so the reconnect machinery sees a real outage.
         values: dict[str, Any] = {}
         timestamps: list[datetime] = []
+        errors: list[str] = []
         for metric, node_id in self._nodes.items():
-            data_value = await session.get_node(node_id).read_data_value()
-            if not data_value.StatusCode.is_good():
-                raise RuntimeError(f"OPC UA node read failed: {metric}")
-            value = data_value.Value.Value
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-            ):
-                raise ValueError(f"OPC UA node value is not a finite number: {metric}")
-            if data_value.SourceTimestamp is None:
-                raise ValueError(f"OPC UA node has no source timestamp: {metric}")
-            timestamp = data_value.SourceTimestamp
-            if timestamp.tzinfo is None:
-                timestamp = timestamp.replace(tzinfo=timezone.utc)
-            timestamps.append(timestamp.astimezone(timezone.utc))
-            values[metric] = value
-        sample_timestamp = max(timestamps)
-        return {"ts": sample_timestamp.isoformat(), **values}
+            try:
+                data_value = await session.get_node(node_id).read_data_value()
+                if not data_value.StatusCode.is_good():
+                    raise RuntimeError(
+                        f"bad status 0x{data_value.StatusCode.value():08X}")
+                value = data_value.Value.Value
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                ):
+                    raise ValueError("value is not a finite number")
+                if data_value.SourceTimestamp is None:
+                    raise ValueError("node has no source timestamp")
+                timestamp = data_value.SourceTimestamp
+                if timestamp.tzinfo is None:
+                    timestamp = timestamp.replace(tzinfo=UTC)
+                timestamps.append(timestamp.astimezone(UTC))
+                values[metric] = value
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — isolate per-node faults
+                errors.append(f"{metric}: {type(exc).__name__}")
+        if not timestamps:
+            raise RuntimeError(
+                f"OPC UA node read failed for all mapped nodes: {', '.join(errors)}")
+        sample: Sample = {"ts": max(timestamps).isoformat(), **values}
+        if errors:
+            sample["metric_errors"] = errors
+        return sample
 

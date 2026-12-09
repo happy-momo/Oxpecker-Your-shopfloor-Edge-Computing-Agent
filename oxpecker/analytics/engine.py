@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 import numpy as np
@@ -200,7 +200,7 @@ def _parse_ts_minutes(ts_strings: list[str]) -> list[float] | None:
         try:
             ts = _dt.datetime.fromisoformat(raw)
             if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=_dt.timezone.utc)
+                ts = ts.replace(tzinfo=_dt.UTC)
             minutes.append(ts.timestamp() / 60.0)
         except Exception:
             return None
@@ -212,7 +212,7 @@ def _change_point(y: np.ndarray) -> dict[str, Any] | None:
     n = y.size
     if n < 8:
         return None
-    best = (0.0, None)
+    best: tuple[float, int | None] = (0.0, None)
     for split in range(2, n - 2):
         left, right = y[:split], y[split:]
         if len(left) == 0 or len(right) == 0:
@@ -329,7 +329,7 @@ def sanitize_samples(samples: list[dict[str, Any]],
             return None
         try:
             ts = _dt.datetime.fromisoformat(raw)
-            return ts if ts.tzinfo else ts.replace(tzinfo=_dt.timezone.utc)
+            return ts if ts.tzinfo else ts.replace(tzinfo=_dt.UTC)
         except ValueError:
             return None
 
@@ -337,13 +337,13 @@ def sanitize_samples(samples: list[dict[str, Any]],
     if window_start:
         try:
             w_lo = _dt.datetime.fromisoformat(window_start)
-            w_lo = w_lo if w_lo.tzinfo else w_lo.replace(tzinfo=_dt.timezone.utc)
+            w_lo = w_lo if w_lo.tzinfo else w_lo.replace(tzinfo=_dt.UTC)
         except ValueError:
             w_lo = None
     if window_end:
         try:
             w_hi = _dt.datetime.fromisoformat(window_end)
-            w_hi = w_hi if w_hi.tzinfo else w_hi.replace(tzinfo=_dt.timezone.utc)
+            w_hi = w_hi if w_hi.tzinfo else w_hi.replace(tzinfo=_dt.UTC)
         except ValueError:
             w_hi = None
 
@@ -439,6 +439,12 @@ def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
         results.append(analyze_metric(values, ts_min, m, elapsed_s=m_elapsed))
 
     overall = _overall_level(results)
+    # connector-reported per-node read failures ("metric_errors" lists) — a
+    # partially answering device must stay visible in the snapshot's audit
+    # trail instead of silently reading as thin coverage
+    node_error_samples = sum(
+        1 for s in samples if isinstance(s.get("metric_errors"), list)
+        and s["metric_errors"])
     headline = _build_headline(asset, overall)
     duration_s = 0.0
     if ts_min and len(ts_min) > 1:
@@ -464,7 +470,8 @@ def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
         actual_span_s=span,
         status=status,
         trust=_trust_from_state(status),
-        state_reason=_state_reason(results, hygiene_dropped=dropped),
+        state_reason=_state_reason(results, hygiene_dropped=dropped,
+                                   node_error_samples=node_error_samples),
     )
     return snap
 
@@ -538,10 +545,15 @@ def _infer_data_state(results: list[MetricResult], coverage: float,
     return AssetState.HEALTHY
 
 
-def _state_reason(results: list[MetricResult], hygiene_dropped: int = 0) -> str:
+def _state_reason(results: list[MetricResult], hygiene_dropped: int = 0,
+                  node_error_samples: int = 0) -> str:
     reasons = [r.state_reason for r in results if r.state_reason]
     if hygiene_dropped:
         reasons.append(f"sample_hygiene_dropped={hygiene_dropped}")
+    if node_error_samples:
+        # how many samples carried connector-reported per-node read failures
+        # (metric_errors) — a device answering partially, not missing entirely
+        reasons.append(f"node_read_errors_in={node_error_samples} samples")
     return "; ".join(dict.fromkeys(reasons))[:200]  # dedupe, keep order
 
 
@@ -564,7 +576,7 @@ def empty_snapshot(asset: AssetSpec, now: datetime | None = None,
     auditable record (for audit + feeding the state machine) instead
     of silently dropping the window. No metrics, overall UNKNOWN, coverage 0.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     iso = now.isoformat(timespec="seconds")
     return {
         "asset_id": asset.asset_id,

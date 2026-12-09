@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +75,12 @@ def _provider_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     gated = [r for r in rows
              if r.get("kind") in ("qa", "deep_report", "learn", "monitor")
              and r.get("outcome") in ("gated", "no_data")]
+    # v0.8.7: token spend over the audited window — the cost side of
+    # "cost by design" must be observable like everything else
+    tokens_in = sum(r["tokens_in"] for r in ok_rows
+                    if isinstance(r.get("tokens_in"), (int, float)))
+    tokens_out = sum(r["tokens_out"] for r in ok_rows
+                     if isinstance(r.get("tokens_out"), (int, float)))
     return {
         "calls": len(called),
         "ok": len(ok_rows),
@@ -82,6 +88,8 @@ def _provider_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_elapsed_s": round(sum(latencies) / len(latencies), 3) if latencies else None,
         "max_elapsed_s": round(max(latencies), 3) if latencies else None,
         "gated_refusals": len(gated),
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
     }
 
 
@@ -108,7 +116,7 @@ def _eval_accuracy(rows: list[dict[str, Any]]) -> float | None:
     return round(sum(vals) / len(vals), 3) if vals else None
 
 
-def _evaluation_stats(state: "AppState") -> dict[str, Any]:
+def _evaluation_stats(state: AppState) -> dict[str, Any]:
     """Accuracy of the learned knowledge, from the eval ledgers on disk."""
     if not state.config.eval_cron:
         # loop off: present but explicitly disabled, not merely empty
@@ -131,7 +139,7 @@ def _evaluation_stats(state: "AppState") -> dict[str, Any]:
             verdict_counts[r.get("verdict") or "unknown"] += 1
             ts = r.get("ts")
             if isinstance(ts, (int, float)):
-                day = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+                day = datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d")
                 by_day.setdefault(day, []).append(r)
     if not all_rows:
         return {"enabled": True, "last_run_ts": None, "last_run_accuracy": None,
@@ -169,8 +177,7 @@ async def fleet_stats(request: Request) -> Any:
     all_alerts: list[dict[str, Any]] = []
 
     for asset in state.config.assets:
-        adir = state.store.asset_dir(asset.asset_id)
-        size = _dir_size(state.store, adir)
+        size = _dir_size(state.store, state.store.asset_dir(asset.asset_id))
         total_bytes += size
         snap_count = len(state.store.list_snapshots(asset.asset_id, limit=100000))
         runlog = state.store.read_runlog(asset.asset_id, limit=0)
@@ -201,7 +208,7 @@ async def fleet_stats(request: Request) -> Any:
     qs = getattr(state.gateway, "queue_stats", None)
 
     return ok(data={
-        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "assets": assets_out,
         "providers": _provider_stats(provider_rows),
         "llm": {

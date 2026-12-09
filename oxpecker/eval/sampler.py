@@ -50,7 +50,7 @@ _NOMINAL_QUESTION = (
 
 def _seeded_rng(asset_id: str, seed_key: str) -> random.Random:
     """Deterministic per (asset, day) RNG so a re-run on the same day replays."""
-    digest = hashlib.sha256(f"{asset_id}:{seed_key}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{asset_id}:{seed_key}".encode()).hexdigest()
     return random.Random(int(digest[:8], 16))
 
 

@@ -131,6 +131,41 @@ def test_pull_bounds_same_instant_rerun_is_noop() -> None:
     assert start == now and end == now
 
 
+def test_pull_bounds_clock_ahead_does_not_stall_drain() -> None:
+    """v0.8.7 regression: a device clock running ahead of the local clock
+    made last_pull_end > now, so the drain collapsed to a zero span every
+    tick (start>=now → [now, now)) — a positive-span contract violation the
+    connector would reject, and an hour of empty windows for a +1h skew.
+    The drain must cover the ahead-stamped span [now, last_pull_end) so the
+    accounting stays contiguous in the device clock domain."""
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    wm = now + timedelta(hours=1)  # device clock +1h ahead
+    start, end = compute_pull_bounds(wm, now, 60.0)
+    assert start == now and end == wm
+    assert (end - start).total_seconds() == 3600.0
+
+
+def test_buffer_accepts_clock_ahead_samples_and_prunes_by_wall() -> None:
+    """Ahead-stamped samples are buffered (not dropped) and pruned on the
+    wall-clock horizon — they appear in analysis windows once wall time
+    reaches their stamps, never silently discarded."""
+    now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
+    ahead = {"ts": _iso(now.timestamp() + 30), "temp": 51.0}
+    buf = WindowBuffer(60.0, slack_s=0.0)
+    kept = buf.extend([ahead], now=now, pull_end=now)
+    assert kept == 1
+    assert buf.last_pull_end is not None
+    assert buf.last_pull_end.timestamp() == now.timestamp() + 30
+    # still buffered past its own stamp (horizon is wall-clock based)
+    assert buf.assemble(now - timedelta(seconds=60),
+                        now + timedelta(seconds=60)) == [ahead]
+    # 91s of wall time later the ahead stamp (now+30) is strictly beyond
+    # window+slack (horizon = later-60 = now+31 > stamp) and it is gone
+    later = now + timedelta(seconds=91)
+    buf._prune(later)
+    assert buf.assemble(later - timedelta(seconds=60), later) == []
+
+
 def test_pull_bounds_legacy_mode_keeps_full_window() -> None:
     now = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
     start, end = compute_pull_bounds(now - timedelta(seconds=1), now, 60.0,

@@ -16,7 +16,6 @@ The SSE streams:
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from typing import Any
 from uuid import uuid4
@@ -24,7 +23,6 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel
 
-from ..analytics.gates import gate_snapshot_for_read
 from ..config.model import ModelRole
 from ..core.bus import KIND_ALERT, KIND_SNAPSHOT, KIND_TASK, make_snapshot_event
 from ..llm.gateway import interactive_llm_scope
@@ -143,11 +141,12 @@ async def report(request: Request, asset_id: str,
                         task.mark_failed(res["error"])
                         return
                     log_run_event(state.store, asset_id, "deep_report", "ok",
-                                  reason=f"provider={res.get('provider', '')}",
+                                  reason=f"provider={res.get('used_provider', res.get('provider', ''))}",
                                   actor="hmi",
                                   elapsed_s=round(time.time() - started, 3),
-                                  detail=str(res.get("report_dir", ""))[:200])
-                except asyncio.TimeoutError:
+                                  detail=str(res.get("report_dir", ""))[:200],
+                                  usage=res.get("usage"))
+                except TimeoutError:
                     from ..core.runlog import log_run_event
                     log_run_event(state.store, asset_id, "deep_report", "exception",
                                   reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
@@ -192,8 +191,9 @@ async def learn(request: Request, asset_id: str,
                         task.mark_failed(err)
                         return
                     log_run_event(state.store, asset_id, "learn", "ok", actor="hmi",
-                                  elapsed_s=round(time.time() - started, 3))
-                except asyncio.TimeoutError:
+                                  elapsed_s=round(time.time() - started, 3),
+                                  usage=res.usage)
+                except TimeoutError:
                     from ..core.runlog import log_run_event
                     log_run_event(state.store, asset_id, "learn", "exception",
                                   reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
@@ -252,7 +252,7 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
     from ..core.runlog import log_run_event
     log_run_event(state.store, asset_id, "qa", "ok",
                   reason=f"provider={res.used_provider}", actor="hmi",
-                  elapsed_s=elapsed, detail=body.question[:150])
+                  elapsed_s=elapsed, detail=body.question[:150], usage=res.usage)
     return ok(data={
         "content": res.content,
         "used_provider": res.used_provider,

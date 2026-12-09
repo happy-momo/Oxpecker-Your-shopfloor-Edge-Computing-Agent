@@ -186,6 +186,11 @@ class LLMResult:
     # render time (a fresh snapshot after the answer would rewrite history).
     # Populated by QAEngine/report paths that pass a read gate.
     snapshot_meta: dict = field(default_factory=dict)
+    # v0.8.7: output budget enforcement. True when content exceeded the
+    # provider spec's max_tokens budget and was hard-truncated by the gateway
+    # (the nanobot SDK takes no per-call max_tokens). NOT an error — the
+    # content is still usable, but downstream audit/UI must show the cut.
+    truncated: bool = False
 
 
 class LLMGateway:
@@ -229,7 +234,7 @@ class LLMGateway:
             await self._bot.aclose()
             self._bot = None
 
-    async def __aenter__(self) -> "LLMGateway":
+    async def __aenter__(self) -> LLMGateway:
         await self.astart()
         return self
 
@@ -301,7 +306,11 @@ class LLMGateway:
             last_err: str | None = None
             skipped: list[str] = []
             for idx, spec in enumerate(candidates):
-                key = spec.model_preset or spec.model or "default"
+                # Breaker key includes the ROLE: two providers sharing a preset
+                # name (e.g. an online and an offline spec pointing at the same
+                # preset string) must not open each other's circuits, or a
+                # single dead provider silently amputates the degradation chain.
+                key = f"{role.value}:{spec.model_preset or spec.model or 'default'}"
                 if self._breaker.open(key):
                     # dead provider: skip fast instead of eating timeout_s
                     skipped.append(key)
@@ -312,11 +321,18 @@ class LLMGateway:
                                                parse_json=parse_json, attributes=attrs)
                     if res.error:
                         raise RuntimeError(res.error)
+                    # An EMPTY reply is a provider failure, not a success — the
+                    # docstring always promised "on error or empty result, moves
+                    # to the next". Silently returning "" without degraded=True
+                    # breaks the honest-refusal contract downstream.
+                    if not res.content.strip():
+                        raise RuntimeError(
+                            f"provider {key} returned an empty response")
                     self._breaker.success(key)
                     res.degraded = idx > 0
                     res.used_role = role
                     return res
-                except (ProviderUnavailable, RuntimeError, asyncio.TimeoutError) as exc:
+                except (TimeoutError, ProviderUnavailable, RuntimeError) as exc:
                     last_err = str(exc)
                     self._breaker.fail(key)
                     # try next preset
@@ -362,7 +378,7 @@ class LLMGateway:
                 ),
                 timeout=spec.timeout_s,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise ProviderUnavailable(f"provider {spec.model_preset or spec.model} timed out")
         except Exception as exc:
             raise ProviderUnavailable(f"provider {spec.model_preset or spec.model} error: {exc}")
@@ -371,6 +387,17 @@ class LLMGateway:
             raise ProviderUnavailable(result.error)
 
         content = result.content or ""
+        # Output budget enforcement. nanobot's SDK takes no per-call
+        # max_tokens (generation settings come from the model preset), so the
+        # configured spec.max_tokens cannot be plumbed into the wire call.
+        # What we CAN do honestly: hard-truncate runaway output past the
+        # budget and flag it, so a learn pass rewriting the whole MEMORY.md
+        # can never silently exceed the operator's configured ceiling.
+        budget = max(1, int(getattr(spec, "max_tokens", 0) or 0))
+        truncated = False
+        if budget and len(content) > budget * 4:  # ~4 chars/token heuristic
+            content = content[:budget * 4]
+            truncated = True
         parsed = None
         if parse_json:
             parsed = _parse_json(content)
@@ -382,6 +409,7 @@ class LLMGateway:
             used_provider=spec.model_preset or spec.model or "",
             usage=result.usage or {},
             parsed_json=parsed,
+            truncated=truncated,
         )
 
     # shorthand

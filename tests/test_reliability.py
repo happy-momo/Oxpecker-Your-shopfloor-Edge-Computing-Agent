@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
@@ -153,12 +154,15 @@ def test_latest_snapshot_cache_hit_and_invalidate(tmp_path: Path) -> None:
     assert second is first, "cache hit must return the cached dict object"
 
     # a newer snapshot is a NEW FILE (window_end-named), so the cache
-    # invalidates naturally even within the same mtime second
+    # invalidates naturally even within the same mtime second. window_end is
+    # derived from wall clock so the name always sorts after the wall-clock
+    # named first file regardless of when the test runs.
+    later_we = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds")
     store.save_snapshot("pump1", {"asset_id": "pump1", "v": 2,
-                                   "window_end": "2026-12-07T10:01:00+00:00"})
+                                   "window_end": later_we})
     third = store.latest_snapshot("pump1")
     assert third == {"asset_id": "pump1", "v": 2,
-                     "window_end": "2026-12-07T10:01:00+00:00"}
+                     "window_end": later_we}
     assert third is not first
 
 
@@ -285,3 +289,25 @@ def test_memory_service_off_mode_unchanged(tmp_path: Path) -> None:
     # legacy mode ignores the query and returns the NEWEST section
     assert len(out) == 1
     assert out[0].startswith("## 电机振动观察")
+
+
+def test_same_second_snapshot_collision_sorts_latest_first(tmp_path: Path) -> None:
+    """HIGH: the disambiguation suffix must sort strictly after the base name.
+
+    Regression: the suffix contains '-' (ASCII 45) while the base name's
+    fraction separator is '.' (46), so reverse-name order returned the
+    EARLIER same-second snapshot as latest_snapshot — the exact run-now vs
+    scheduler race the disambiguation exists to protect.
+    """
+    store = _make_store(tmp_path)
+    first = store.save_snapshot("pump1", {"asset_id": "pump1", "v": 1,
+                                          "window_end": "2026-12-07T10:01:00.123+00:00"})
+    second = store.save_snapshot("pump1", {"asset_id": "pump1", "v": 2,
+                                           "window_end": "2026-12-07T10:01:00.123+00:00"})
+    assert second != first, "collision must be disambiguated, not overwritten"
+    latest = store.latest_snapshot("pump1")
+    assert latest == {"asset_id": "pump1", "v": 2,
+                      "window_end": "2026-12-07T10:01:00.123+00:00"}
+    # and the listing is newest-first across the collision pair
+    files = store.list_snapshots("pump1", limit=2)
+    assert files[0] == second and files[1] == first

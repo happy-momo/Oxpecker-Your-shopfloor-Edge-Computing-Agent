@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -157,14 +157,21 @@ class AssetStore:
                       keep: int = 0) -> Path:
         # Filename derives from the window end so snapshots are naturally
         # time-ordered (sorted listing = chronological history) and JSON-safe.
-        ts = snapshot.get("window_end") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+        ts = snapshot.get("window_end") or datetime.now(UTC).isoformat(timespec="seconds")
         safe = ts.replace(":", "-").replace("/", "-")
         p = self.snapshots_dir(asset_id) / f"{safe}.json"
         if p.exists():
             # Same-second collisions (run-now racing the scheduler tick) must not
             # silently overwrite the earlier record — disambiguate instead.
-            suffix = datetime.now(timezone.utc).strftime("%H%M%S%f")
-            p = self.snapshots_dir(asset_id) / f"{safe}-{suffix}.json"
+            # The disambiguated name must sort STRICTLY AFTER the base name, or
+            # the reverse-name-ordered listing in list_snapshots returns the
+            # EARLIER record as "latest" (the exact race this code exists for).
+            # Scrub '.' (ASCII 46) to '_' (95): the first differing character
+            # then compares greater, so "<safe>_<suffix>.json" always beats
+            # "<safe>.json" regardless of the suffix digits.
+            suffix = datetime.now(UTC).strftime("%H%M%S%f")
+            disambiguated = safe.replace(".", "_")
+            p = self.snapshots_dir(asset_id) / f"{disambiguated}-{suffix}.json"
         _atomic_write(p, json.dumps(snapshot, ensure_ascii=False, indent=2))
         if keep > 0:
             self.prune_snapshots(asset_id, keep)
@@ -449,7 +456,7 @@ class AssetStore:
     # ------------------------------------------------------------------ #
     def append_feedback(self, asset_id: str, note: str, **extra: Any) -> None:
         rec = {
-            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
             "note": note,
             **extra,
         }

@@ -18,11 +18,13 @@ smaller.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import math
 import struct
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
+from typing import Any
 from urllib.parse import urlparse
 
 from pymodbus.client import AsyncModbusTcpClient
@@ -222,12 +224,29 @@ class ModbusSource(PollingSource):
             pass
 
     async def _read_one_sample(self, session: AsyncModbusTcpClient) -> Sample:
-        values = {
-            metric: await self._read_value(session, metric, register)
-            for metric, register in self._registers.items()
-        }
+        # P1 (v0.8.7) single-register fault isolation: one failed register used
+        # to raise out of the whole sample (the poll loop then tears the
+        # session down and the window went empty even though the other
+        # registers answered). A failing register is now skipped and recorded
+        # in "metric_errors"; only a total failure (no register usable) still
+        # raises so reconnect machinery sees a real outage.
+        values: dict[str, Any] = {}
+        errors: list[str] = []
+        for metric, register in self._registers.items():
+            try:
+                values[metric] = await self._read_value(session, metric, register)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — isolate per-register faults
+                errors.append(f"{metric}: {type(exc).__name__}")
+        if not values:
+            raise RuntimeError(
+                f"Modbus read failed for all mapped registers: {', '.join(errors)}")
         # Modbus responses carry no device clock: stamp the sample at
         # read-completion time (wall clock, same domain as the analysis
         # window cut → smaller coverage straddling loss than a device clock)
-        timestamp = datetime.now(timezone.utc)
-        return {"ts": timestamp.isoformat(), **values}
+        timestamp = datetime.now(UTC)
+        sample: Sample = {"ts": timestamp.isoformat(), **values}
+        if errors:
+            sample["metric_errors"] = errors
+        return sample

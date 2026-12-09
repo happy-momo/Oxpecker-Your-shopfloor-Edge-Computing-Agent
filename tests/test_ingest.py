@@ -152,6 +152,65 @@ def test_modbus_source_rejects_invalid_endpoint_or_register(url: str, register: 
         ))
 
 
+def test_modbus_single_register_failure_is_isolated_not_fatal() -> None:
+    """P1 (v0.8.7): one failed register no longer aborts the whole sample —
+    it is skipped and listed in sample["metric_errors"]; all-fail still
+    raises so the poll loop reconnects."""
+    import asyncio
+
+    from oxpecker.ingest import modbus as modbus_module
+
+    class _Response:
+        def __init__(self, value: int | None) -> None:
+            self._value = value
+
+        def isError(self) -> bool:
+            return self._value is None
+
+        @property
+        def registers(self):
+            return [self._value] if self._value is not None else []
+
+    class _Client:
+        def __init__(self) -> None:
+            self.map = {"temp": 321, "vibration": None}  # None → isError
+
+        async def read_holding_registers(self, address, count=1, device_id=1):
+            return _Response(self.map.get(
+                "temp" if address == 0 else "vibration"))
+
+    def _source(regs: dict) -> modbus_module.ModbusSource:
+        return modbus_module.ModbusSource(SourceSpec(
+            kind=SourceKind.MODBUS, asset_id="pump1",
+            url="modbus://server.test",
+            params={"register_map": regs},
+        ))
+
+    async def run() -> None:
+        source = _source({
+            "temp": {"area": "holding_registers", "address": 0, "type": "uint16"},
+            "vibration": {"area": "holding_registers", "address": 1,
+                          "type": "uint16"},
+        })
+        session = _Client()
+        s = await source._read_one_sample(session)
+        assert s["temp"] == 321.0
+        assert s["metric_errors"] == ["vibration: RuntimeError"]
+        assert datetime.fromisoformat(s["ts"]).tzinfo is not None
+
+        # all registers failing → raise (real outage reaches reconnect)
+        dead = _source({
+            "temp": {"area": "holding_registers", "address": 0,
+                     "type": "uint16"},
+        })
+        dead_client = _Client()
+        dead_client.map = {"temp": None}
+        with pytest.raises(RuntimeError, match="all mapped registers"):
+            await dead._read_one_sample(dead_client)
+
+    _run(run())
+
+
 def test_modbus_read_error_closes_client(monkeypatch) -> None:
     import asyncio
 
@@ -548,6 +607,85 @@ def test_opcua_source_reads_mapped_nodes_and_closes(monkeypatch, tmp_path: Path)
         assert captured["security"][1]["mode"] == ua.MessageSecurityMode.SignAndEncrypt
         await source.aclose()
         assert captured["closed"] is True
+
+    _run(run())
+
+
+def test_opcua_single_node_failure_is_isolated_not_fatal() -> None:
+    """P1 (v0.8.7) fault isolation: one bad node used to raise out of
+    _read_one_sample → poll loop tore down the session → every window went
+    empty even though the other node answered fine. Now the failing node is
+    skipped and reported in sample["metric_errors"]; only an all-node failure
+    still raises (a real outage must reach the reconnect machinery)."""
+    import asyncio
+
+    from oxpecker.ingest import opcua as opcua_module
+
+    class _GoodStatus:
+        def is_good(self) -> bool:
+            return True
+
+    class _BadStatus:
+        def is_good(self) -> bool:
+            return False
+
+        def value(self) -> int:
+            return 0x80AE0000
+
+    class _Node:
+        def __init__(self, mode: str) -> None:
+            self._mode = mode
+
+        async def read_data_value(self):
+            if self._mode == "dead":  # transport-level error
+                raise ConnectionError("socket gone")
+            status = _GoodStatus() if self._mode == "good" else _BadStatus()
+            return type("DataValue", (), {
+                "StatusCode": status,
+                "Value": type("Variant", (), {"Value": 63.2})(),
+                "SourceTimestamp": datetime.now(timezone.utc),
+            })()
+
+    class _Client:
+        def __init__(self, *_a, **_kw) -> None:
+            self.nodes = {
+                "ns=2;s=Temp": _Node("good"),
+                "ns=2;s=Dead": _Node("dead"),
+                "ns=2;s=BadStatus": _Node("bad"),
+            }
+
+        async def connect(self) -> None:
+            pass
+
+        async def disconnect(self) -> None:
+            pass
+
+        def get_node(self, node_id: str):
+            return self.nodes[node_id]
+
+    async def run() -> None:
+        source = opcua_module.OpcUaSource(SourceSpec(
+            kind=SourceKind.OPCUA, asset_id="pump1",
+            url="opc.tcp://server.local:4840",
+            params={"node_map": {
+                "temp": "ns=2;s=Temp",
+                "dead": "ns=2;s=Dead",
+                "badstatus": "ns=2;s=BadStatus",
+            }},
+        ))
+        session = _Client()
+        # 1 good + 2 failing: sample survives, failures recorded
+        s = await source._read_one_sample(session)
+        assert s["temp"] == 63.2
+        assert set(s["metric_errors"]) == {"dead: ConnectionError",
+                                          "badstatus: RuntimeError"}
+        assert datetime.fromisoformat(s["ts"]).tzinfo is not None
+        # all nodes failing: still raises so the loop reconnects
+        session_all_bad = _Client()
+        session_all_bad.nodes = {k: _Node("dead") for k in session_all_bad.nodes}
+        with pytest.raises(RuntimeError, match="all mapped nodes"):
+            await source._read_one_sample(session_all_bad)
+        await source.aclose()
 
     _run(run())
 

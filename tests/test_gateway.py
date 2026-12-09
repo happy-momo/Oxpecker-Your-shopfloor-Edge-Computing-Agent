@@ -31,10 +31,11 @@ from oxpecker.llm.gateway import (  # noqa: E402
 
 
 class _FakeBotResult:
-    def __init__(self, content: str = "ok", error: str | None = None):
+    def __init__(self, content: str = "ok", error: str | None = None,
+                 usage: dict | None = None):
         self.content = content
         self.error = error
-        self.usage = {}
+        self.usage = usage or {}
 
 
 class _FakeRuntime:
@@ -389,7 +390,7 @@ def test_breaker_opens_after_consecutive_failures(tmp_path: Path) -> None:
     # the dead provider was called exactly threshold times, not 4
     assert bot.calls.count("online-p") == 3
     # breaker state is visible for /metrics-style consumers
-    health = gw.provider_health()["online-p"]
+    health = gw.provider_health()["online:online-p"]
     assert health["open"] is True and health["consecutive_failures"] >= 3
 
 
@@ -414,7 +415,7 @@ def test_breaker_cooldown_expiry_half_open_probe(tmp_path: Path) -> None:
     assert r3.used_provider == "offline-p"  # degraded via skip, not timeout
     assert r4.used_provider == "online-p" and r4.degraded is False
     # success fully reset the breaker
-    assert gw.provider_health()["online-p"]["consecutive_failures"] == 0
+    assert gw.provider_health()["online:online-p"]["consecutive_failures"] == 0
 
 
 def test_breaker_all_open_fails_fast(tmp_path: Path) -> None:
@@ -425,8 +426,9 @@ def test_breaker_all_open_fails_fast(tmp_path: Path) -> None:
 
     async def scenario():
         # force-open both candidates directly through the breaker
-        gw._breaker.fail("online-p")
-        gw._breaker.fail("offline-p")
+        # role-prefixed keys — see the run() loop breaker key format
+        gw._breaker.fail("online:online-p")
+        gw._breaker.fail("online:offline-p")
         return await gw.run("q", role=ModelRole.ONLINE)
 
     res = asyncio.run(scenario())
@@ -472,8 +474,9 @@ def test_breaker_isolated_per_provider(tmp_path: Path) -> None:
 
     res = asyncio.run(scenario())
     assert res.used_provider == "offline-p"
-    assert gw.provider_health()["offline-p"]["consecutive_failures"] == 0
-    assert gw.provider_health()["online-p"]["open"] is True
+    # keys are (role, provider): the ONLINE attempt chain covers both specs
+    assert gw.provider_health()["online:offline-p"]["consecutive_failures"] == 0
+    assert gw.provider_health()["online:online-p"]["open"] is True
 
 
 # --------------------------------------------------------------------------- #
@@ -631,3 +634,98 @@ def test_gateway_concurrency_cap_enforced(tmp_path: Path) -> None:
     peak, started = asyncio.run(scenario())
     assert started == 5
     assert peak <= 2, "concurrency cap must hold: at most llm_max_concurrent in flight"
+
+
+# --------------------------------------------------------------------------- #
+# v0.8.7 contract fixes: empty content degrades, role-prefixed breaker keys,
+# output budget truncation
+# --------------------------------------------------------------------------- #
+class _BudgetBot(_FakeBot):
+    """Returns oversized content and reports usage."""
+
+    def __init__(self, content: str, usage: dict | None = None):
+        super().__init__()
+        self._content = content
+        self._usage = usage or {}
+
+    async def run(self, prompt, *, session_key="", model_preset=None,
+                  model=None, attributes=None, **kw):
+        self.calls.append(model_preset or "")
+        return _FakeBotResult(content=self._content, error=None,
+                              usage=self._usage)
+
+
+def test_empty_content_is_provider_failure_and_degrades(tmp_path: Path) -> None:
+    """A provider returning "" (no error) must move down the chain, not
+    silently return empty content with degraded=False — the honest-refusal
+    contract requires an empty model reply to be treated like a failure."""
+    class _EmptyBot(_FakeBot):
+        async def run(self, prompt, *, session_key="", model_preset=None,
+                      model=None, attributes=None, **kw):
+            self.calls.append(model_preset or "")
+            if model_preset == "online-p":
+                return _FakeBotResult(content="", error=None)
+            return _FakeBotResult(content="offline says hi", error=None)
+
+    gw = _breaker_gw(tmp_path, _EmptyBot(), clock=_FakeClock())
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert res.content == "offline says hi"
+    assert res.degraded is True, "empty primary reply must degrade to fallback"
+    assert "online-p" in gw._bot.calls, "primary was tried first"
+
+
+def bot_calls_include(bot: _FakeBot, preset: str) -> bool:
+    return preset in bot.calls
+
+
+def test_breaker_shared_preset_does_not_poison_other_role(tmp_path: Path) -> None:
+    """Two providers sharing one preset name must NOT share a breaker: online
+    failing 3x must leave the offline circuit closed (regression for the
+    key-collision that silently amputated the degradation chain)."""
+    bot = _FakeBot(fail_presets={"shared-p"})
+    cfg = _config(tmp_path)
+    cfg.providers["online"] = ProviderSpec(role=ModelRole.ONLINE,
+                                           model_preset="shared-p")
+    cfg.providers["offline"] = ProviderSpec(role=ModelRole.OFFLINE,
+                                            model_preset="shared-p")
+    cfg.provider_breaker_threshold = 2
+    gw = LLMGateway(cfg, None, clock=_FakeClock())  # type: ignore[arg-type]
+    gw._bot = bot
+
+    async def scenario():
+        for _ in range(2):
+            await gw.run("q", role=ModelRole.ONLINE)
+        return await gw.run("q", role=ModelRole.OFFLINE)
+
+    res = asyncio.run(scenario())
+    # Isolation proof: the OFFLINE attempt on the same preset was TRIED
+    # (3rd call) even though the ONLINE breaker on that preset is open —
+    # before role-prefixing, the shared key skipped it -> only 2 calls.
+    assert len(bot.calls) == 4, bot.calls  # 2x ONLINE chain + offline primary + online fallback
+    assert gw.provider_health()["online:shared-p"]["open"] is True
+    assert gw.provider_health()["offline:shared-p"]["consecutive_failures"] == 2
+    assert res.error  # the bot fails for this preset; the point is it was TRIED
+
+
+def test_output_budget_truncates_runaway_content(tmp_path: Path) -> None:
+    """spec.max_tokens must have a visible effect: content far past the budget
+    is truncated and flagged in result.error (the SDK takes no per-call
+    max_tokens, so the gateway enforces the ceiling itself)."""
+    huge = "x" * 50_000
+    bot = _BudgetBot(huge, usage={"input_tokens": 10, "output_tokens": 12_500})
+    cfg = _config(tmp_path)
+    cfg.providers["online"] = ProviderSpec(role=ModelRole.ONLINE,
+                                           model_preset="online-p",
+                                           max_tokens=2048)
+    gw = LLMGateway(cfg, None, clock=_FakeClock())  # type: ignore[arg-type]
+    gw._bot = bot
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert len(res.content) == 2048 * 4
+    assert res.truncated is True
+    assert res.error is None
+    # small output is untouched
+    bot2 = _BudgetBot("short", usage={"input_tokens": 1, "output_tokens": 2})
+    gw2 = LLMGateway(cfg, None, clock=_FakeClock())  # type: ignore[arg-type]
+    gw2._bot = bot2
+    res2 = asyncio.run(gw2.run("q", role=ModelRole.ONLINE))
+    assert res2.content == "short" and res2.truncated is False

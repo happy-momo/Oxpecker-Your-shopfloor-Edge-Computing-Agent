@@ -153,6 +153,12 @@ class RunLogEntry:
     actor: str = ""
     elapsed_s: float | None = None
     window_end: str = ""
+    # v0.8.7: token accounting for the LLM row kinds (qa/deep_report/learn/
+    # monitor). Without this the "cost by design" claim is unobservable —
+    # usage was captured per call but never persisted anywhere. Sum over the
+    # audited rows to get per-asset spend; None = row involved no model call.
+    tokens_in: int | None = None
+    tokens_out: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

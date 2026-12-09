@@ -16,7 +16,7 @@ one, or a 0.2 s gate refusal from a 6-minute model call.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from ..config.model import RunLogEntry
@@ -34,6 +34,7 @@ def log_run_event(
     actor: str = "",
     elapsed_s: float | None = None,
     window_end: str = "",
+    usage: dict[str, Any] | None = None,
     **extra: Any,
 ) -> None:
     """Append one audit record for an asset.
@@ -41,8 +42,19 @@ def log_run_event(
     ``detail`` (explicit string) wins over legacy kwargs; ``actor`` names the
     trigger ("hmi" for HTTP actions, "cron"/"scheduler" for loop jobs);
     ``elapsed_s`` captures duration so a stuck provider is visible in the audit.
+    ``usage`` (a nanobot LLMUsage.to_dict() map or any dict with
+    input_tokens/output_tokens) is folded into the row's tokens_in/tokens_out
+    so per-asset model spend is auditable from the runlog alone.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    if usage:
+        try:
+            tokens_in = int(usage.get("input_tokens") or 0) or None
+            tokens_out = int(usage.get("output_tokens") or 0) or None
+        except (TypeError, ValueError):
+            pass
     entry = RunLogEntry(
         asset_id=asset_id,
         date=now.strftime("%Y-%m-%d"),
@@ -54,6 +66,8 @@ def log_run_event(
         actor=actor or extra.get("actor", ""),
         elapsed_s=round(elapsed_s, 3) if elapsed_s is not None else None,
         window_end=window_end or "",
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
     )
     store.append_runlog(asset_id, entry.to_dict())
 

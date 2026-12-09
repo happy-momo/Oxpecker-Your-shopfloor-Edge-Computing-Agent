@@ -27,7 +27,9 @@ def render_metrics(*, assets: int, snapshots: dict[str, int],
                    unacked: int, tick_age: float | None,
                    sse_active_n: int, pin_failures: int,
                    breaker: dict[str, dict[str, Any]] | None = None,
-                   queue: dict[str, int] | None = None) -> str:
+                   queue: dict[str, int] | None = None,
+                   tokens_in: int | None = None,
+                   tokens_out: int | None = None) -> str:
     lines: list[str] = []
 
     def gauge(name: str, help_: str, val: Any) -> None:
@@ -50,6 +52,14 @@ def render_metrics(*, assets: int, snapshots: dict[str, int],
     counter("oxpecker_provider_calls_total", "LLM provider calls audited", provider_calls)
     counter("oxpecker_provider_ok_total", "LLM provider calls that returned ok", provider_ok)
     counter("oxpecker_gated_refusals_total", "deterministic gate refusals (no data → no model)", gated)
+    # v0.8.7: audited token spend over the runlog retention window (None when
+    # the gateway never reports usage — the series is omitted, not zeroed)
+    if tokens_in is not None:
+        counter("oxpecker_llm_tokens_in_total",
+                "input tokens over audited runlog rows", tokens_in)
+    if tokens_out is not None:
+        counter("oxpecker_llm_tokens_out_total",
+                "output tokens over audited runlog rows", tokens_out)
     gauge("oxpecker_alerts_unacked", "alerts awaiting acknowledgement", unacked)
     # -1 = no tick yet (Prometheus convention for 'not applicable'); otherwise
     # a healthy tick is < monitor_interval_s and a dead loop grows unbounded
@@ -96,7 +106,6 @@ async def metrics(request: Request) -> Any:
     provider_rows: list[dict[str, Any]] = []
     unacked = 0
     for asset in state.config.assets:
-        adir = state.store.asset_dir(asset.asset_id)
         snap_counts[asset.asset_id] = len(
             state.store.list_snapshots(asset.asset_id, limit=100000))
         # v0.8.6: cached parses (mtime+size keyed) instead of full-file
@@ -116,6 +125,7 @@ async def metrics(request: Request) -> Any:
         snapshots=snap_counts,
         provider_calls=prov["calls"], provider_ok=prov["ok"],
         gated=prov["gated_refusals"],
+        tokens_in=prov.get("tokens_in"), tokens_out=prov.get("tokens_out"),
         unacked=unacked, tick_age=tick_age,
         sse_active_n=state.bus.watcher_count(),
         pin_failures=getattr(limiter, "total_failures", 0) if limiter else 0,
