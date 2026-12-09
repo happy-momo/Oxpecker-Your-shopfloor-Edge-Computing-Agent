@@ -136,39 +136,41 @@ nanobot 本身有 `FallbackProvider`，但这里我们在**编排层**做任务�
 oxpecker/
   oxpecker/
     config/
-      __init__.py
-      model.py          # 数据类：AssetSpec, MetricSpec, SourceSpec, ReporterConfig...
-      loader.py         # 配置文件(JSON/YAML)加载
-      defaults.py       # 默认参数、告警阈值、token预算
+      model.py          # 数据类：AssetSpec/MetricSpec/SourceSpec/ProviderSpec/AdviserConfig、状态与信任枚举
+      loader.py         # 配置文件(JSON)加载：枚举校验、约束校验、未知键警告
     core/
-      asset_store.py    # 资产注册表：assets 目录读写、ASSET.md/MEMORY.md 管理
-      snapshot.py       # AnalyticsSnapshot 数据类 + schema
-      scheduler.py      # Supervisor 调度循环
+      asset_store.py    # 资产注册表：assets 目录读写、ASSET.md/MEMORY.md/快照/台账（jsonl）管理、读缓存
+      memory_service.py # N6 检索索引（关键词 TF / FTS5 bm25）+ N8 claim/conflict 账本
+      numeric_evidence.py # 证据数字集提取与可追溯匹配（学习验证/报告校验共用）
+      scheduler.py      # Supervisor 调度循环：run_once / run_due_jobs(cron) / 分片并行
+      window_assembly.py # watermark 窗口组装（device-clock 域排水，避免 destructive-drain 重复计数）
+      runlog.py         # append-only 审计台账（含 token 用量落账）
+      bus.py / task_journal.py / credential_vault.py / cron.py / ledger_migrate.py
     analytics/
-      windows.py        # 滑动窗口/降采样/清洗
-      stats.py          # 统计量、OEE
-      detectors.py      # 超限、趋势、突变检测
-      engine.py         # 组装各步骤 → AnalyticsSnapshot
+      engine.py         # sanitize → analyze → AnalyticsSnapshot（numpy 统计层）
+      gates.py          # 确定性信任门：freshness / state 机 / strict 读门（含 MED-6 降级放行）
     ingest/
-      base.py           # DataSource 抽象基类
-      simulator.py      # 模拟数据源(漂移+故障注入), MVP 用
-      mqtt.py / opcua.py / modbus.py / rest.py   # 真实源
+      base.py           # DataSource 抽象 + PollingSource（后台轮询/缓冲/pull 排水骨架）
+      simulator.py / mqtt.py / opcua.py / modbus.py / rest.py / discovery.py
     llm/
-      gateway.py        # LLMGateway: 多Provider路由+降级+token预算
-      context.py        # 上下文构建: 资产档案+快照+检索知识+上期摘要
-      providers.py      # nanobot SDK 封装(在线/离线 preset)
+      gateway.py        # LLMGateway: 多Provider路由+降级+熔断+优先级通道+输出预算
+      context.py        # 上下文构建: 资产档案+快照+检索知识+冲突披露
     report/
-      generator.py      # 用LLM生成 Markdown 报告, 附 snapshot.json
-      archived.py       # 报告归档 & 索引
+      generator.py      # 用LLM生成 Markdown 报告
+      badge.py / verify.py / html_export.py   # 信任徽章 / 数字校验 / HTML 导出
     learn/
-      learner.py        # 历史学习任务 → MEMORY.md
-      feedback.py       # 人工反馈写入 history.jsonl
+      learner.py        # 历史学习任务 → MEMORY.md（证据包 prompt + 输出验证门）
+      validator.py      # 学习输出确定性验证（结构/增长/可追溯数字）
+      feedback.py       # 人工反馈写入 + 消费游标
     qa/
-      engine.py         # QA: 检出知识库+快照,回答"当前设备状态"
-      cli.py            # 命令行问答入口
-    cli.py              # 主 CLI: setup / simulate / monitor / report / learn / ask / assets
-  profiles/             # 示例资产档案 (JSON/YAML)
-  tests/                # 单元+集成测试
+      engine.py         # QA: 检索知识库+快照，回答"当前设备状态"（读门先行）
+    eval/
+      engine.py / sampler.py / reviewer.py / prompts.py  # 回顾性评估回路
+    server/
+      app.py / routers  # FastAPI（REST /api + SSE /stream + PIN 中间件）
+    cli.py              # 主 CLI: setup / run / monitor / report / learn / eval / ask / feedback / serve / web
+  hmi/                  # Vue 3 SPA（HMI 前端，npm run build 产物由 server 提供服务）
+  tests/                # 单元+集成测试（全离线确定性）
   DESIGN.md             # 本文档
   README.md
   pyproject.toml

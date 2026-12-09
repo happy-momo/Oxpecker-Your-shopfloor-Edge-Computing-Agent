@@ -1,6 +1,42 @@
 # Oxpecker — 更新记录 / Changelog
 
-本埋记录 Oxpecker（边缘设备智能顾问）在 nanobot 仓库中的新增与更新。
+本文件记录 Oxpecker（车间边缘智能体 / shopfloor edge computing agent）的版本演进。
+
+---
+
+## 0.8.7 — 2026-12-09（正确性加固、告警可达性与工程化收口）
+
+全量代码审查（FastAPI/SSE 后端、数据链路、HMI 关键路径、部署安全）后的修复批次：1 项部署阻断、5 项数据正确性、1 项告警可达性、4 项知识库防腐、以及一批工程化收口。后端测试 453 项全绿（新增 33 项），ruff/mypy 双零告警。
+
+### 部署阻断（P0）
+
+- **Docker 启动链修复**：CMD 使用了 CLI 不存在的 serve 参数（argparse 启动即退出）；HMI 前端 bundle 不在 site-packages 解析路径上。CI 增加"镜像必须真正启动"冒烟：`/api/health` 可达且 `/` 返回 SPA 页面而非"前端未构建"JSON 提示。
+- **安全默认值反转**：无 PIN 且绑定非 loopback 地址的 web 服务直接拒绝启动（`OXPECKER_ALLOW_OPEN_HMI=1` 为文档化的显式逃生口）；写接口纳入 PIN 认证；阈值 PATCH 加配置锁。
+
+### 数据正确性（P1）
+
+- **save_snapshot 排序**：写入前按 ts 排序，乱序样本不再污染相邻窗口。
+- **eval 台账 ts 键名**：与 stats 读取端对齐。
+- **单节点/单寄存器故障隔离**：OPC UA / Modbus 拉取按节点逐一 try/except，部分失败在样本上以 `metric_errors` 列表随行，分析引擎在 `_state_reason` 中以 `node_read_errors_in=N samples` 显式计数——只有全部失败才抛错让重连退避机制看到真实断线。
+- **watermark 设备时钟超前不再卡死**：`last_pull_end > now` 时排空 `[now, last_pull_end)` 区间而非零跨度空转。
+
+### 告警可达性（MED-6）
+
+- **真实告警不再被数据不足隐藏**：读门控（read gate）在快照虽 INSUFFICIENT / 低覆盖但确定性层已算出 warn/critical 判定（`has_real_alert`：指标越限或超限次数>0）时放行降级读，reason 标注 `degraded:<cause>`；答案前缀 `[数据置信度低：…]` 显式告知操作员。快照状态判定保持诚实——INSUFFICIENT 仍是 INSUFFICIENT，只是不阻断可达的告警。serve 模式将降级放行写入 runlog。
+
+### 知识库防腐（P2-A）
+
+- **无数字幻觉拦截（R7）**：learn 校验新增爆发级规则——所有新增小节引用的证据数字为零即拒收（定性小节合法，携转小节不重复审查）。
+- **confidence 前缀不进台账**：`[confidence: low]` 戳只在记忆文件中，台账记录干净文本。
+- **冲突排除统一**：`memory_conflict_policy != "off"` 时 legacy（naive）检索路径同样排除 contested/superseded 标题——台账不再是"记录了但从不执行"的摆设。
+- **操作员反馈不进 prompt**：反馈行在 EVIDENCE 块内以数据呈现，learn 提示词明确其为待对齐的观察而非指令。
+
+### 工程化（P2-B）
+
+- **CLI**：`--version`（对接 SECURITY.md 报告入口）；`setup --noop` 移除；serve 循环支持有界测试。
+- **配置**：未知顶层配置键在 stderr 警告（拼写错误不再静默失效）。
+- **静态检查**：`[tool.ruff]`（E9/F/I/B/UP，oxpecker/ 范围）+ `[tool.mypy]` 起步配置，CI 增加 lint job；68 源文件 mypy 零告警（duck-typing 缝隙显式 `type: ignore` 并注释缘由）。
+- **文档**：DESIGN.md §6 模块树改写为实际布局。
 
 ---
 
