@@ -102,6 +102,39 @@ def test_qa_ask_no_snapshot_no_llm(tmp_path: Path) -> None:
     assert calls["n"] == 0  # model never invoked without fresh data
 
 
+def test_qa_ask_degraded_pass_annotates_answer(tmp_path: Path) -> None:
+    """MED-6: INSUFFICIENT + a real critical metric → the QA gate passes with
+    a degraded annotation; the answer carries a low-confidence prefix and the
+    degraded flag instead of being refused (alarm reachability)."""
+    store = AssetStore(tmp_path)
+    asset = make_asset()
+    config = AdviserConfig(workspace=tmp_path, assets=[asset],
+                           read_gate="strict", coverage_threshold=0.8,
+                           data_freshness_s=3600)
+    store.save_snapshot(asset.asset_id, {
+        "window_end": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "status": "insufficient",
+        "trust": "low",
+        "coverage": 0.2,
+        "metrics": [{"key": "temp", "level": "critical", "mean": 75.0,
+                     "over_crit_runs": 1, "n": 5}],
+    })
+
+    class _Stub:
+        async def astart(self):
+            pass
+
+        async def run(self, *a, **k):
+            return LLMResult(content="温度超限，建议检查。")
+
+    qa = QAEngine(config, store, _Stub())  # type: ignore
+    res = asyncio.run(qa.ask(asset, "current status?"))
+    assert res.degraded is True
+    assert "degraded:insufficient_with_real_alert" in (res.error or "")
+    assert res.content.startswith("[数据置信度低：")
+    assert "温度超限" in res.content
+
+
 def test_classify_offline_after_empty_windows() -> None:
     asset = make_asset()
     config = make_config(max_empty_windows=3)

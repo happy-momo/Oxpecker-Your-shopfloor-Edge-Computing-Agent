@@ -14,7 +14,7 @@ sees the *outputs* of these gates; it never decides trust.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from ..config.model import AdviserConfig, AssetSpec, AssetState, TrustLevel
@@ -52,11 +52,11 @@ def snapshot_age_s(snapshot: dict[str, Any], now: datetime | None = None) -> flo
     end = _safe_iso(snapshot.get("window_end"))
     if not end:
         return float("inf")
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     try:
         ts = datetime.fromisoformat(end)
         if ts.tzinfo is None:
-            ts = ts.replace(tzinfo=timezone.utc)
+            ts = ts.replace(tzinfo=UTC)
         age = (now - ts).total_seconds()
         if age < 0:
             return float("inf")  # future-dated: cannot be trusted as fresh
@@ -81,9 +81,9 @@ def in_planned_downtime(asset: AssetSpec, now: datetime) -> bool:
         except ValueError:
             continue
         if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
+            start = start.replace(tzinfo=UTC)
         if end.tzinfo is None:
-            end = end.replace(tzinfo=timezone.utc)
+            end = end.replace(tzinfo=UTC)
         if start <= now <= end:
             return True
     return False
@@ -138,6 +138,35 @@ def trust_from_state(state: AssetState) -> TrustLevel:
 # --------------------------------------------------------------------------- #
 # read gate (P1): what consumers ask before interpreting a snapshot
 # --------------------------------------------------------------------------- #
+def has_real_alert(snapshot: dict[str, Any]) -> bool:
+    """True when the snapshot's deterministic layer recorded a genuine
+    warn/critical verdict on at least one metric.
+
+    Metric levels are computed by the engine's band-exceedance pass over
+    ACTUAL samples — never by the LLM. A data-coverage verdict (INSUFFICIENT)
+    describes how much data arrived; it must not bury a real alarm computed
+    from the data that did (MED-6).
+    """
+    for m in snapshot.get("metrics") or []:
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("level", "")).lower() in ("warn", "warning", "critical"):
+            return True
+        # engine persistence fields: a metric may carry exceedance runs while
+        # a coverage gate re-tagged its level (defensive; analyze() only does
+        # that for INSUFFICIENT/UNKNOWN, but stored snapshots may vary)
+        if any(int(m.get(k) or 0) > 0 for k in
+               ("over_crit_runs", "under_crit_runs")):
+            return True
+    return False
+
+
+# states where degraded pass is allowed: data arrived and was analyzed, just
+# below the confidence bar. OFFLINE/UNKNOWN mean NO usable data at all — no
+# alarm can exist in an empty window, so there is nothing to degrade to.
+_DEGRADABLE_STATES = (AssetState.INSUFFICIENT,)
+
+
 def gate_snapshot_for_read(
     store: AssetStore,
     asset: AssetSpec,
@@ -149,8 +178,18 @@ def gate_snapshot_for_read(
     The read gates (ask/monitor/report) call this FIRST and refuse to drive the
     model when it returns ok=False, so "no fresh data" is decided in the
     deterministic layer rather than left to LLM honesty.
+
+    MED-6 degraded pass: a snapshot classified INSUFFICIENT (or below the
+    coverage threshold) that nonetheless carries a REAL warn/critical metric
+    verdict passes with ``reason="degraded:<cause>"`` instead of being
+    rejected — a genuine alarm computed by the deterministic layer must reach
+    the operator even when the window is thin. The pass is annotated (the
+    reason is non-empty, QA/monitor surface it with the answer) and the
+    snapshot's own status/trust stay honest (insufficient/low). Hard states
+    (OFFLINE / UNKNOWN / STALE / PLANNED_DOWNTIME) still reject: their windows
+    contain no analyzable data, so no alert can exist.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     # v0.8.4: mtime-keyed cache inside the store — the hot read path (every
     # QA ask / monitor / report) no longer re-reads + re-parses the snapshot
     # file on each call; "latest" is still exactly what is on disk.
@@ -167,6 +206,8 @@ def gate_snapshot_for_read(
     except ValueError:
         st = AssetState.UNKNOWN  # fail closed: unrecognized status ≠ healthy
     if getattr(config, "read_gate", "strict") == "strict":
+        if st in _DEGRADABLE_STATES and has_real_alert(snap):
+            return GateResult(True, snap, st, f"degraded:{st.value}_with_real_alert")
         if st in (
             AssetState.OFFLINE,
             AssetState.UNKNOWN,
@@ -179,5 +220,8 @@ def gate_snapshot_for_read(
         except (TypeError, ValueError):
             coverage = 0.0
         if coverage < float(config.coverage_threshold):
+            if has_real_alert(snap):
+                return GateResult(True, snap, st,
+                                  "degraded:low_coverage_with_real_alert")
             return GateResult(False, snap, st, "low_coverage")
     return GateResult(True, snap, st, "")

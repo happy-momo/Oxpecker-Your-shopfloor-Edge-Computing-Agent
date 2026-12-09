@@ -68,7 +68,17 @@ class QAEngine:
                 error=f"no_fresh_snapshot: {gate.reason}",
             )
         snapshot = gate.snapshot or self._latest_snapshot(asset.asset_id)
-        return await self.ask_with_snapshot(asset, question, snapshot, role=role)
+        result = await self.ask_with_snapshot(asset, question, snapshot, role=role)
+        # MED-6 degraded pass: when the gate admitted a thin window carrying a
+        # real alert, the answer must say so — the operator sees a
+        # low-confidence verdict WITH the alarm, never a silently gated one.
+        if gate.ok and gate.reason.startswith("degraded:"):
+            result.degraded = True
+            result.error = f"degraded_read: {gate.reason}"
+            prefix = f"[数据置信度低：{gate.reason[len('degraded:'):]}]\n"
+            if not result.content.startswith(prefix):
+                result.content = prefix + (result.content or "")
+        return result
 
     async def ask_with_snapshot(self, asset: AssetSpec, question: str,
                                 snapshot: dict[str, Any] | None,

@@ -25,15 +25,14 @@ from typing import Any, Awaitable, Callable
 from loguru import logger
 
 from ..analytics import analyze, empty_snapshot
-from ..analytics.gates import classify_snapshot_state, gate_snapshot_for_read, trust_from_state
-from ..config.model import AdviserConfig, AssetSpec, AssetState, ModelRole, SourceSpec
+from ..analytics.gates import classify_snapshot_state, gate_snapshot_for_read
+from ..config.model import AdviserConfig, AssetSpec, ModelRole, SourceSpec
 from ..core.asset_store import AssetStore
 from ..core.runlog import log_run_event
 from ..core.window_assembly import WindowBuffer, compute_pull_bounds
 from ..ingest import create_source
 from ..ingest.base import DataSource
-from ..llm.gateway import LLMGateway, LLMResult, ProviderUnavailable
-from ..llm.providers import asset_session
+from ..llm.gateway import LLMGateway, LLMResult
 from ..report.generator import ReportGenerator
 from ..learn.learner import Learner
 
@@ -105,7 +104,7 @@ class Supervisor:
         return lock
 
     async def run_tick(self, *,
-                       on_snapshot: "Callable[[AssetSpec, dict[str, Any]], Awaitable[None]] | None" = None) -> int:
+                       on_snapshot: Callable[[AssetSpec, dict[str, Any]], Awaitable[None]] | None = None) -> int:
         """Run one monitoring tick over ALL enabled assets, sharded in parallel.
 
         P2 (scale-out): the legacy loops (web _scheduler_loop / cli serve)
@@ -124,8 +123,6 @@ class Supervisor:
         background tasks driven by the caller's loop, where their slot
         bookkeeping lives.
         """
-        import datetime as _dt
-        now = _dt.datetime.now(_dt.timezone.utc)
         assets = [a for a in self.config.assets if a.enabled]
         shard = max(1, int(getattr(self.config, "max_shard_size", 8) or 8))
 
@@ -275,7 +272,7 @@ class Supervisor:
         await asyncio.to_thread(self._save_and_prune, asset_id, snap_dict)
 
     async def _archive_empty(self, asset: AssetSpec, st: ScheduleState,
-                             now: "Any", started: float, *, reason: str,
+                             now: Any, started: float, *, reason: str,
                              kind: str) -> dict[str, Any]:
         """Archive an empty-window snapshot, advance the offline counter, audit.
 
@@ -283,7 +280,6 @@ class Supervisor:
         three produce the same auditable record and drive the OFFLINE state
         machine identically.
         """
-        import datetime as _dt
         st.consecutive_empty += 1
         state = classify_snapshot_state(
             asset, {"sample_count": 0}, st.consecutive_empty, now, self.config)
@@ -320,7 +316,7 @@ class Supervisor:
                           reason="no_source")
             return {"asset_id": asset.asset_id, "error": "no source"}
         regime = self.default_regime or self.config.analysis_regime  # N9
-        now = _dt.datetime.now(_dt.timezone.utc)
+        now = _dt.datetime.now(_dt.UTC)
         watermark = self._uses_watermark()
         buf = self._buffer_for(asset) if watermark else None
         if watermark:
@@ -392,6 +388,11 @@ class Supervisor:
             log_run_event(self.store, asset.asset_id, "monitor", "no_data",
                           reason=f"no_fresh_snapshot: {gate.reason}", state=gate.state.value)
             return LLMResult(content="", error=f"no_fresh_snapshot: {gate.reason}")
+        # MED-6: a degraded pass (thin window carrying a real alert) is
+        # auditable — the runlog row must show the alarm was seen, not gated
+        if gate.reason.startswith("degraded:"):
+            log_run_event(self.store, asset.asset_id, "monitor", "ok",
+                          reason=gate.reason, state=gate.state.value)
         snap = gate.snapshot or {}
         question = ("Routine monitoring: summarize any change worth attention in this "
                     f"asset's latest snapshot. Overall level: {snap.get('overall_level')}. "
@@ -452,13 +453,17 @@ class Supervisor:
                 "state": gate.state.value,
             }
         return {"asset_id": asset.asset_id, "report_dir": str(outdir),
-                "degraded": result.degraded, "error": result.error}
+                "degraded": result.degraded, "error": result.error,
+                # v0.8.7: usage rides along so every runlog writer can audit
+                # token spend without reaching back into the gateway
+                "usage": result.usage,
+                "used_provider": result.used_provider}
 
     async def run_learn(self, asset: AssetSpec) -> LLMResult:
         async with self._lock_for(asset.asset_id):
             return await self.learner.learn_asset(asset, role=ModelRole.ONLINE)
 
-    async def run_due_jobs(self, asset: AssetSpec, now: "Any") -> None:
+    async def run_due_jobs(self, asset: AssetSpec, now: Any) -> None:
         """Fire deep-report / learn when their cron expressions are due.
 
         The configured ``deep_report_cron`` / ``learn_cron`` promise scheduled
@@ -564,7 +569,7 @@ class Supervisor:
 
 def _now_seed_key() -> str:
     import datetime as _dt
-    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+    return _dt.datetime.now(_dt.UTC).strftime("%Y-%m-%d")
 
 
 async def _main(supervisor: Supervisor) -> None:
@@ -585,7 +590,7 @@ async def _main(supervisor: Supervisor) -> None:
                     await supervisor.run_once(asset)
                 except Exception as exc:  # noqa: BLE001
                     logger.error("run failed for {a}: {e}", a=asset.asset_id, e=exc)
-                await supervisor.run_due_jobs(asset, _dt.datetime.now(_dt.timezone.utc))
+                await supervisor.run_due_jobs(asset, _dt.datetime.now(_dt.UTC))
             await asyncio.sleep(supervisor.monitor_interval_s)
     finally:
         await supervisor.stop()
