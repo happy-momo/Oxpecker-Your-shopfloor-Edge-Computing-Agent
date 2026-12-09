@@ -50,6 +50,13 @@ COPY --from=hmi-build /build/dist ./hmi/dist
 # The bundle lives outside site-packages; the resolver checks this path first.
 ENV OXPECKER_HMI_DIST=/app/hmi/dist
 
+# Built-in fallback config: a bare `docker run` (no config bind-mount — the
+# CI smoke test and first-try evaluations) boots the demo fleet (5 simulator
+# assets, demo mode, no PIN) instead of dying on FileNotFoundError before the
+# web server ever binds. Production deployments bind-mount their own config
+# over this path, so the fallback never ships real settings.
+COPY config.demo.json ./config.json
+
 # Default workspace INSIDE the container; mount a volume here (or point
 # --workspace elsewhere) so snapshots/reports/knowledge survive restarts.
 # /app/sessions: nanobot's SessionManager creates its session tree under the

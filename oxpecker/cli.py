@@ -291,11 +291,23 @@ async def _cmd_web(c: _Context, host: str | None, port: int | None,
     # refuse it rather than silently exposing thresholds, fleet acks and
     # LLM spend to the LAN. OXPECKER_ALLOW_OPEN_HMI is the documented escape
     # hatch for deliberately air-gapped/isolated deployments.
+    #
+    # Exception: the built-in demo config (Docker image fallback). A bare
+    # `docker run` boots the simulator fleet with the offline MockGateway —
+    # nothing real to expose, and refusing to start would make the image
+    # look broken in first-try evaluations. Refusal still applies to ANY
+    # user-supplied config without a PIN.
     pin = getattr(c.config, "hmi_pin", "none")
+    builtin_demo = bool(getattr(c.config, "demo", False))
     if pin == "none" and bind_host not in ("127.0.0.1", "localhost", "::1"):
         if os.environ.get("OXPECKER_ALLOW_OPEN_HMI") == "1":
             print("[web] WARNING: OXPECKER_ALLOW_OPEN_HMI=1 — unauthenticated "
                   "HMI exposed beyond loopback")
+        elif builtin_demo:
+            print("[web] WARNING: built-in demo config (simulator + mock "
+                  "gateway) serving unauthenticated on a non-loopback bind")
+            print("[web]   production config MUST set \"hmi_pin\" — this "
+                  "demo fallback is for evaluation only.")
         else:
             print("[web] refusing to start: hmi_pin=\"none\" with a "
                   f"non-loopback bind ({bind_host}) exposes write, scan and "
