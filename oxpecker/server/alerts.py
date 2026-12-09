@@ -83,8 +83,11 @@ def last_alert_key(store, asset_id: str) -> dict[str, Any]:
     return recs[-1] if recs else {}
 
 
-def ingest_alert(state: AppState, asset_id: str, snapshot: dict[str, Any]) -> dict[str, Any] | None:
+def ingest_alert(state: Any, asset_id: str, snapshot: dict[str, Any]) -> dict[str, Any] | None:
     """Dedup + persist a derived alert. Returns the new alert or None if suppressed.
+
+    Only touches ``state.store`` — callers pass a full AppState (web loop) or
+    the minimal _ServeAlertSink duck type (headless serve mode).
 
     Dedup rule: only fire when that asset+state has no **active (unacked)** alert
     yet. So a machine that stays in critical across many runs produces exactly one

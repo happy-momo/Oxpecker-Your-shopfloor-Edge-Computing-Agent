@@ -9,6 +9,7 @@ from typing import Any
 
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+import anyio
 import pytest
 
 from oxpecker.core.credential_vault import CredentialVault
@@ -181,6 +182,53 @@ def test_configuration_endpoints_require_pin_when_hmi_is_open(tmp_path: Path) ->
         "/api/connector-credentials/cred-1",
         json={"headers": {"Authorization": "Bearer secret"}},
     ).status_code == 403
+
+
+def test_remote_writes_require_pin_when_hmi_is_open(tmp_path: Path) -> None:
+    """No-PIN HMIs stay read-only for remote callers (P0 safety inversion).
+
+    Threshold PATCH (equipment behavior), fleet ack-all, feedback (feeds
+    learning) and LLM-spend actions (report/learn/ask/run-now) are all
+    refused with a remote client; loopback callers pass. Configuration CRUD
+    stays 403 for everyone (see the test above).
+    """
+    client, headers, _ = _client(tmp_path, pin="none")
+    # Force a remote client host: the TestClient always connects from
+    # 'testclient' (treated as loopback), so drive the middleware directly
+    # with a raw ASGI scope bearing a remote peer address.
+    scope_base = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": "/api/assets/pump-1/feedback", "raw_path": b"/api/assets/pump-1/feedback",
+        "query_string": b"", "root_path": "", "server": ("10.9.9.9", 8000),
+        "client": ("10.1.2.3", 54321),  # REMOTE peer
+        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
+    }
+
+    async def _receive():
+        return {"type": "http.request", "body": b'{"note": "x"}', "more_body": False}
+
+    statuses: dict[str, int] = {}
+
+    async def _send(message):
+        if message["type"] == "http.response.start":
+            statuses["start"] = message["status"]
+
+    import anyio
+    app = client.app
+    async def run():
+        await app(scope_base, _receive, _send)
+    anyio.run(run)
+    assert statuses.get("start") == 403, statuses
+
+    # loopback same write passes the gate (may 404 on the asset — that's fine,
+    # the gate did not block it)
+    scope_loop = dict(scope_base, client=("127.0.0.1", 54321))
+    statuses.clear()
+    async def run2():
+        await app(scope_loop, _receive, _send)
+    anyio.run(run2)
+    assert statuses.get("start") != 403, statuses
 
 
 def test_source_queries_are_redacted_from_asset_configuration_and_backup(tmp_path: Path) -> None:

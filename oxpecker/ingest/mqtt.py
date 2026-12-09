@@ -8,7 +8,7 @@ import json
 import math
 import ssl
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 from urllib.parse import urlparse
 
@@ -38,7 +38,7 @@ def _timestamp(value: Any) -> datetime:
         if not math.isfinite(value):
             raise ValueError("MQTT timestamp is invalid")
         try:
-            return datetime.fromtimestamp(value, tz=timezone.utc)
+            return datetime.fromtimestamp(value, tz=UTC)
         except (OverflowError, OSError, ValueError) as exc:
             raise ValueError("MQTT timestamp is invalid") from exc
     if not isinstance(value, str):
@@ -48,8 +48,8 @@ def _timestamp(value: Any) -> datetime:
     except ValueError as exc:
         raise ValueError("MQTT timestamp is invalid") from exc
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 class MqttSource(DataSource):
@@ -190,15 +190,15 @@ class MqttSource(DataSource):
             self._consumer = asyncio.create_task(self._consume())
         try:
             await asyncio.wait_for(self._connected.wait(), timeout=self._timeout_s)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise TimeoutError("MQTT broker connection timed out") from exc
 
         if self._payload_error:
             self._payload_error = False
             raise ValueError("MQTT subscription received an invalid JSON telemetry message")
 
-        start = window_start.astimezone(timezone.utc)
-        end = window_end.astimezone(timezone.utc)
+        start = window_start.astimezone(UTC)
+        end = window_end.astimezone(UTC)
         selected: list[tuple[datetime, Sample]] = []
         retained: deque[tuple[datetime, Sample]] = deque(maxlen=_MAX_BUFFERED_SAMPLES)
         for timestamp, sample in self._samples:

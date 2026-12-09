@@ -107,7 +107,7 @@ async def stream_bus(
             while True:
                 try:
                     ev = await asyncio.wait_for(queue.get(), timeout=25.0)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     yield _to_sse({"kind": "ping", "asset_id": "", "payload": {}})
                     continue
                 if ev is _STREAM_OVERFLOW:

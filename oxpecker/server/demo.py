@@ -17,12 +17,12 @@ not duplicate data, and a new day reseeds with fresh relative timestamps.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any
 
 from ..analytics.engine import analyze
-from ..config.model import AssetState, AssetSpec
+from ..config.model import AssetSpec
 from ..core.bus import KIND_SNAPSHOT, make_snapshot_event
 from ..core.runlog import log_run_event
 from ..ingest import create_source
@@ -33,7 +33,7 @@ MARKER = ".demo_seed.json"
 
 
 def _today() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
 def _seeded_today(state: AppState) -> bool:
@@ -61,7 +61,7 @@ async def seed_demo_workspace(state: AppState) -> None:
     _inject_demo_downtime(state)
     if _seeded_today(state):
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     for asset in state.config.assets:
         await _seed_asset_snapshots(state, asset, now)
@@ -85,7 +85,7 @@ def _inject_demo_downtime(state: AppState) -> None:
     for asset in state.config.assets:
         if asset.asset_id != "tower1":
             continue
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         asset.downtime_windows = [
             {"start": (now - timedelta(hours=2)).isoformat(),
              "end": (now + timedelta(hours=6)).isoformat()}
@@ -257,7 +257,7 @@ def _seed_memory(state: AppState, asset: AssetSpec) -> None:
         return
     claims_path = state.store.asset_dir(asset.asset_id) / "memory_claims.jsonl"
     conflicts_path = state.store.asset_dir(asset.asset_id) / "memory_conflicts.jsonl"
-    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now_iso = datetime.now(UTC).isoformat(timespec="seconds")
     # v2 ledger spelling — the SAME shape MemoryService.record_claims writes
     # (0.6.0 schema unification): the HMI reads one shape, not two.
     claims = [

@@ -30,6 +30,7 @@ from ..llm.context import ContextBuilder
 from ..llm.gateway import LLMGateway
 from ..qa.engine import QAEngine
 from ..report.generator import ReportGenerator
+from .security import PinRateLimiter
 
 
 class AppState:
@@ -46,6 +47,11 @@ class AppState:
         )
 
         self.bus = EventBus(replay=1)
+
+        # set by create_app (server/app.py) so /api/version can carry the
+        # brute-force observability counters; routers read it defensively
+        # (getattr) so it stays Optional here.
+        self.pin_limiter: PinRateLimiter | None = None
 
         # scheduler liveness: the web loop stamps a monotonic heartbeat each
         # tick so /api/health can distinguish "server up but scheduler dead"
@@ -65,15 +71,17 @@ class AppState:
             else:
                 gateway = LLMGateway(config, ctx)
         self.gateway = gateway
-        self.report_gen = ReportGenerator(config, store, self.gateway)
-        self.learner = Learner(config, store, self.gateway)
-        self.qa = QAEngine(config, store, self.gateway)
+        # gateway is deliberately duck-typed: MockGateway (demo) and test
+        # stubs satisfy the same run() surface the engines use.
+        self.report_gen = ReportGenerator(config, store, self.gateway)  # type: ignore[arg-type]
+        self.learner = Learner(config, store, self.gateway)  # type: ignore[arg-type]
+        self.qa = QAEngine(config, store, self.gateway)  # type: ignore[arg-type]
         self.feedback = FeedbackService(store)
 
         self.supervisor = Supervisor(
             config=config,
             store=store,
-            gateway=self.gateway,
+            gateway=self.gateway,  # type: ignore[arg-type]
             report_gen=self.report_gen,
             learner=self.learner,
             default_regime=config.analysis_regime,

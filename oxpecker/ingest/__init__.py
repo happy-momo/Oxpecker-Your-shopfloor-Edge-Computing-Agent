@@ -31,7 +31,9 @@ def create_source(spec, credentials: dict[str, str] | None = None) -> DataSource
             "authorization", "x-api-key",
         }:
             raise ValueError("非 REST 请求头凭据不能用于 REST 连接器")
-        return cls(resolved)
+        # Skeleton classes declare abstract pull() — instantiating one is how
+        # the "wire the protocol client before use" error below is produced.
+        return cls(resolved)  # type: ignore[abstract]
     except TypeError as exc:
         if "abstract" in str(exc):
             raise NotImplementedError(

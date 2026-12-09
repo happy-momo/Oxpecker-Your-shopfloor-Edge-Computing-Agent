@@ -25,7 +25,6 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from ..config.model import ModelRole
 from ..core.bus import KIND_TASK
 from ..core.runlog import log_run_event
 from ..ingest.discovery import (

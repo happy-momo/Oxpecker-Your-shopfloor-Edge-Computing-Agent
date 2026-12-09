@@ -69,7 +69,6 @@ async def download_report_json(request: Request, asset_id: str, date: str) -> An
     r = state.store.read_report(asset_id, date)
     if r is None or r.get("snapshot") is None:
         return fail("report not found", status=404)
-    import json
     from fastapi.responses import JSONResponse
     return JSONResponse({
         "asset_id": asset_id, "date": date,

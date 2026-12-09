@@ -1,6 +1,6 @@
 [project]
 name = "oxpecker"
-version = "0.8.6"
+version = "0.8.7"
 description = "Edge-deployed equipment intelligence agent built on nanobot."
 requires-python = ">=3.11"
 license = {text = "MIT"}
@@ -32,3 +32,37 @@ packages = ["oxpecker"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+extend-exclude = ["hmi", "workspace*", "deploy"]
+
+[tool.ruff.lint]
+# E/W = pycodestyle, F = pyflakes, I = import order, B = bugbear,
+# UP = pyupgrade. The codebase predates lint enforcement — start with the
+# high-signal rule families and ignore the style noise the codebase was not
+# written against (ruffs's formatter would churn every file for no behavior).
+select = ["E9", "F", "I", "B", "UP"]
+ignore = [
+    "B008",   # FastAPI Depends() in defaults is idiomatic
+    "B904",   # raise-from churn in legacy except blocks
+    "UP007",  # X | Y annotations everywhere already; keep py3.11 floor
+    "UP035",  # typing imports kept for readability
+    "UP006",  # same — do not churn annotations
+    "UP028",  # yield from churn
+    "I001",   # import order not enforced (would churn every file)
+    "UP042",  # str+Enum: class is serialized via .value across persisted JSON
+    "B007",   # enumerate index unused — kept for readability in 2-gram loop
+    "B027",   # aclose is an optional lifecycle hook, deliberately non-abstract
+]
+
+[tool.mypy]
+python_version = "3.11"
+# start permissive: type coverage is good (~90% by spot check) but the
+# nanobot/asyncua/pymodbus SDKs are untyped, so strictness there is noise.
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+no_strict_optional = true
+exclude = ["hmi/", "workspace*/", "deploy/"]

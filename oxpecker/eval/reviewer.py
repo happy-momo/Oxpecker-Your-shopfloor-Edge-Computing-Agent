@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, UTC
 from typing import Any
 
-from ..config.model import AlertLevel, AssetSpec, ModelRole
+from ..config.model import AssetSpec, ModelRole
 from ..core.asset_store import AssetStore
 from ..llm.gateway import LLMGateway
 from .prompts import REVIEW_PROMPT
@@ -126,7 +126,7 @@ def ground_truth_pack(asset: AssetSpec, snap: dict[str, Any], store: AssetStore,
     Alerts within ±window of the snapshot; operator feedback recorded within
     feedback_after_h *after* the window (what actually happened next).
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     pack: dict[str, Any] = {
         "snapshot_verdict": {
             "overall_level": snap.get("overall_level", "info"),
@@ -154,9 +154,13 @@ def ground_truth_pack(asset: AssetSpec, snap: dict[str, Any], store: AssetStore,
                 })
         fb_hi = end_ts + feedback_after_h * 3600
         for f in store.read_feedback(asset.asset_id):
-            ts = _parse_epoch(f.get("ts"))
+            # append_feedback writes "timestamp", not "ts" — accept both so the
+            # ground truth actually contains operator feedback in production
+            # (previously only hand-seeded test rows with "ts" were ever seen).
+            raw_ts = f.get("ts", f.get("timestamp"))
+            ts = _parse_epoch(raw_ts)
             if ts is not None and end_ts <= ts <= fb_hi:
-                pack["feedback_after"].append({"ts": f.get("ts"),
+                pack["feedback_after"].append({"ts": raw_ts,
                                                "note": f.get("note", "")})
     return pack
 

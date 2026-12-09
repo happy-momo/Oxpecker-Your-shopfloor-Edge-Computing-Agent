@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from fastapi import Request
 from pydantic import BaseModel
 
@@ -247,8 +247,6 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
     a midnight threshold tweak is attributable.
     """
     import math
-    import json as _json
-    import time as _time
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
@@ -291,6 +289,21 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
         return fail("config file not found; threshold editing unavailable "
                     "(config loaded from memory or demo)")
 
+    # The read-modify-write below races device PUT / asset CRUD, which hold
+    # state.configuration_lock over the same file. Without this lock a
+    # concurrent PUT is silently overwritten by our stale snapshot (classic
+    # lost update), and two concurrent PATCHes shared one .json.tmp path and
+    # clobbered each other's replace. The whole transaction is lock-scoped.
+    async with state.configuration_lock:
+        return await _patch_thresholds_locked(
+            state, cfg_path, asset_id, key, vals, metric, metric_to_dict)
+
+
+async def _patch_thresholds_locked(state: Any, cfg_path: Path, asset_id: str,
+                                   key: str, vals: dict[str, float | None],
+                                   metric: Any, metric_to_dict) -> Any:
+    import json as _json
+    import time as _time
     started = _time.time()
     raw = _json.loads(cfg_path.read_text(encoding="utf-8"))
     assets = raw.get("assets", [])

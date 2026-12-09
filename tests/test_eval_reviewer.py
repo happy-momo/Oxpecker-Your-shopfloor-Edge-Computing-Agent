@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from oxpecker.config.model import AssetSpec, MetricSpec, ModelRole
 from oxpecker.core.asset_store import AssetStore
@@ -199,3 +199,30 @@ def test_review_unparseable_output_is_unknown() -> None:
     gw = StubGateway(content="the answer looks fine to me")
     v = asyncio.run(review("q", "a", {}, gw))
     assert v.verdict == "unknown" and "unparseable" in v.reason
+
+
+def test_gt_pack_feedback_via_append_feedback(tmp_path) -> None:
+    """Regression (v0.8.7): append_feedback writes "timestamp", but the pack
+    read only "ts" — so in production the feedback ground truth was ALWAYS
+    empty and only hand-seeded {"ts": ...} test rows were ever counted."""
+    store = AssetStore(tmp_path / "ws")
+    # production write path: timestamp key, recorded AFTER the window end
+    store.append_feedback("pump1", "confirmed the over-band, replaced the seal")
+    snap = _snap()
+    # window_end ~1h ago so feedback written "now" lands inside the 24h
+    # feedback_after window (a fixed past date would exclude fresh rows)
+    snap["window_end"] = (datetime.now(timezone.utc)
+                          - timedelta(hours=1)).isoformat(timespec="seconds")
+    pack = ground_truth_pack(_asset(), snap, store)
+    assert len(pack["feedback_after"]) == 1
+    assert "seal" in pack["feedback_after"][0]["note"]
+    # legacy "ts"-keyed rows keep working
+    store.append_feedback("pump1", "legacy")  # writes timestamp key
+    import json as _json
+    p = store.feedback_path("pump1")
+    rows = [_json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    rows[-1]["ts"] = rows[-1].pop("timestamp")
+    p.write_text("\n".join(_json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+                 encoding="utf-8")
+    pack2 = ground_truth_pack(_asset(), snap, store)
+    assert len(pack2["feedback_after"]) == 2

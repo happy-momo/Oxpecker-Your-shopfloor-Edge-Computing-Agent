@@ -9,8 +9,7 @@ import json
 import math
 import os
 import re
-import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlparse
@@ -30,6 +29,12 @@ from .schemas import asset_to_dict, fail, is_secret_name, ok, source_to_dict
 router = APIRouter(prefix="/api", tags=["configuration"])
 _ASSET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _METRIC_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+# kinds the asset form may enable today (REST needs credentials, simulator is
+# demo-only; others are not wired yet — validated in _validate_asset below)
+_ENABLED_SOURCE_KINDS: tuple[SourceKind, ...] = (
+    SourceKind.SIMULATOR, SourceKind.REST, SourceKind.MQTT,
+    SourceKind.OPCUA, SourceKind.MODBUS,
+)
 _ALLOWED_HEADERS = {"authorization", "x-api-key"}
 
 
@@ -193,11 +198,9 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
             raise ValueError(f"指标 {metric.key} 的严重区间与警告区间重叠")
 
     source = body.source
-    if source.kind not in (
-        SourceKind.SIMULATOR, SourceKind.REST, SourceKind.MQTT,
-        SourceKind.OPCUA, SourceKind.MODBUS,
-    ):
-        raise ValueError(f"{source.kind.value} 尚未接入，当前不能启用")
+    source_kind = source.kind
+    if source_kind not in _ENABLED_SOURCE_KINDS:
+        raise ValueError(f"{source_kind.value} 尚未接入，当前不能启用")
     if source.credential_id and not _ASSET_ID.fullmatch(source.credential_id):
         raise ValueError("凭据标识格式无效")
     if source.kind == SourceKind.REST:
@@ -537,7 +540,7 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
     preview_samples: list[dict[str, Any]] = []
     latest_timestamp: datetime | None = None
     metric_sample_counts = {metric.key: 0 for metric in asset.metrics}
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         realtime_source = spec.kind in (
             SourceKind.MQTT, SourceKind.OPCUA, SourceKind.MODBUS,
@@ -548,16 +551,16 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
         )
         for index in range(run_count):
             if realtime_source:
-                samples = []
+                samples: list = []
                 while not samples:
-                    end = datetime.now(timezone.utc) + timedelta(seconds=1)
+                    end = datetime.now(UTC) + timedelta(seconds=1)
                     start = end - timedelta(seconds=body.window_s)
                     try:
                         samples = await asyncio.wait_for(
                             src.pull(start, end),
                             timeout=min(float(spec.params.get("timeout_s", 10)), 30),
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         issues.append("等待实时数据超时")
                         checks.append({"run": index + 1, "ok": False, "error": "等待消息超时"})
                         break
@@ -607,7 +610,7 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                         src.pull(start, end),
                         timeout=min(float(spec.params.get("timeout_s", 10)), 30),
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     issues.append(f"第 {index + 1} 次采集超时")
                     checks.append({"run": index + 1, "ok": False, "error": "请求超时"})
                     continue
@@ -640,8 +643,8 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                 try:
                     parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
                     if parsed.tzinfo is None:
-                        parsed = parsed.replace(tzinfo=timezone.utc)
-                    parsed_times.append(parsed.astimezone(timezone.utc))
+                        parsed = parsed.replace(tzinfo=UTC)
+                    parsed_times.append(parsed.astimezone(UTC))
                 except (TypeError, ValueError):
                     run_issues.append("时间戳缺失或格式无效")
                     continue
@@ -692,7 +695,7 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
     finally:
         await src.aclose()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if latest_timestamp is not None:
         age_s = (now - latest_timestamp).total_seconds()
         if age_s > state.config.data_freshness_s:

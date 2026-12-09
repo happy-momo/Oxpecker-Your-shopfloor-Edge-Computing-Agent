@@ -11,7 +11,7 @@ import abc
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 
 from loguru import logger
@@ -173,12 +173,12 @@ class PollingSource(DataSource):
         self._ensure_loop()
         try:
             await asyncio.wait_for(self._connected.wait(), timeout=self._timeout_s)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise TimeoutError(
                 f"{self._poll_kind} server connection timed out") from exc
 
-        start = window_start.astimezone(timezone.utc)
-        end = window_end.astimezone(timezone.utc)
+        start = window_start.astimezone(UTC)
+        end = window_end.astimezone(UTC)
         selected: list[tuple[datetime, Sample]] = []
         retained: deque[tuple[datetime, Sample]] = deque(
             maxlen=_MAX_BUFFERED_SAMPLES)

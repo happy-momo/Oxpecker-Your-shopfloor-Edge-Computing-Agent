@@ -12,7 +12,7 @@ the asset's historical knowledge so the learn loop can reference it.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +101,7 @@ class ReportGenerator:
 
         badge_md = render_frontmatter(build_badge(snapshot))
         prompt = _REPORT_PROMPT.format(
-            date_text=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
+            date_text=datetime.now(UTC).strftime("%Y-%m-%d %H:%M"),
             badge=badge_md,
         )
         session_key = asset_session(asset.asset_id, "report")
@@ -137,16 +137,16 @@ class ReportGenerator:
         if mode == "strict" and not verification.ok:
             return None
 
-        day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        day = day or datetime.now(UTC).strftime("%Y-%m-%d")
         out = self.store.reports_dir(asset.asset_id) / day
         out.mkdir(parents=True, exist_ok=True)
 
         # P3: the badge is written directly (deterministic), not left to the model.
         meta = build_badge(snapshot, provider=provider, degraded=degraded,
-                           generated_at=generated_at or datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                           generated_at=generated_at or datetime.now(UTC).isoformat(timespec="seconds"))
         front = render_frontmatter(meta)
         md = (
-            f"<!-- asset: {asset.asset_id} | generated: {datetime.now(timezone.utc).isoformat(timespec='seconds')} | provider: {provider} | degraded: {degraded} -->\n"
+            f"<!-- asset: {asset.asset_id} | generated: {datetime.now(UTC).isoformat(timespec='seconds')} | provider: {provider} | degraded: {degraded} -->\n"
             f"{front}"
             f"{'--- end data-scope ---'}\n\n"
             f"{report_md}\n"
@@ -165,7 +165,7 @@ class ReportGenerator:
         # report's takeaway instead of a permanent "(no previous report)".
         snapshot_doc = {
             "asset_id": asset.asset_id,
-            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "provider": provider,
             "degraded": degraded,
             "source": source,

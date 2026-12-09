@@ -53,7 +53,44 @@ def asset_from_dict(d: dict[str, Any]) -> AssetSpec:
     )
 
 
-def load_config(path: str | Path) -> AdviserConfig:
+# keys load_config consumes at the top level (defaults/providers/assets/
+# sources are consumed separately and not listed here)
+_KNOWN_TOP_KEYS = frozenset({
+    "workspace", "defaults", "providers", "assets", "sources",
+    "monitor_interval_s", "window_assembly", "deep_report_cron",
+    "learn_cron", "eval_cron", "eval_cases_per_asset",
+    "eval_reviewer_role", "max_concurrent_jobs", "max_shard_size",
+    "provider_breaker_threshold", "provider_breaker_cooldown_s",
+    "llm_max_concurrent", "history_top_k", "history_max_chars",
+    "data_freshness_s", "coverage_threshold", "coverage_full_tol",
+    "max_empty_windows", "analysis_regime", "read_gate",
+    "report_number_check", "learn_gate", "learn_validation",
+    "learn_evidence_snapshots", "learn_snapshot_limit",
+    "learn_validate_max_untraceable", "learn_validate_max_untraceable_ratio",
+    "learn_validate_max_section_deletion", "learn_validate_max_growth",
+    "learn_trace_tol_abs", "learn_trace_tol_rel",
+    "memory_index", "memory_conflict_policy", "memory_decay_s",
+    "runlog_enabled", "max_snapshots", "max_runlog_rows",
+    "hmi_pin", "trusted_hosts", "hmi_host", "hmi_port", "demo",
+})
+
+
+def _warn_unknown_keys(raw: dict[str, Any], path: Path) -> None:
+    """Warn (not fail) about top-level keys load_config will never read.
+
+    A typo like "read_gte: strict" previously fell through every raw.get to
+    the default — the protective gate silently disabled with zero signal.
+    Strict validation of VALUES already exists (enum fields raise); this only
+    catches KEYS that do not match anything, which is always a mistake.
+    """
+    unknown = sorted(set(raw) - _KNOWN_TOP_KEYS)
+    if unknown:
+        import sys
+        print(f"[config] {path}: unknown top-level keys ignored: "
+              f"{', '.join(unknown)}", file=sys.stderr)
+
+
+def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsing
     """Load an Oxpecker config JSON into dataclasses."""
     p = Path(path)
     with open(p, encoding="utf-8") as f:
@@ -62,6 +99,8 @@ def load_config(path: str | Path) -> AdviserConfig:
     raw.setdefault("defaults", {})
     raw["defaults"] = dict(raw["defaults"])
     raw["defaults"].setdefault("_source_file", str(p.resolve()))
+
+    _warn_unknown_keys(raw, p)
 
     providers: dict[str, ProviderSpec] = {}
     for role, spec in (raw.get("providers") or {}).items():

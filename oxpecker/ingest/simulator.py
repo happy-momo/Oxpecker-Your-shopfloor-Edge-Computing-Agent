@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import datetime, timedelta, UTC
 
-import numpy as np
 
 from ..config.model import SourceKind, SourceSpec
 from .base import DataSource, Sample
@@ -34,7 +32,7 @@ class SimulatorSource(DataSource):
         # hours of "already commissioned runtime" to advance the regime clock; lets
         # a demo window immediately exercise degrade/shift behavior.
         self.uptime_h = float(p.get("uptime_h", 0.0))
-        self._t0 = datetime.now(timezone.utc) - timedelta(hours=8) - timedelta(hours=self.uptime_h)
+        self._t0 = datetime.now(UTC) - timedelta(hours=8) - timedelta(hours=self.uptime_h)
         self._state: dict[str, float] = {}
         # per-source RNG seed so parallel demo assets don't share one noise stream
         self._rng = random.Random(int(p.get("seed", 42)))
@@ -73,7 +71,7 @@ class SimulatorSource(DataSource):
         first_index = int(math.ceil(window_start.timestamp() / dt))
         t = first_index * dt
         for _ in range(n):
-            ts = datetime.fromtimestamp(t, tz=timezone.utc)
+            ts = datetime.fromtimestamp(t, tz=UTC)
             elapsed_s = t - self._t0.timestamp()
             elapsed_h = elapsed_s / 3600.0
             sample = self._gen_sample(elapsed_h, t)

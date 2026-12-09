@@ -19,20 +19,17 @@ validated, and discarded before any network activity.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import json
 import math
-import re
 import ssl as _ssl
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 from urllib.parse import urlparse
 
 from pymodbus.client import AsyncModbusTcpClient
 
 from ..config.model import SourceKind, SourceSpec
-from .base import DataSource
 
 DEFAULT_MAX_POINTS = 500
 HARD_MAX_POINTS = 5000
@@ -137,7 +134,6 @@ async def connect_opcua_client(url: str, params: dict[str, Any],
     """Build a configured asyncua ``Client`` (shared by scan + OpcUaSource)."""
     from asyncua import Client
     from asyncua.crypto.security_policies import SecurityPolicyBasic256Sha256
-    from asyncua.ua.uaerrors import UaStringParsingError
     from asyncua import ua
 
     client = Client(url, timeout=timeout_s)
@@ -377,7 +373,7 @@ async def scan_modbus(url: str, unit_id: int,
             if is_coil_area:
                 distinct = set(bool(b) for b in bits[:count])
             else:
-                distinct = set(values[:count])
+                distinct = set(values[:count])  # type: ignore[arg-type]
             if len(distinct) <= 1:
                 # constant range: dead band — no live signal evidence
                 continue
@@ -491,14 +487,14 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
                 "msg_count": 1,
                 "value_type": value_type,
                 "value": preview,
-                "last_ts": datetime.now(timezone.utc).isoformat(),
+                "last_ts": datetime.now(UTC).isoformat(),
             }
         else:
             entry["msg_count"] += 1
             value_type, preview = _mqtt_payload_profile(payload)
             entry["value"] = preview
             entry["value_type"] = value_type
-            entry["last_ts"] = datetime.now(timezone.utc).isoformat()
+            entry["last_ts"] = datetime.now(UTC).isoformat()
 
     try:
         async with aiomqtt.Client(
@@ -540,7 +536,7 @@ async def _mqtt_observe(client: Any, on_message: Any, observe_s: float):
             break
         try:
             message = await asyncio.wait_for(client.messages.__anext__(), timeout=timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             break
         except StopAsyncIteration:
             break
