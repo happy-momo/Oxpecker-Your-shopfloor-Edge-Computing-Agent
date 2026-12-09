@@ -1,13 +1,47 @@
 # Oxpecker 部署指南
 
-两种部署形态，按现场条件选择：
+## 0. 一键部署
+
+```bash
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+bash deploy/install.sh
+```
+
+脚本自动探测部署形态（有 Docker → Compose；无 → systemd 裸机），一步完成：
+生成 `config.json`（Simulator 演示数据源，跑起来就能看到完整分析流）、
+生成随机 `hmi_pin` 与凭据加密密钥、构建/安装并启动服务、健康检查、
+打印访问地址与 PIN。
+
+```bash
+bash deploy/install.sh --docker    # 强制 Docker/Compose 路径
+bash deploy/install.sh --systemd   # 强制裸机 systemd 路径
+bash deploy/install.sh --demo      # 不生成 PIN（须 loopback 或反代之后）
+bash deploy/install.sh --port 8080
+```
+
+产物不版本化：`deploy/config.json`（含 PIN）、`deploy/.env`（含
+`OXPECKER_CREDENTIAL_KEY`）、`deploy/data/`（运行时工作区）均在
+`.gitignore` 中，重复执行脚本不会覆盖已有配置。
+
+接真实设备：改 `deploy/config.json` 的 `sources` 段（或用 HMI 的
+配置编辑器在线改），然后 `docker compose restart` / `systemctl restart oxpecker`。
+
+---
+
+以下为手工部署路径（一键脚本失败时按此排查，或需要定制时参考）。
+
+## 1. 手工部署：准备配置
 
 | 形态 | 适用 | 入口 |
 |---|---|---|
 | Docker / Compose | 有容器运行时的工控机/网关 | [`docker-compose.yml`](docker-compose.yml) |
 | systemd 裸机 | 无 Docker 的老工控机（常见） | [`oxpecker.service`](oxpecker.service) |
 
-## 1. 准备配置
+```bash
+cp ../config.sample.json config.json
+# 编辑：assets / metrics / sources / providers（在线模型或离线 Ollama）
+```
 
 ```bash
 cp ../config.sample.json config.json

@@ -19,7 +19,7 @@ services:
     container_name: oxpecker
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${OXPECKER_PORT:-8000}:8000"
     volumes:
       - ./config.json:/app/config.json
       - ./data:/data

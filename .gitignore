@@ -53,3 +53,11 @@ backend_local.log
 
 # ad-hoc no-reload runner (Windows uvicorn --reload spawn workaround)
 _run_no_reload.py
+
+# deploy/install.sh artifacts — generated per-host, never versioned:
+# config.json carries the generated hmi_pin, .env carries the Fernet
+# OXPECKER_CREDENTIAL_KEY, data/ is the runtime workspace.
+deploy/config.json
+deploy/.env
+deploy/data/
+deploy/*.bak

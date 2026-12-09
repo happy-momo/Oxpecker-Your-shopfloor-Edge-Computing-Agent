@@ -52,8 +52,11 @@ ENV OXPECKER_HMI_DIST=/app/hmi/dist
 
 # Default workspace INSIDE the container; mount a volume here (or point
 # --workspace elsewhere) so snapshots/reports/knowledge survive restarts.
-RUN mkdir -p /data && useradd --system --uid 10001 --no-create-home oxpecker \
-    && chown oxpecker:oxpecker /data
+# /app/sessions: nanobot's SessionManager creates its session tree under the
+# process CWD — pre-create it owned by the runtime user or a non-root boot
+# dies with PermissionError: /app/sessions.
+RUN mkdir -p /data /app/sessions && useradd --system --uid 10001 --no-create-home oxpecker \
+    && chown oxpecker:oxpecker /data /app/sessions
 USER oxpecker
 ENV OXPECKER_WORKSPACE=/data
 
