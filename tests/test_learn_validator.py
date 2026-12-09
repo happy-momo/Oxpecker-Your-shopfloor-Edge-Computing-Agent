@@ -195,3 +195,46 @@ def test_evidence_pack_tracks_sources() -> None:
     assert "conclusion" in pack.sources
     assert 55.0 in pack.allowed
     assert evidence_values_from_snapshot(_snapshot())[0] in pack.allowed or pack.allowed
+
+
+# --------------------------------------------------------------------------- #
+# R7 (v0.8.7) no_evidence_numbers — number-free fabrication burst
+# --------------------------------------------------------------------------- #
+def test_number_free_fabrication_rejected() -> None:
+    """A confident hallucination writing NO numbers passes R6 by construction
+    ("nothing untraceable") — the burst-level check rejects a write whose
+    NEW sections cite zero evidence numbers."""
+    new = _md(("运行展望", "- 设备运行稳定，预计下月可能出现故障，需要持续观察。"))
+    r = validate_memory(new, old_md=OLD_MEMORY, pack=_pack(),
+                        tol_abs=0.5, tol_rel=0.05,
+                        max_untraceable=3, max_untraceable_ratio=0.15,
+                        max_section_deletion=0.34, max_growth=3.0)
+    assert r.ok is False
+    assert any(i.code == "no_evidence_numbers" for i in r.issues)
+
+
+def test_qualitative_sections_allowed_alongside_evidence() -> None:
+    """Qualitative sections are legitimate — a write that ALSO anchors one
+    new section in evidence numbers passes (per-section policing was too
+    strict and rejected honest rewrites)."""
+    new = _md(
+        ("运行洞察", "- 轴承温度均值 62.1 度，最大 64.0 度。"),
+        ("阈值校准", "- 当前报警阈值基本匹配实际波动。"),
+        ("维护动作", "- 检查周期调整为每 58 个采样窗口一次。"),
+        ("运行展望", "- 设备运行稳定，需要持续观察。"),
+    )
+    r = validate_memory(new, old_md=OLD_MEMORY, pack=_pack(),
+                        tol_abs=0.5, tol_rel=0.05,
+                        max_untraceable=3, max_untraceable_ratio=0.15,
+                        max_section_deletion=0.34, max_growth=3.0)
+    assert r.ok, r.issues
+
+
+def test_carried_over_sections_not_policed_by_r7() -> None:
+    """Sections already in old memory keep old behavior — R7 only judges what
+    this pass NEWLY adds (a pure carry-forward rewrite must still pass)."""
+    r = validate_memory(OLD_MEMORY, old_md=OLD_MEMORY, pack=_pack(),
+                        tol_abs=0.5, tol_rel=0.05,
+                        max_untraceable=3, max_untraceable_ratio=0.15,
+                        max_section_deletion=0.0, max_growth=3.0)
+    assert r.ok, r.issues

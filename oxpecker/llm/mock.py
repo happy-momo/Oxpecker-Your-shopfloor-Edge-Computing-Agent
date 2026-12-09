@@ -126,7 +126,7 @@ class MockGateway:
 
         provider = "mock-offline" if role in (ModelRole.ROUTINE, ModelRole.OFFLINE) \
             else "mock-online"
-        parsed: Any = None
+        parsed = None
         if parse_json:
             content = json.dumps({
                 "mock": True,

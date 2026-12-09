@@ -28,10 +28,9 @@ import logging
 import math
 import re
 import sqlite3
-import time
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
@@ -260,7 +259,7 @@ def _extract_numeric_claims(text: str) -> list[tuple[str, float]]:
 def _numeric_conflict(old: list[tuple[str, float]], new: list[tuple[str, float]]) -> bool:
     """Two claims conflict when they both assert a value for the same axis and it
     moved by more than a deterministic tolerance."""
-    for a, b in zip(old, new):
+    for a, b in zip(old, new, strict=False):
         if a[0] != b[0]:
             continue
         tol = max(1.0, 0.1 * abs(a[1]))
@@ -348,7 +347,7 @@ class MemoryConflictLedger:
                 "id": _claim_id(sec.title),
                 "heading": sec.title,
                 "text": text,
-                "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
                 "source_window": source_window,
                 "status": "active",
                 "evidence_values": sorted(evidence) if evidence else [],
@@ -392,7 +391,7 @@ class MemoryConflictLedger:
                     "heading": claim.get("heading", ""),
                     "old": prev.get("text", ""),
                     "new": claim.get("text", ""),
-                    "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
                     "status": "contested" if contested else "superseded",
                 })
             active[key] = claim
@@ -482,6 +481,7 @@ class MemoryService:
         content: str,
         *,
         evidence_values: set[float] | frozenset[float] | None = None,
+        ledger_text: str | None = None,
     ) -> None:
         # route through nanobot so MEMORY.md is git-versioned
         self._nb.write_memory(content)
@@ -491,14 +491,34 @@ class MemoryService:
         except OSError:
             pass
         if self._conflict_policy != "off":
+            # ledger_text lets the caller record the UNSTAMPED knowledge text —
+            # stamps like "[confidence: low]" are reader-facing caveats, not
+            # claims; bookkeeping them would pollute the claims ledger.
             self._ledger.record_claims(
-                content,
+                ledger_text if ledger_text is not None else content,
                 evidence_values=evidence_values,
                 policy=self._conflict_policy,
             )
 
     def _memory_path(self) -> Path:
         return self.asset_dir / "memory" / "MEMORY.md"
+
+    def excluded_headings(self) -> set[str]:
+        """Section titles the conflict policy excludes from retrieval.
+
+        Latest ledger row per heading wins (file order): contested/superseded
+        topics are excluded, stale ones are kept but labeled by retrieve().
+        Shared by the indexed retrieval path and the legacy naive path so the
+        ledger's verdicts are enforced everywhere, not only when the index is
+        enabled.
+        """
+        if self._conflict_policy == "off":
+            return set()
+        latest: dict[str, str] = {}
+        for c in self._ledger._read(self._ledger.claims_path):
+            latest[str(c.get("heading", ""))] = str(c.get("status", "active"))
+        return {h for h, status in latest.items()
+                if status in ("contested", "superseded")}
 
     def retrieve(self, query: str = "", top_k: int = 6, max_chars: int = 2400) -> list[str]:
         """Retrieve knowledge sections for a query.
@@ -543,8 +563,8 @@ class MemoryService:
                     # normalize to aware UTC before subtracting or this raises
                     # TypeError and takes down retrieve() for every query.
                     if created.tzinfo is None:
-                        created = created.replace(tzinfo=timezone.utc)
-                    age = (datetime.now(timezone.utc) - created).total_seconds()
+                        created = created.replace(tzinfo=UTC)
+                    age = (datetime.now(UTC) - created).total_seconds()
                 except (ValueError, TypeError):
                     pass
                 if status == "stale" or (self._decay_s and age > self._decay_s):

@@ -11,7 +11,6 @@ cannot steer the model's behavior, only inform it.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 from nanobot import RequestContext, RuntimeContextBlock
 
@@ -36,6 +35,18 @@ def _block(source: str, text: str) -> RuntimeContextBlock:
             "[/Runtime Context]"
         ),
     )
+
+
+def _block_heading(block: str) -> str:
+    """The section title of a naive-retrieval memory block.
+
+    Legacy retrieval splits on "\\n## " — the separator is consumed, so a
+    block's first line is the bare title (the claims ledger's heading form,
+    which split_sections also produces bare for the same reason). Handles a
+    stray "## " prefix defensively.
+    """
+    first = block.split("\n", 1)[0].strip()
+    return first[3:].strip() if first.startswith("## ") else first
 
 
 class ContextBuilder:
@@ -75,28 +86,49 @@ class ContextBuilder:
     # -- retrieval: pull the most relevant knowledge from the asset's MEMORY.md --
     def retrieve_knowledge(self, asset_id: str, query: str = "") -> list[str]:
         # N6: when the keyword/fts index is enabled, retrieve by query relevance;
-        # otherwise keep the legacy naive "most recent" retrieval byte-for-byte.
+        # otherwise keep the legacy naive "most recent" retrieval.
+        # v0.8.7: conflict EXCLUSION is no longer index-gated — with
+        # memory_conflict_policy != "off" the claims ledger records
+        # contested/superseded topics, and injecting them from the legacy path
+        # while the indexed path excludes them made the ledger decorative
+        # (recorded but never enforced) for the default configuration.
         if self.config.memory_index in ("keywords", "fts"):
             svc = self.memory_service(asset_id)
             if svc is None:
                 return []
             return svc.retrieve(query=query, top_k=self.config.history_top_k,
                                 max_chars=self.config.history_max_chars)
-        # ---- legacy naive retrieval (unchanged) ----
+        # ---- legacy naive retrieval + ledger exclusion ----
         mem = self.store.read_memory_md(asset_id)
         if not mem:
             return []
+        excluded = self._excluded_headings(asset_id)
         blocks = [b.strip() for b in mem.split("\n## ") if b.strip()]
         # sort by implicit recency (assumes MEMORY.md appends newest) and top-k
-        blocks = blocks[-self.config.history_top_k:]
+        blocks = blocks[-self.config.history_top_k * 2:]
         out: list[str] = []
         chars = 0
         for b in reversed(blocks):
+            if excluded and _block_heading(b) in excluded:
+                continue  # contested/superseded claim: recorded, now enforced
             if chars + len(b) > self.config.history_max_chars:
                 break
             out.append(b)
             chars += len(b)
         return out
+
+    def _excluded_headings(self, asset_id: str) -> set[str]:
+        """Headings the conflict policy says must NOT reach the model.
+
+        Mirrors MemoryService.retrieve's ledger logic (latest row per heading
+        wins; contested/superseded excluded) for the legacy retrieval path.
+        """
+        if self.config.memory_conflict_policy == "off":
+            return set()
+        svc = self.memory_service(asset_id)
+        if svc is None:
+            return set()
+        return svc.excluded_headings()
 
     def prev_report_conclusion(self, asset_id: str) -> str:
         snapshot_files = sorted(
@@ -113,13 +145,11 @@ class ContextBuilder:
             conclusion = str(doc.get("conclusion", "")).strip()
             if conclusion:
                 return conclusion[:1000]
-        p: Path | None = None
-        files = sorted(self.store.reports_dir(asset_id).glob("*/report.md"))
-        if files:
-            p = files[-1]
-        if p is None or not p.exists():
+        report_files = sorted(self.store.reports_dir(asset_id).glob("*/report.md"))
+        report_path = report_files[-1] if report_files else None
+        if report_path is None or not report_path.exists():
             return ""
-        txt = p.read_text(encoding="utf-8")
+        txt = report_path.read_text(encoding="utf-8")
         # crude: last paragraph after '## Conclusion' if present
         if "## Conclusion" in txt:
             return txt.split("## Conclusion", 1)[1].split("\n## ")[0].strip()[:1000]

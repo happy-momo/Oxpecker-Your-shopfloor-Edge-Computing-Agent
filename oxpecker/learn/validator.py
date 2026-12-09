@@ -199,4 +199,30 @@ def validate_memory(
             "untraceable_number",
             f"{len(untraceable)}/{total} numbers not in evidence: {shown}"))
 
+    # R7 (v0.8.7) no_evidence_numbers — number-free fabrication. R6 can only
+    # reject numbers that were never shown; a confident hallucination that
+    # writes NO numbers at all ("运行稳定，预计下月出现故障") passes every
+    # check above and, once persisted, is injected into every QA/report
+    # context as if it were learned knowledge. The learn prompt's own
+    # contract says entries are evidence-grounded, so when the model adds
+    # NEW sections (not carried over from old memory) and NONE of them cites
+    # a traceable evidence number, the whole write is a structure-legal
+    # fabrication burst → rejected. Sections are not policed individually:
+    # qualitative sections ("阈值校准基本匹配实际波动") are legitimate, they
+    # just cannot be the ONLY thing a pass contributes.
+    old_keys = {_claim_key(s.title) for s in _claim_sections(old_md)} \
+        if old_md.strip() else set()
+    new_sections = [s for s in sections
+                    if _claim_key(s.title) not in old_keys]
+    if new_sections:
+        anchored = any(
+            matches(v, pack.allowed, tol_abs=tol_abs, tol_rel=tol_rel)
+            for s in new_sections for v in extract_numbers(s.body)
+        )
+        if not anchored:
+            titles = ", ".join(s.title for s in new_sections[:3])
+            issues.append(ValidationIssue(
+                "no_evidence_numbers",
+                f"new sections cite no evidence number: {titles}"))
+
     return ValidationResult(not issues, issues)

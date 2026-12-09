@@ -257,3 +257,26 @@ def test_feedback_rows_without_timestamp_always_included(tmp_path: Path) -> None
     learner = Learner(cfg, store, gw)
     _learn(learner, make_asset())
     assert "夜间异响" in gw.prompts[0]
+
+
+# --------------------------------------------------------------------------- #
+# v0.8.7: feedback is evidence-block material, not a top-level prompt slot
+# --------------------------------------------------------------------------- #
+def test_feedback_not_a_standalone_prompt_section(tmp_path: Path) -> None:
+    """Operator feedback enters the prompt ONLY via the evidence block (where
+    its numbers are in the validator's allowed set). A top-level "Recent
+    operator feedback" section was a separate injection point that made the
+    feedback text look like system instructions — an injection surface the
+    evidence pack already covers."""
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=3)
+    _add_feedback(store, "维修后温度降到 55 度", "2026-11-21T10:00:00+00:00")
+    cfg = make_config(tmp_path)
+    gw = CaptureGateway(content=_GOOD_MEMORY)
+    learner = Learner(cfg, store, gw)
+    _learn(learner, make_asset())
+    prompt = gw.prompts[0]
+    assert "## Recent operator feedback" not in prompt   # no standalone slot
+    assert "操作员记录" in prompt                        # via evidence block
+    assert "55 度" in prompt                             # content still there

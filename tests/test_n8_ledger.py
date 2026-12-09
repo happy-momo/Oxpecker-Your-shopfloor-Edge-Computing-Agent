@@ -148,3 +148,58 @@ def test_legacy_bloated_ledger_compacts_on_first_write(tmp_path: Path) -> None:
     statuses = sorted(c["status"] for c in claims if c["heading"] == "阈值")
     assert statuses == ["active", "superseded"]
     assert len(_rows(ledger.conflicts_path)) == 1
+
+
+# --------------------------------------------------------------------------- #
+# v0.8.7 knowledge-base anti-corruption
+# --------------------------------------------------------------------------- #
+def test_confidence_prefix_not_recorded_as_claim(tmp_path: Path) -> None:
+    """The [confidence: low] stamp is a reader-facing caveat, not knowledge:
+    the claims ledger must record the unstamped text (ledger_text=), or the
+    prefix line pollutes claim bookkeeping every soft-gated write."""
+    svc = MemoryService(make_asset(), tmp_path, index="off",
+                        conflict_policy="flag")
+    stamped = "[confidence: low]\n# K\n## 运行洞察\n温度均值 62 度。\n"
+    svc.write(stamped, ledger_text="# K\n## 运行洞察\n温度均值 62 度。\n")
+    claims = _rows(svc._ledger.claims_path)
+    assert not any("confidence" in str(c.get("text", "")) for c in claims)
+    assert any(c.get("heading") == "运行洞察" for c in claims)
+    # default (no ledger_text) still records what it is given — callers
+    # opt into stripping, the service does not guess
+    svc2 = MemoryService(make_asset(), tmp_path / "w2", index="off",
+                         conflict_policy="flag")
+    svc2.write(stamped)
+    assert any("confidence" in str(c.get("text", ""))
+               for c in _rows(svc2._ledger.claims_path))
+
+
+def test_legacy_retrieval_excludes_contested_topics(tmp_path: Path) -> None:
+    """conflict exclusion must be enforced on the memory_index=off path too —
+    pre-fix the ledger recorded contested/superseded topics but the legacy
+    naive retrieval injected them anyway (ledger decorative for the default
+    configuration)."""
+    from oxpecker.core.memory_service import MemoryService as MS
+    svc = MS(make_asset(), tmp_path, index="off", conflict_policy="conservative")
+    svc.write("# K\n## 轴承寿命\n- 额定寿命 20000 小时。\n")
+    # a later, uncorroborated contradicting claim → contested
+    svc.write("# K\n## 轴承寿命\n- 额定寿命 8000 小时。\n",
+              evidence_values=set())
+    assert "轴承寿命" in svc.excluded_headings()
+    # legacy naive retrieval: the contested block is dropped, not injected
+    from oxpecker.llm.context import ContextBuilder
+    from oxpecker.config.model import AdviserConfig
+    cfg = AdviserConfig(workspace=tmp_path, assets=[make_asset()],
+                        memory_index="off",
+                        memory_conflict_policy="conservative",
+                        history_top_k=6, history_max_chars=2400)
+    builder = ContextBuilder(cfg, _FakeStore(mem="# K\n## 轴承寿命\n- 额定寿命 8000 小时。\n"))
+    got = builder.retrieve_knowledge("pump1", query="轴承")
+    assert not any("轴承" in b for b in got)
+
+
+class _FakeStore:
+    def __init__(self, mem: str):
+        self._mem = mem
+
+    def read_memory_md(self, asset_id: str) -> str:
+        return self._mem
