@@ -120,3 +120,71 @@ def test_cli_build_reuses_one_supervisor(tmp_path: Path) -> None:
     c = cli._build(_cfg_file(tmp_path))
     assert c.supervisor is cli._supervisor(c)
     assert c.supervisor.eval_engine is c.eval_engine
+
+
+# --------------------------------------------------------------------- #
+# P0-3: no-PIN write protection must know the bind address
+# --------------------------------------------------------------------- #
+def _write_cfg_file(tmp: Path, *, hmi_host: str | None) -> Path:
+    cfg = {
+        "workspace": str(tmp / "ws"),
+        "assets": [{
+            "asset_id": "pump1", "name": "p", "window_s": 60,
+            "sample_freq_s": 1.0,
+            "metrics": [{"key": "temp", "unit": "degC", "norm_max": 68,
+                         "persist": 5}],
+        }],
+        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+    }
+    if hmi_host is not None:
+        cfg["hmi_host"] = hmi_host
+    p = tmp / "config.json"
+    p.write_text(json.dumps(cfg), encoding="utf-8")
+    return p
+
+
+def _no_pin_client(tmp_path: Path, *, hmi_host: str | None, demo: bool = False):
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+    cfg = _write_cfg_file(tmp_path, hmi_host=hmi_host)
+    if demo:
+        d = json.loads(cfg.read_text(encoding="utf-8"))
+        d["demo"] = True
+        cfg.write_text(json.dumps(d), encoding="utf-8")
+    return TestClient(create_app(cfg))
+
+
+def test_no_pin_open_bind_refuses_remote_writes(tmp_path: Path) -> None:
+    # bind 0.0.0.0 + no PIN: loopback-origin writes are NOT trustworthy
+    # (a co-located reverse proxy presents exactly this face)
+    client = _no_pin_client(tmp_path, hmi_host="0.0.0.0")
+    r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
+    assert r.status_code == 403
+
+
+def test_no_pin_default_bind_is_open_bind(tmp_path: Path) -> None:
+    # hmi_host defaults to 0.0.0.0 — an explicit key is NOT required for
+    # the write guard to engage (configs that predate the field get the
+    # tightened policy too; demo configs keep their exemption).
+    client = _no_pin_client(tmp_path, hmi_host=None)
+    r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
+    assert r.status_code == 403
+
+
+def test_no_pin_loopback_bind_allows_local_writes(tmp_path: Path) -> None:
+    client = _no_pin_client(tmp_path, hmi_host="127.0.0.1")
+    r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
+    assert r.status_code == 200
+
+
+def test_demo_open_bind_keeps_local_write_exemption(tmp_path: Path) -> None:
+    client = _no_pin_client(tmp_path, hmi_host="0.0.0.0", demo=True)
+    r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
+    assert r.status_code == 200
+
+
+def test_allow_open_hmi_restores_writes(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OXPECKER_ALLOW_OPEN_HMI", "1")
+    client = _no_pin_client(tmp_path, hmi_host="0.0.0.0")
+    r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
+    assert r.status_code == 200

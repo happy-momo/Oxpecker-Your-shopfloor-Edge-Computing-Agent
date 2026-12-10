@@ -71,6 +71,7 @@ def _write_config(tmp: Path, *, warn_bands: bool = False, pin: str = "none") -> 
     }
     cfg = {
         "workspace": str(tmp / "ws"),
+        "hmi_host": "127.0.0.1",
         "hmi_pin": pin,
         "assets": [{"asset_id": "pump1", "name": "test pump", "window_s": 60,
                     "sample_freq_s": 1.0, "metrics": [metric]}],

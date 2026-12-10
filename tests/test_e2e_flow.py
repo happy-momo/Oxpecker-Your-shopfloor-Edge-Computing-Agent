@@ -40,6 +40,8 @@ from oxpecker.ingest import create_source  # noqa: E402
 def _config(tmp: Path, *, regime: str = "clean") -> dict:
     return {
         "workspace": str(tmp / "ws"),
+        # loopback bind: keeps the no-PIN loopback write exemption (0.8.8 P0-3)
+        "hmi_host": "127.0.0.1",
         "data_freshness_s": 300,
         "assets": [{
             "asset_id": "pump1", "name": "Feed Pump", "kind": "pump",

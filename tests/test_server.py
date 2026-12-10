@@ -46,6 +46,8 @@ def _write_config(tmp: Path, *, fresh_snapshot: bool, min_samples: int = 30) -> 
     """Write a minimal config into tmp and optionally seed a fresh snapshot."""
     cfg = {
         "workspace": str(tmp / "ws"),
+        # loopback bind: keeps the no-PIN loopback write exemption (0.8.8 P0-3)
+        "hmi_host": "127.0.0.1",
         "assets": [{
             "asset_id": "pump1",
             "name": "test pump",

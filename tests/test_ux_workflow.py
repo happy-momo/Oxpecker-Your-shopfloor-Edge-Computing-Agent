@@ -152,6 +152,9 @@ async def test_ack_many_per_subject(tmp_path: Path) -> None:
 def _write_config(tmp: Path) -> Path:
     cfg = {
         "workspace": str(tmp / "ws"),
+        # loopback bind: the no-PIN write guard (0.8.8 P0-3) exempts
+        # loopback callers only when the server is NOT network-exposed
+        "hmi_host": "127.0.0.1",
         "assets": [{"asset_id": "pump1", "name": "p", "window_s": 60,
                     "metrics": [{"key": "temp", "unit": "degC",
                                  "warn_max": 68, "crit_max": 73}]}],

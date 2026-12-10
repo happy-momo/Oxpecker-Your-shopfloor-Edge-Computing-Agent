@@ -295,13 +295,23 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                     status_code=403,
                 )
             # Scans and state-changing writes keep one narrow exemption:
-            # loopback callers (local CLI tooling, a co-located reverse proxy)
-            # already have host access; the guard targets unauthenticated
-            # remote peers. `test` client sends no real client host — treated
+            # loopback callers on a LOOPBACK-BOUND server (local CLI
+            # tooling). On a non-loopback bind a loopback source address
+            # proves nothing — a co-located reverse proxy presents exactly
+            # that face for remote callers, which is the topology the docs
+            # recommend, so no-PIN deployments behind a proxy MUST set
+            # hmi_pin. `test` client sends no real client host — treated
             # as loopback so the suite exercises the business logic.
+            bind_loopback = (state.config.hmi_host or "").lower() in {
+                "127.0.0.1", "localhost", "::1"}
+            allow_open = os.environ.get("OXPECKER_ALLOW_OPEN_HMI") == "1"
             client = request.client.host if request.client else "127.0.0.1"
             is_local = client in {"127.0.0.1", "::1", "testclient", "localhost"}
-            if is_local:
+            trusted_caller = (
+                allow_open
+                or (is_local and (bind_loopback or bool(state.config.demo)))
+            )
+            if trusted_caller:
                 return await call_next(request)
             if protected_scan:
                 return JSONResponse(
@@ -311,7 +321,8 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                 )
             return JSONResponse(
                 {"ok": False, "data": None,
-                 "error": "未启用 HMI PIN 时仅本机可执行写操作；启用 PIN 或使用反向代理"},
+                 "error": "未启用 HMI PIN 时写操作仅限 loopback 绑定的本机访问；"
+                          "反向代理等网络暴露拓扑必须设置 hmi_pin"},
                 status_code=403,
             )
 

@@ -30,6 +30,7 @@ def _client(tmp_path: Path, *, pin: str = "2468") -> tuple[TestClient, dict[str,
         "workspace": str(tmp_path / "workspace"),
         "assets": [],
         "sources": [],
+        "hmi_host": "127.0.0.1",
         "hmi_pin": pin,
         "data_freshness_s": 3600,
     }), encoding="utf-8")

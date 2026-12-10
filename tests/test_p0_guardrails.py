@@ -50,7 +50,8 @@ class _Stub:
 def _thresholds_config(tmp: Path) -> Path:
     metric = {"key": "temp", "unit": "degC", "norm_max": 68,
               "warn_max": 90, "crit_max": 95, "persist": 5, "min_samples": 30}
-    cfg = {"workspace": str(tmp / "ws"), "hmi_pin": "none",
+    cfg = {"workspace": str(tmp / "ws"), "hmi_host": "127.0.0.1",
+           "hmi_pin": "none",
            "assets": [{"asset_id": "pump1", "name": "p", "window_s": 60,
                        "sample_freq_s": 1.0, "metrics": [metric]}],
            "sources": [{"kind": "simulator", "asset_id": "pump1"}]}
