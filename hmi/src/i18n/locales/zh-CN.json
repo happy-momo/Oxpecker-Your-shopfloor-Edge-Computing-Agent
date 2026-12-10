@@ -1,6 +1,8 @@
 {
   "common": {
     "locale": "切换语言",
+    "notifications": "通知",
+    "explain": "说明：{title}",
     "retry": "重试",
     "loading": "加载中…",
     "confirm": "确认",

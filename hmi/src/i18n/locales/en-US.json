@@ -1,6 +1,8 @@
 {
   "common": {
     "locale": "Switch language",
+    "notifications": "Notifications",
+    "explain": "Explain: {title}",
     "retry": "Retry",
     "loading": "Loading…",
     "confirm": "Confirm",

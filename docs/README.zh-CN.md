@@ -154,7 +154,9 @@ Oxpecker 在边缘主机上按资产运行一个闭环：
 **服务与运维**
 
 - FastAPI 承载浏览器 HMI（REST + SSE）：设备总览、资产详情、可确认的告警
-  中心、审计日志、配置编辑——可设 PIN 保护，桌面/移动布局。
+  中心、审计日志、配置编辑——可设 PIN 保护，适配桌面和移动布局。
+- HMI 支持简体中文和英文切换；首次访问优先匹配受支持的浏览器语言，
+  操作员选择会保存在当前浏览器。
 - CLI 运维：一次性采集/巡检/报告/学习/问答/反馈命令，覆盖脚本化、现场联调
   与 CI 场景。
 - 深度报告、学习与回顾评估按 cron 调度——web 模式、无头 `oxpecker serve`
@@ -262,18 +264,37 @@ oxpecker web config.json --host 0.0.0.0 --port 8000
 资产详情、告警、工程问答、审计和设置页面。生产模式需要先构建 SPA。服务对
 网络开放前，必须配置非默认 `hmi_pin` 并在前置反向代理终止 TLS，详见
 [部署章节](#部署)。
+通过导航栏顶部的语言切换按钮选择 `zh-CN` 或 `en-US`；选择会保存在当前浏览器。
 
 ## 系统截图
 
-以下截图来自预置的离线演示工作区。设备数值和告警均为模拟数据，仅用于展示
-HMI 布局，不代表真实生产现场。
+截图于 2026-12-10 从预置的离线演示工作区采集，桌面视口为 1600 × 1000。
+数值、趋势和告警均为模拟数据；设备名称和描述来自演示配置。截图用于展示产品界面，
+不代表真实设备状态或生产部署。
+
+### 简体中文界面
 
 | **01 / 设备总览** | **02 / 告警中心** |
 |---|---|
-| <img src="screenshots/overview.png" alt="Oxpecker 演示模式设备总览" width="100%"> | <img src="screenshots/alerts.png" alt="Oxpecker 演示模式告警中心" width="100%"> |
+| <img src="screenshots/overview.zh-CN.png" alt="Oxpecker 演示模式中文设备总览" width="100%"> | <img src="screenshots/alerts.zh-CN.png" alt="Oxpecker 演示模式中文告警中心" width="100%"> |
 
-总览集中呈现设备状态、数据覆盖率、趋势与待处理事项；告警中心支持筛选和确认，
-确认备注会作为操作员反馈保留。
+**03 / 资产详情 —** 指标实时趋势与阈值区间，以及设备判定、AI 解读和活跃告警。
+
+<img src="screenshots/asset-detail.zh-CN.png" alt="Oxpecker 演示模式中文资产详情，展示实时曲线和告警上下文" width="100%">
+
+### English interface
+
+| **01 / FLEET OVERVIEW** | **02 / ALERT CENTER** |
+|---|---|
+| <img src="screenshots/overview.png" alt="Oxpecker demo fleet overview in English" width="100%"> | <img src="screenshots/alerts.png" alt="Oxpecker demo alert center in English" width="100%"> |
+
+**03 / ASSET DETAIL —** Per-metric live trends and threshold bands alongside the
+current assessment, AI interpretation, and active alerts.
+
+<img src="screenshots/asset-detail.png" alt="Oxpecker demo asset detail in English, with live charts and alert context" width="100%">
+
+总览呈现设备状态、覆盖率、趋势和待处理事项；告警中心支持筛选与确认，确认备注
+会作为操作员反馈保留。资产详情将单项指标的证据与确定性判定、AI 解读分开呈现。
 
 ## CLI 参考
 

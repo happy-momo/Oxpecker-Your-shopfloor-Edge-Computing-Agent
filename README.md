@@ -186,7 +186,10 @@ choice, Oxpecker's performance story is structural and verifiable in code:
 
 - Serve a browser HMI from FastAPI (REST + SSE): fleet overview, asset detail,
   alert center with acknowledgement, audit log, configuration editor — PIN
-  protectable, desktop and mobile layouts.
+  protectable, responsive desktop and mobile layouts.
+- Switch the HMI between Simplified Chinese and English. The first visit follows
+  the browser language when supported; the operator's choice is saved locally
+  in that browser.
 - Operate from the CLI: one-shot collect/monitor/report/learn/ask/feedback
   commands for scripting, commissioning, and CI.
 - Schedule deep reports, learning, and retrospective evaluation by cron — all
@@ -313,20 +316,41 @@ at `http://localhost:8000/docs` (the OpenAPI JSON is at
 The SPA must be built first
 for this production-serving mode. Set a non-default `hmi_pin` and terminate
 TLS before exposing the service to a network; see [Deployment](#deployment).
+Use the language switch at the top of the navigation rail to choose
+`zh-CN` or `en-US`; the selection persists in the current browser.
 
 ## System screenshots
 
-These screenshots were captured from the seeded demo workspace. Device values
-and alerts are synthetic and are included to show the HMI layout, not to
-represent a live plant.
+Captured on 2026-12-10 from the seeded offline demo at 1600 × 1000. The values,
+trends, and alerts are synthetic; asset names and descriptions come from the
+demo configuration. These images show the product UI and are not evidence of
+live equipment status or a production deployment.
+
+### English interface
 
 | **01 / FLEET OVERVIEW** | **02 / ALERT CENTER** |
 |---|---|
-| <img src="docs/screenshots/overview.png" alt="Oxpecker demo fleet overview" width="100%"> | <img src="docs/screenshots/alerts.png" alt="Oxpecker demo alert center" width="100%"> |
+| <img src="docs/screenshots/overview.png" alt="Oxpecker demo fleet overview in English" width="100%"> | <img src="docs/screenshots/alerts.png" alt="Oxpecker demo alert center in English" width="100%"> |
 
-The overview combines fleet state, data coverage, trends, and items needing
-operator attention. The alert center supports filtering and acknowledgement;
-acknowledgement notes are retained as operator feedback.
+**03 / ASSET DETAIL —** Per-metric live trends and threshold bands alongside
+the current assessment, AI interpretation, and active alerts.
+
+<img src="docs/screenshots/asset-detail.png" alt="Oxpecker demo asset detail in English, with live charts and alert context" width="100%">
+
+### 简体中文界面
+
+| **01 / 设备总览** | **02 / 告警中心** |
+|---|---|
+| <img src="docs/screenshots/overview.zh-CN.png" alt="Oxpecker 演示模式中文设备总览" width="100%"> | <img src="docs/screenshots/alerts.zh-CN.png" alt="Oxpecker 演示模式中文告警中心" width="100%"> |
+
+**03 / 资产详情 —** 指标实时趋势与阈值区间，以及设备判定、AI 解读和活跃告警。
+
+<img src="docs/screenshots/asset-detail.zh-CN.png" alt="Oxpecker 演示模式中文资产详情，展示实时曲线和告警上下文" width="100%">
+
+The overview surfaces fleet state, coverage, trends, and items needing
+attention. The alert center supports filtering and acknowledgement; notes are
+retained as operator feedback. Asset detail connects each metric's evidence to
+the deterministic verdict and its separate AI interpretation.
 
 ## CLI Reference
 
