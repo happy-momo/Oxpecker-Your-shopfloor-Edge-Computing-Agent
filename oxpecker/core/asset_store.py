@@ -61,6 +61,15 @@ class AssetStore:
         self._file_cache: dict[Path, tuple[float, int, Any]] = {}
         # v0.8.6: throttled dir-size cache for /stats (path -> (monotonic, bytes))
         self._dir_sizes: dict[Path, tuple[float, int]] = {}
+        # M-2 (0.8.8): master switch for the audit ledger. The config flag
+        # used to gate only PRUNING — operators setting runlog_enabled=false
+        # to save disk/IO kept writing every row anyway. Flipped by
+        # graph.build_service_graph from the loaded config; direct store
+        # users default to True (audit on).
+        self.runlog_enabled = True
+        # M-1 (0.8.8): feedback.jsonl was append-forever; capped like the
+        # other ledgers. Overridden from config by the service graph.
+        self.max_feedback_rows = 2000
 
     # ------------------------------------------------------------------ #
     # layout helpers

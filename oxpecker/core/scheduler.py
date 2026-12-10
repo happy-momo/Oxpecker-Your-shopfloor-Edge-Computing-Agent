@@ -35,6 +35,7 @@ from ..ingest.base import DataSource
 from ..llm.gateway import LLMGateway, LLMResult
 from ..report.generator import ReportGenerator
 from ..learn.learner import Learner
+from ..qa.engine import QAEngine
 
 
 @dataclass
@@ -65,6 +66,9 @@ class Supervisor:
     credential_lookup: Callable[[str], dict[str, str]] | None = None
     # v0.7: retrospective evaluation loop (optional; None = not wired).
     eval_engine: Any = None
+    # 0.8.8: the graph's shared QAEngine — run_monitor used to construct a
+    # fresh QAEngine per call, rebuilding per-asset memory indexes every tick.
+    qa: Any = None
     _sources: dict[str, DataSource] = field(default_factory=dict)
     _state: dict[str, ScheduleState] = field(default_factory=dict)
     # v0.8.1 watermark mode: per-asset sample buffers + pull watermarks so
@@ -397,8 +401,10 @@ class Supervisor:
         question = ("Routine monitoring: summarize any change worth attention in this "
                     f"asset's latest snapshot. Overall level: {snap.get('overall_level')}. "
                     "Use only these facts. Be brief.")
-        from ..qa.engine import QAEngine
-        qa = QAEngine(self.config, self.store, self.gateway)
+        # 0.8.8: prefer the graph's shared QAEngine; constructing one here
+        # per call rebuilt the per-asset memory indexes on every tick.
+        qa = self.qa if self.qa is not None else QAEngine(
+            self.config, self.store, self.gateway)
         return await qa.ask(asset, question, role=ModelRole.ROUTINE)
 
     async def _latest(self, asset: AssetSpec) -> dict[str, Any] | None:

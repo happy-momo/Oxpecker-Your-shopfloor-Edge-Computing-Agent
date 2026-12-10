@@ -64,3 +64,39 @@ def test_snapshot_read_still_works_for_real_snapshots(tmp_path: Path) -> None:
     # full-path form (as returned by list_snapshots) also still works
     snap2 = store.read_persisted_snapshot("pump1", str(p))
     assert snap2 is not None and snap2["status"] == "healthy"
+
+
+# --------------------------------------------------------------------- #
+# P0-2: single service-graph factory, eval wired in EVERY entrypoint
+# --------------------------------------------------------------------- #
+def test_service_graph_wires_eval_engine(tmp_path: Path) -> None:
+    from oxpecker.eval.engine import EvalEngine
+    from oxpecker.graph import build_service_graph
+    from oxpecker.config import load_config
+
+    cfg = load_config(_cfg_file(tmp_path))
+    g = build_service_graph(cfg)
+    assert isinstance(g.eval_engine, EvalEngine)
+    assert g.supervisor.eval_engine is g.eval_engine  # wired, not dropped
+
+
+def test_service_graph_shares_one_qa_instance(tmp_path: Path) -> None:
+    from oxpecker.graph import build_service_graph
+    from oxpecker.config import load_config
+
+    cfg = load_config(_cfg_file(tmp_path))
+    g = build_service_graph(cfg)
+    assert g.supervisor.qa is g.qa  # run_monitor reuses the graph's engine
+
+
+def test_service_graph_accepts_injected_store_and_gateway(tmp_path: Path) -> None:
+    from oxpecker.graph import build_service_graph
+    from oxpecker.config import load_config
+    from oxpecker.core.asset_store import AssetStore
+
+    cfg = load_config(_cfg_file(tmp_path))
+    store = AssetStore(tmp_path / "ws")
+    stub = object()
+    g = build_service_graph(cfg, store=store, gateway=stub)
+    assert g.store is store
+    assert g.gateway is stub
