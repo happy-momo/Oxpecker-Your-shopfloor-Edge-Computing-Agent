@@ -21,15 +21,7 @@ from ..config import load_config
 from ..config.model import AdviserConfig
 from ..core.asset_store import AssetStore
 from ..core.bus import EventBus
-from ..core.credential_vault import CredentialVault
-from ..core.scheduler import Supervisor
 from ..core.task_journal import TaskJournal
-from ..learn import FeedbackService
-from ..learn.learner import Learner
-from ..llm.context import ContextBuilder
-from ..llm.gateway import LLMGateway
-from ..qa.engine import QAEngine
-from ..report.generator import ReportGenerator
 from .security import PinRateLimiter
 
 
@@ -37,14 +29,13 @@ class AppState:
     """Hold every service + the event bus so routers can inject just what they need."""
 
     def __init__(self, config: AdviserConfig, store: AssetStore, gateway: Any | None = None):
-        self.config = config
-        self.store = store
+        from ..graph import build_service_graph
+        graph = build_service_graph(config, store=store, gateway=gateway)
+        self.config = graph.config
+        self.store = graph.store
         self.configuration_lock = asyncio.Lock()
         self.task_journal = TaskJournal(store.workspace)
-        self.credential_vault = CredentialVault(
-            store.workspace / ".connector_credentials.enc",
-            os.environ.get("OXPECKER_CREDENTIAL_KEY"),
-        )
+        self.credential_vault = graph.credential_vault
 
         self.bus = EventBus(replay=1)
 
@@ -60,33 +51,15 @@ class AppState:
         self.last_tick: float = 0.0
         self._time = _time
 
-        ctx = ContextBuilder(config, store)
-        # allow a stub gateway to be injected for offline tests; the real
-        # LLMGateway is the default production wiring. Demo mode swaps in a
-        # deterministic mock so QA/reports/learn work with no nanobot/LLM at all.
-        if gateway is None:
-            if config.demo:
-                from ..llm.mock import MockGateway
-                gateway = MockGateway(config)
-            else:
-                gateway = LLMGateway(config, ctx)
-        self.gateway = gateway
-        # gateway is deliberately duck-typed: MockGateway (demo) and test
-        # stubs satisfy the same run() surface the engines use.
-        self.report_gen = ReportGenerator(config, store, self.gateway)  # type: ignore[arg-type]
-        self.learner = Learner(config, store, self.gateway)  # type: ignore[arg-type]
-        self.qa = QAEngine(config, store, self.gateway)  # type: ignore[arg-type]
-        self.feedback = FeedbackService(store)
-
-        self.supervisor = Supervisor(
-            config=config,
-            store=store,
-            gateway=self.gateway,  # type: ignore[arg-type]
-            report_gen=self.report_gen,
-            learner=self.learner,
-            default_regime=config.analysis_regime,
-            credential_lookup=self.credential_vault.get,
-        )
+        # Everything below comes from the shared ServiceGraph — the web
+        # layer assembles nothing itself (0.8.8: this is what wires eval).
+        self.gateway = graph.gateway
+        self.report_gen = graph.report_gen
+        self.learner = graph.learner
+        self.qa = graph.qa
+        self.feedback = graph.feedback
+        self.eval_engine = graph.eval_engine
+        self.supervisor = graph.supervisor
 
     def heartbeat(self) -> None:
         """Stamp the scheduler-loop liveness (called once per tick)."""
@@ -127,7 +100,6 @@ def build_state(config_path: str | Path, gateway: Any | None = None,
     # Container deployments point the workspace at a mounted volume without
     # editing the config: OXPECKER_WORKSPACE overrides whatever the file says
     # (same rule as cli._build — both entry points honor the override).
-    import os
     env_ws = os.environ.get("OXPECKER_WORKSPACE")
     if env_ws:
         cfg.workspace = Path(env_ws)

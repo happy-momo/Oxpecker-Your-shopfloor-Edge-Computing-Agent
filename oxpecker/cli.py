@@ -30,15 +30,8 @@ from pathlib import Path
 from .config import load_config
 from . import __version__
 from .core import AssetStore
-from .core.credential_vault import CredentialVault
 from .core.scheduler import Supervisor
 from .ingest import create_source
-from .learn.feedback import FeedbackService
-from .learn.learner import Learner
-from .llm.context import ContextBuilder
-from .llm.gateway import LLMGateway
-from .qa.engine import QAEngine
-from .report.generator import ReportGenerator
 
 
 def _build(config_path: str | Path) -> "_Context":  # noqa: UP037 — forward ref
@@ -51,37 +44,21 @@ def _build(config_path: str | Path) -> "_Context":  # noqa: UP037 — forward re
         config.workspace = (base / config.workspace).resolve()
     # Container deployments point the workspace at a mounted volume without
     # editing the config: OXPECKER_WORKSPACE overrides whatever the file says.
-    import os
     env_ws = os.environ.get("OXPECKER_WORKSPACE")
     if env_ws:
         config.workspace = Path(env_ws)
-    store = AssetStore(config.workspace)
-    for asset in config.assets:
-        store.ensure_asset(asset)
-    credential_vault = CredentialVault(
-        store.workspace / ".connector_credentials.enc",
-        os.environ.get("OXPECKER_CREDENTIAL_KEY"),
-    )
-    ctx = ContextBuilder(config, store)
-    gateway = LLMGateway(config, ctx)
-    report_gen = ReportGenerator(config, store, gateway)
-    learner = Learner(config, store, gateway)
-    qa = QAEngine(config, store, gateway)
-    feedback = FeedbackService(store)
-    # v0.7: retrospective evaluation loop (engine wired unconditionally; the
-    # cron gate in run_due_jobs + CLI decide when it actually runs)
-    from .eval.engine import EvalEngine
-    eval_engine = EvalEngine(config, store, gateway,
-                             reviewer_role=config.eval_reviewer_role)
+    # 0.8.8: one graph factory for both entrypoints (eval wired everywhere).
+    from .graph import build_service_graph
+    g = build_service_graph(config)
     return _Context(
-        config, store, gateway, report_gen, learner, qa, feedback, credential_vault,
-        eval_engine,
+        g.config, g.store, g.gateway, g.report_gen, g.learner, g.qa,
+        g.feedback, g.credential_vault, g.eval_engine, g.supervisor,
     )
 
 
 class _Context:
     def __init__(self, config, store, gateway, report_gen, learner, qa, feedback,
-                 credential_vault, eval_engine=None):
+                 credential_vault, eval_engine=None, supervisor=None):
         self.config = config
         self.store = store
         self.gateway = gateway
@@ -91,6 +68,7 @@ class _Context:
         self.feedback = feedback
         self.credential_vault = credential_vault
         self.eval_engine = eval_engine
+        self.supervisor = supervisor
 
 
 async def _cmd_setup(c: _Context) -> None:
@@ -126,14 +104,9 @@ def _make_source(c: _Context, asset_id: str):
 
 
 def _supervisor(c: _Context) -> Supervisor:
-    return Supervisor(
-        config=c.config, store=c.store, gateway=c.gateway,
-        report_gen=c.report_gen, learner=c.learner,
-        # N9: pass the configured analysis-regime label (no hardcoded "degrade").
-        default_regime=c.config.analysis_regime,
-        credential_lookup=c.credential_vault.get,
-        eval_engine=c.eval_engine,
-    )
+    # 0.8.8: the graph owns exactly one Supervisor — the old code built a
+    # fresh one per call, duplicating per-asset locks and background tasks.
+    return c.supervisor
 
 
 async def _cmd_monitor(c: _Context, asset_id: str) -> None:

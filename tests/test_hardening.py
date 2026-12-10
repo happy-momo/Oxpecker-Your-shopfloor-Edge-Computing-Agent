@@ -100,3 +100,23 @@ def test_service_graph_accepts_injected_store_and_gateway(tmp_path: Path) -> Non
     g = build_service_graph(cfg, store=store, gateway=stub)
     assert g.store is store
     assert g.gateway is stub
+
+
+# --------------------------------------------------------------------- #
+# P0-2b: the WEB entrypoint must wire eval (the regression that started
+# this) and the CLI must not rebuild its supervisor per call.
+# --------------------------------------------------------------------- #
+def test_build_state_wires_eval_engine(tmp_path: Path) -> None:
+    from oxpecker.server.deps import build_state
+
+    state = build_state(_cfg_file(tmp_path))
+    assert state.supervisor.eval_engine is not None
+    assert state.supervisor.eval_engine is state.eval_engine
+
+
+def test_cli_build_reuses_one_supervisor(tmp_path: Path) -> None:
+    from oxpecker import cli
+
+    c = cli._build(_cfg_file(tmp_path))
+    assert c.supervisor is cli._supervisor(c)
+    assert c.supervisor.eval_engine is c.eval_engine
