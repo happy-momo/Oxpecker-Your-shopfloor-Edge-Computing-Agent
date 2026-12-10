@@ -9,6 +9,7 @@ from fastapi.responses import PlainTextResponse, Response
 
 from .deps import AppState
 from .schemas import fail, ok
+from ..errors import _MSG
 
 router = APIRouter(prefix="/api", tags=["reports"])
 
@@ -21,7 +22,7 @@ async def _state(request: Request) -> AppState:
 async def list_reports(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     reports = state.store.list_reports(asset_id)
     # frontend needs summary meta for each day (badge + degraded), not full markdown
     out = [{
@@ -38,7 +39,7 @@ async def list_reports(request: Request, asset_id: str) -> Any:
 async def read_report(request: Request, asset_id: str, date: str) -> Any:
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     r = state.store.read_report(asset_id, date)
     if r is None:
         return fail("report not found", status=404)

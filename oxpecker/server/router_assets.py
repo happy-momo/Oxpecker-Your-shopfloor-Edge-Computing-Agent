@@ -17,6 +17,7 @@ from ..analytics.gates import gate_snapshot_for_read
 from ..core.ledger_migrate import normalize_records
 from .deps import AppState
 from .schemas import asset_to_dict, fail, metric_to_dict, ok, source_to_dict
+from ..errors import _MSG
 
 router = APIRouter(prefix="/api", tags=["assets"])
 
@@ -59,7 +60,7 @@ async def get_asset(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     d = asset_to_dict(asset)
     d["asset_md"] = state.store.read_asset_md(asset_id)
     d["downtime_windows"] = asset.downtime_windows
@@ -77,7 +78,7 @@ async def latest_snapshot(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     gate = gate_snapshot_for_read(state.store, asset, state.config)
     return ok(data={
         "ok": gate.ok,
@@ -93,7 +94,7 @@ async def snapshots(request: Request, asset_id: str, limit: int = 50,
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     files = state.store.list_snapshots(asset_id, limit=limit)
     # `list_snapshots` is newest-first (for "latest snapshot" reads); charts want
     # oldest-first, matching the overview sparkline convention, so reverse here.
@@ -136,7 +137,7 @@ async def knowledge(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     mem = state.store.read_memory_md(asset_id)
     claims: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
@@ -171,7 +172,7 @@ async def asset_metadata(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     gate = gate_snapshot_for_read(state.store, asset, state.config)
     if not gate.ok:
         return ok(data={"ok": False, "reason": gate.reason, "metrics": []})
@@ -250,7 +251,7 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     metric = asset.metric(key)
     if metric is None:
         return fail(f"unknown metric: {key}")

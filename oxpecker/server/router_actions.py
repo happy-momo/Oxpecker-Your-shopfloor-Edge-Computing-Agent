@@ -88,7 +88,7 @@ async def run_now(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     async with _task(state, asset_id, "run-now") as task:
         started = time.time()
         snap = await state.supervisor.run_once(asset)
@@ -120,7 +120,7 @@ async def report(request: Request, asset_id: str,
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
 
     token = uuid4().hex  # minted HERE so the client's stream matches the task
     async def _run() -> None:
@@ -171,7 +171,7 @@ async def learn(request: Request, asset_id: str,
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
 
     token = uuid4().hex
     async def _run() -> None:
@@ -223,7 +223,7 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     if not body.question.strip():
         return fail("question is required")
     started = time.time()

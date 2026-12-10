@@ -1,0 +1,143 @@
+"""0.8.9 error-code contract — stable machine codes on the envelope.
+
+The HMI localizes by ``code`` and falls back to the English ``error`` text
+when a code is unknown (hmi/src/i18n/apiMsg.ts). These tests pin the
+contract from both ends: the envelope shape and the OxError message table.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+_HERE = Path(__file__).resolve().parent.parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from oxpecker.errors import OxError  # noqa: E402
+
+
+# --------------------------------------------------------------------- #
+# envelope: `code` rides only when set — old clients see the exact shape
+# --------------------------------------------------------------------- #
+def _cfg_file(tmp: Path) -> Path:
+    cfg = {
+        "workspace": str(tmp / "ws"),
+        "assets": [{
+            "asset_id": "pump1", "name": "p", "window_s": 60,
+            "sample_freq_s": 1.0,
+            "metrics": [{"key": "temp", "unit": "degC", "norm_max": 68,
+                         "persist": 5}],
+        }],
+        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+    }
+    p = tmp / "config.json"
+    p.write_text(__import__("json").dumps(cfg), encoding="utf-8")
+    return p
+
+
+def test_fail_without_code_has_no_code_key(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+
+    client = TestClient(create_app(_cfg_file(tmp_path)))
+    # a failure with no machine code keeps the legacy envelope shape —
+    # no "code" key at all (report download of a nonexistent date)
+    r = client.get("/api/assets/pump1/reports/1900-01-01")
+    body = r.json()
+    assert body["ok"] is False
+    assert body["error"]
+    assert "code" not in body
+
+
+def test_fail_with_code_rides_code(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+
+    client = TestClient(create_app(_cfg_file(tmp_path)))
+    # unknown asset on the read surface carries cfg_unknown_asset
+    r = client.get("/api/assets/does-not-exist")
+    body = r.json()
+    assert body["ok"] is False
+    assert body["code"] == "cfg_unknown_asset"
+
+
+def test_ok_response_has_no_code_key(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+
+    client = TestClient(create_app(_cfg_file(tmp_path)))
+    r = client.get("/api/assets")
+    assert r.json()["ok"] is True
+    assert "code" not in r.json()
+
+
+# --------------------------------------------------------------------- #
+# write-guard 403s carry codes (loopback-bind topology from 0.8.8)
+# --------------------------------------------------------------------- #
+def test_write_guard_403_code(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+
+    client = TestClient(create_app(_cfg_file(tmp_path)))  # default bind 0.0.0.0, no PIN
+    r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
+    assert r.status_code == 403
+    assert r.json()["code"] == "http_pin_required_write"
+
+
+def test_config_guard_403_code(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+
+    client = TestClient(create_app(_cfg_file(tmp_path)))
+    r = client.post("/api/assets", json={})
+    assert r.status_code == 403
+    assert r.json()["code"] == "http_pin_required_configuration"
+
+
+# --------------------------------------------------------------------- #
+# OxError: English str(), .code attribute, unknown code fails loudly
+# --------------------------------------------------------------------- #
+def test_oxerror_renders_template_and_carries_code() -> None:
+    err = OxError("cfg_metric_threshold_finite", metric="temp")
+    assert err.code == "cfg_metric_threshold_finite"
+    assert str(err) == "Metric temp threshold values must be finite numbers"
+    # isinstance ValueError — existing except chains keep working
+    with pytest.raises(ValueError, match="finite numbers"):
+        raise err
+
+
+def test_oxerror_plain_template() -> None:
+    err = OxError("ingest_mqtt_metadata")
+    assert err.code == "ingest_mqtt_metadata"
+    assert str(err) == "MQTT URL must not point at a cloud metadata service"
+
+
+def test_oxerror_unknown_code_raises_keyerror() -> None:
+    with pytest.raises(KeyError, match="unknown OxError code"):
+        OxError("definitely_not_a_code")
+
+
+# --------------------------------------------------------------------- #
+# every _MSG template renders: no dangling {placeholder} at runtime
+# --------------------------------------------------------------------- #
+def test_all_msg_templates_render() -> None:
+    from oxpecker.errors import _MSG
+
+    fmt_args = {
+        "cls": "X", "metric": "m", "key": "k", "band": "warn", "kind": "REST",
+        "params": "p", "prefix": "http://", "name": "scale", "area": "coils",
+        "start": 0, "exc_type": "E", "cap": 120, "lo": 1.0, "hi": 2.0,
+        "reason": "r", "limit": 600,
+    }
+    for code, tpl in _MSG.items():
+        try:
+            rendered = tpl.format(**fmt_args)
+        except (KeyError, IndexError, ValueError) as exc:
+            pytest.fail(f"{code}: template {tpl!r} does not render: {exc}")
+        assert rendered
+        # a rendered message must not leak a bare {placeholder}
+        assert "{" not in rendered or code in (
+            # templates legitimately containing braces would go here
+        ), f"{code}: rendered text still contains a brace: {rendered!r}"

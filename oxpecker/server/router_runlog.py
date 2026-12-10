@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from .deps import AppState
 from .schemas import fail, ok
+from ..errors import _MSG
 
 router = APIRouter(prefix="/api", tags=["runlog"])
 
@@ -29,7 +30,7 @@ async def _state(request: Request) -> AppState:
 async def list_feedback(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     return ok(data=state.store.read_feedback(asset_id))
 
 
@@ -44,7 +45,7 @@ class FeedbackIn(BaseModel):
 async def add_feedback(request: Request, asset_id: str, body: FeedbackIn) -> Any:
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     started = time.time()
     note = body.note.strip()
     if not note:
@@ -71,7 +72,7 @@ async def list_runlog(request: Request, asset_id: str, limit: int = 200,
     """
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     limit = max(1, min(1000, limit))
     offset = max(0, int(before))
     all_rows = list(reversed(state.store.read_runlog(asset_id, limit=0)))  # newest-first
@@ -85,7 +86,7 @@ async def export_runlog_csv(request: Request, asset_id: str) -> Any:
     """Full audit ledger as CSV for external reconciliation (audit requirement)."""
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     rows = state.store.read_runlog(asset_id, limit=0)
     import csv
     import io
@@ -122,7 +123,7 @@ def _csv_safe(v: Any) -> Any:
 async def list_alerts(request: Request, asset_id: str, include_acked: bool = False) -> Any:
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     from .alerts import list_alerts as _list
     return ok(data=_list(state, asset_id, include_acked=include_acked))
 
@@ -138,7 +139,7 @@ class AckIn(BaseModel):
 async def ack_alert(request: Request, asset_id: str, ts: float, body: AckIn | None = None) -> Any:
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     started = time.time()
     note = (body.note.strip() if body and body.note else "")
     from .alerts import acknowledge
@@ -167,7 +168,7 @@ async def ack_all(request: Request, asset_id: str, body: AckAllIn | None = None)
     """Bulk-acknowledge unacked alerts of one asset, optionally filtered by subject."""
     state: AppState = await _state(request)
     if state.config.asset(asset_id) is None:
-        return fail("unknown asset")
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     started = time.time()
     subject = body.subject if body and body.subject else None
     note = (body.note.strip() if body and body.note else "")
