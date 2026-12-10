@@ -4,6 +4,39 @@
 
 ---
 
+## 0.8.8 — 2026-12-10（安全收口与服务图统一）
+
+全面体检（代码质量、功能完整性、安全健壮性、测试覆盖四维并行审计）后的修复批次：3 项高危、3 项承诺缺口。后端测试 477 项全绿（新增 24 项），ruff/mypy 双零告警。
+
+### 安全（P0）
+
+- **快照详情接口任意文件读取（LFI）**：`read_persisted_snapshot` 曾把绝对路径直接透传
+  `read_text`——一条 `GET /api/<any>/snapshots/<绝对路径>` 即可读出 config.json（含
+  hmi_pin）。现无条件取 basename 并解析在 snapshots 目录内。
+- **无 PIN + 非 loopback 绑定拒绝一切写请求**：同机反代拓扑下远端请求全部以 loopback
+  源地址出现，旧豁免等于向远程开放全部写端点。写保护改为绑定地址感知（复用既有
+  `hmi_host` 配置）：绑 0.0.0.0 且无 PIN 时写/扫描一律 403（反向代理拓扑必须设置
+  hmi_pin）；demo 配置保留豁免；`OXPECKER_ALLOW_OPEN_HMI=1` 仍是显式逃生口。
+
+### 功能修复（P0）
+
+- **web 模式接入回顾评估闭环**：`eval_cron` 在部署主形态（`oxpecker web`）下从未触发——
+  AppState 组装 Supervisor 时漏传 eval_engine，设置页却按 eval_cron 显示"已启用"。
+  cli/server 统一走新的单一 ServiceGraph 工厂（`oxpecker/graph.py`），服务图只在一处
+  组装、接线不可再漂移；Supervisor 同时注入共享 QAEngine，run_monitor 不再每 tick 重建。
+
+### 功能完整性
+
+- **报告归档纳入保留策略**：`max_reports`（默认 90）——`reports/<date>/` 此前永久累积，
+  是磁盘承诺的最后一块无界面。
+- **feedback 台账上限**：`max_feedback_rows`（默认 2000），并纳入 store 单写者纪律。
+- **任务台账压实**：`.tasks.jsonl` 每次启动恢复后压实到最近 1000 行。
+- **`runlog_enabled=false` 真正停写**：该开关原先只门控剪枝，审计账本照写。
+- **移除 REST/MQTT 源的 `poll_interval_s` 死校验**：只有 PollingSource（opcua/modbus）
+  真按该字段轮询，REST/MQTT 节拍由 `monitor_interval_s` 决定。
+
+---
+
 ## 0.8.7 — 2026-12-09（正确性加固、告警可达性与工程化收口）
 
 全量代码审查（FastAPI/SSE 后端、数据链路、HMI 关键路径、部署安全）后的修复批次：1 项部署阻断、5 项数据正确性、1 项告警可达性、4 项知识库防腐、以及一批工程化收口。后端测试 453 项全绿（新增 33 项），ruff/mypy 双零告警。
