@@ -70,7 +70,7 @@ _KNOWN_TOP_KEYS = frozenset({
     "learn_validate_max_section_deletion", "learn_validate_max_growth",
     "learn_trace_tol_abs", "learn_trace_tol_rel",
     "memory_index", "memory_conflict_policy", "memory_decay_s",
-    "runlog_enabled", "max_snapshots", "max_runlog_rows",
+    "runlog_enabled", "max_snapshots", "max_runlog_rows", "max_reports",
     "hmi_pin", "trusted_hosts", "hmi_host", "hmi_port", "demo",
 })
 
@@ -120,10 +120,13 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
     # down for a small disk must see the value actually take effect)
     max_snapshots = int(raw.get("max_snapshots", 2000))
     max_runlog_rows = int(raw.get("max_runlog_rows", 10000))
+    max_reports = int(raw.get("max_reports", 90))
     if max_snapshots < 10:
         raise ValueError(f"max_snapshots must be >= 10, got {max_snapshots}")
     if max_runlog_rows < 100:
         raise ValueError(f"max_runlog_rows must be >= 100, got {max_runlog_rows}")
+    if max_reports < 7:
+        raise ValueError(f"max_reports must be >= 7, got {max_reports}")
 
     # v0.8 trust-chain switches: validate enum-valued fields at load time so a
     # typo fails fast instead of silently disabling a safety gate
@@ -222,6 +225,7 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
         runlog_enabled=raw.get("runlog_enabled", True),
         max_snapshots=max_snapshots,
         max_runlog_rows=max_runlog_rows,
+        max_reports=max_reports,
         hmi_pin=raw.get("hmi_pin", "none"),
         trusted_hosts=raw.get("trusted_hosts", []),
         hmi_host=raw.get("hmi_host", "0.0.0.0"),

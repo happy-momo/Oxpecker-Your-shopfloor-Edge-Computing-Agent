@@ -363,6 +363,9 @@ class AdviserConfig:
     # edge deployment cannot fill its disk (0 = unlimited, legacy behavior).
     max_snapshots: int = 2000
     max_runlog_rows: int = 10000
+    # M-1 (0.8.8): archived deep reports (one dir per asset per day) were
+    # the one unbounded store on disk. 90 days of daily reports ≈ default.
+    max_reports: int = 90
 
     # ---- HMI (human-machine interface) settings ----------------------------
     # Optional shared access PIN for the web UI. "none" (default) = LAN open.

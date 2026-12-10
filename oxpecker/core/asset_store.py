@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
@@ -462,6 +463,31 @@ class AssetStore:
             return None
         matches = [r for r in self.list_reports(asset_id) if r["date"] == date]
         return matches[0] if matches else None
+
+    def prune_reports(self, asset_id: str, keep: int) -> int:
+        """Delete archived report day-directories beyond the newest ``keep``.
+
+        M-1 (0.8.8): reports/<date>/ used to accumulate forever — the one
+        retention gap the "retention-capped storage" claim missed. Sorted
+        newest-first by day name (ISO dates sort chronologically); non-date
+        directories are ignored exactly like list_reports does.
+        """
+        if keep <= 0:
+            return 0
+        rd = self.reports_dir(asset_id)
+        days = sorted(
+            (d for d in rd.iterdir()
+             if d.is_dir() and d.name[:4].isdigit()),
+            reverse=True,
+        )
+        removed = 0
+        for old in days[keep:]:
+            try:
+                shutil.rmtree(old)
+                removed += 1
+            except OSError:
+                pass
+        return removed
 
     # ------------------------------------------------------------------ #
     # feedback (operator corrections → learn loop)

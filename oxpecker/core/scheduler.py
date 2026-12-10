@@ -264,6 +264,13 @@ class Supervisor:
                                           self.config.max_runlog_rows)
             except Exception:  # noqa: BLE001 — pruning must never break a run
                 pass
+        # M-1 (0.8.8): archived reports were the one unbounded store on disk;
+        # prune day-directories alongside the other ledgers.
+        if self.config.max_reports > 0:
+            try:
+                self.store.prune_reports(asset_id, self.config.max_reports)
+            except Exception:  # noqa: BLE001 — pruning must never break a run
+                pass
 
     async def _save_and_prune_async(self, asset_id: str, snap_dict: dict[str, Any]) -> None:
         """Thread-pool variant of _save_and_prune.

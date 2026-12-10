@@ -221,3 +221,35 @@ def test_graph_propagates_runlog_flag(tmp_path: Path) -> None:
     p.write_text(json.dumps(base), encoding="utf-8")
     g = build_service_graph(load_config(p))
     assert g.store.runlog_enabled is False
+
+
+# --------------------------------------------------------------------- #
+# M-1a: archived reports grow forever — prune to max_reports
+# --------------------------------------------------------------------- #
+def test_prune_reports_keeps_newest(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    rd = store.reports_dir("pump1")
+    for day in ("2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"):
+        d = rd / day
+        d.mkdir(parents=True)
+        (d / "report.md").write_text("# r", encoding="utf-8")
+    removed = store.prune_reports("pump1", keep=2)
+    assert removed == 2
+    left = sorted(p.name for p in rd.iterdir() if p.is_dir())
+    assert left == ["2026-01-03", "2026-01-04"]
+
+
+def test_prune_reports_noop_within_cap(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    (store.reports_dir("pump1") / "2026-01-01").mkdir(parents=True)
+    assert store.prune_reports("pump1", keep=5) == 0
+
+
+def test_config_rejects_tiny_max_reports(tmp_path: Path) -> None:
+    from oxpecker.config.loader import load_config
+    base = json.loads(_cfg_file(tmp_path, eval_cron="").read_text(encoding="utf-8"))
+    base["max_reports"] = 3
+    p = tmp_path / "bad.json"
+    p.write_text(json.dumps(base), encoding="utf-8")
+    with pytest.raises(ValueError, match="max_reports"):
+        load_config(p)
