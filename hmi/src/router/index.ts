@@ -1,4 +1,6 @@
+import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
+import { i18n, currentLocale } from '../i18n'
 import type { RouteLocationGeneric, RouteRecordRaw } from 'vue-router'
 
 // Route table per the new IA (spec §4): 5 top-level pages + the asset detail
@@ -21,15 +23,16 @@ import type { RouteLocationGeneric, RouteRecordRaw } from 'vue-router'
 /** The 6 rail entries in display order; AppRail renders from this list. */
 export const RAIL_NAV: Array<{
   name: string
-  label: string
+  /** i18n key under rail.* — AppRail renders it through t() */
+  labelKey: string
   icon: 'overview' | 'assets' | 'alerts' | 'qa' | 'audit' | 'settings'
 }> = [
-  { name: 'overview', label: '总览', icon: 'overview' },
-  { name: 'asset', label: '资产', icon: 'assets' },
-  { name: 'alerts', label: '告警', icon: 'alerts' },
-  { name: 'qa', label: '问答', icon: 'qa' },
-  { name: 'audit', label: '审计', icon: 'audit' },
-  { name: 'settings', label: '设置', icon: 'settings' },
+  { name: 'overview', labelKey: 'rail.overview', icon: 'overview' },
+  { name: 'asset', labelKey: 'rail.asset', icon: 'assets' },
+  { name: 'alerts', labelKey: 'rail.alerts', icon: 'alerts' },
+  { name: 'qa', labelKey: 'rail.qa', icon: 'qa' },
+  { name: 'audit', labelKey: 'rail.audit', icon: 'audit' },
+  { name: 'settings', labelKey: 'rail.settings', icon: 'settings' },
 ]
 
 const routes: RouteRecordRaw[] = [
@@ -37,7 +40,7 @@ const routes: RouteRecordRaw[] = [
     path: '/',
     name: 'overview',
     component: () => import('../views/Overview.vue'),
-    meta: { title: '总览' },
+    meta: { titleKey: 'navTitles.overview' },
   },
   {
     // no default param: the rail's entry lands here and the view picks the
@@ -46,19 +49,19 @@ const routes: RouteRecordRaw[] = [
     path: '/asset',
     name: 'asset',
     component: () => import('../views/AssetDetail.vue'),
-    meta: { title: '资产' },
+    meta: { titleKey: 'navTitles.asset' },
   },
   {
     path: '/asset/:assetId',
     name: 'asset-detail',
     component: () => import('../views/AssetDetail.vue'),
-    meta: { title: '资产' },
+    meta: { titleKey: 'navTitles.asset' },
   },
   {
     path: '/alerts',
     name: 'alerts',
     component: () => import('../views/Alerts.vue'),
-    meta: { title: '告警中心' },
+    meta: { titleKey: 'navTitles.alerts' },
   },
   // /qa (fullscreen Qa.vue) removed 0.8.2: it was unreachable from the UI
   // (the rail opens the drawer instead) — the catchall renders NotFound for
@@ -67,13 +70,13 @@ const routes: RouteRecordRaw[] = [
     path: '/audit',
     name: 'audit',
     component: () => import('../views/Audit.vue'),
-    meta: { title: '审计' },
+    meta: { titleKey: 'navTitles.audit' },
   },
   {
     path: '/settings',
     name: 'settings',
     component: () => import('../views/Settings.vue'),
-    meta: { title: '设置' },
+    meta: { titleKey: 'navTitles.settings' },
   },
   // ─── legacy deep-link redirects (0.4.x bookmarks) ──────────────────────────
   // The IA collapsed 11 pages into 5 + asset tabs; old bookmarks must land on
@@ -93,7 +96,7 @@ const routes: RouteRecordRaw[] = [
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('../views/NotFound.vue'),
-    meta: { title: '' },
+    meta: {},
   },
 ]
 
@@ -102,8 +105,12 @@ export const router = createRouter({
   routes,
 })
 
-// document.title per page — one central hook instead of per-view boilerplate
-router.afterEach((to) => {
-  const t = to.meta?.title as string | undefined
-  document.title = t ? `${t} · Oxpecker` : 'Oxpecker'
-})
+// document.title per page — one central hook instead of per-view boilerplate.
+// Title text is locale-dependent: afterEach renders it from the route's
+// titleKey and the locale watcher re-renders it when the operator switches.
+function applyTitle(): void {
+  const key = router.currentRoute.value?.meta?.titleKey as string | undefined
+  document.title = key ? `${i18n.global.t(key)} · Oxpecker` : 'Oxpecker'
+}
+router.afterEach(applyTitle)
+watch(currentLocale, () => applyTitle())

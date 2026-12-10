@@ -13,10 +13,12 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import { router } from './router'
 import { initToken } from './api/http'
+import { i18n } from './i18n'
 
 initToken()
 
 const app = createApp(App)
 app.use(createPinia())
+app.use(i18n) // before router so afterEach can translate titles
 app.use(router)
 app.mount('#app')

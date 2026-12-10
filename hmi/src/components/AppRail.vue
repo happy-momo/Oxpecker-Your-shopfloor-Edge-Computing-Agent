@@ -10,6 +10,8 @@
 import { computed } from 'vue'
 import { Gauge, Activity, BellRing, MessagesSquare, ScrollText, Settings } from '@lucide/vue'
 import { RAIL_NAV } from '../router'
+import { i18n, currentLocale } from '../i18n'
+import LocaleSwitch from './LocaleSwitch.vue'
 import type { Conn } from '../stores/runtime'
 import ConnStatus from './ConnStatus.vue'
 
@@ -41,13 +43,17 @@ const ICONS: Record<RailIcon, typeof Gauge> = {
   settings: Settings,
 }
 
-const entries = RAIL_NAV.map((n) => ({
-  name: n.name,
-  label: n.label,
-  icon: ICONS[n.icon],
-  // 'qa' is the drawer opener (never navigates); the rest are routes
-  isQa: n.icon === 'qa',
-}))
+// reactive re-render on locale switch: entries rebuild when locale changes
+const localeRef = computed(() => currentLocale())
+const entries = computed(() =>
+  RAIL_NAV.map((n) => ({
+    name: n.name,
+    label: i18n.global.t(n.labelKey),
+    icon: ICONS[n.icon],
+    // 'qa' is the drawer opener (never navigates); the rest are routes
+    isQa: n.icon === 'qa',
+  })),
+)
 
 // badge: crit red whenever there is at least one unacked alert (spec §5.7)
 const badgeN = computed(() => (props.alertsUnacked > 99 ? '99+' : props.alertsUnacked || ''))
@@ -75,9 +81,10 @@ function onEntry(name: string, isQa: boolean) {
 </script>
 
 <template>
-  <nav class="rail" aria-label="主导航">
+  <nav class="rail" :aria-label="localeRef && $t('rail.menu')">
     <div class="rail-top">
-      <span v-if="demo" class="demo-flag" title="演示模式：模拟数据">DEMO</span>
+      <span v-if="demo" class="demo-flag" :title="$t('demo.banner')">DEMO</span>
+      <LocaleSwitch class="rail-locale" />
     </div>
 
     <div class="rail-entries">

@@ -14,6 +14,7 @@ import { fetchConfig, fetchHealth, fetchStats, fetchVersion } from '../api'
 import { useRuntime } from '../stores/runtime'
 import { fmtBytes, fmtS, fmtPct } from '../utils/fmt'
 import ObsPanel from '../components/ObsPanel.vue'
+import LocaleSwitch from '../components/LocaleSwitch.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ConfigurationManager from '../components/ConfigurationManager.vue'
 
@@ -97,6 +98,10 @@ const PARAM_ROWS = computed(() => [
 
     <div v-else class="st-grid">
       <ConfigurationManager />
+
+      <ObsPanel :title="$t('navTitles.settings')" class="settings-lang-panel">
+        <div class="lang-row"><LocaleSwitch /></div>
+      </ObsPanel>
 
       <!-- ─── 服务状态 ─────────────────────────────────────────────────────── -->
       <ObsPanel title="服务状态">

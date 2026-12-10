@@ -1,0 +1,123 @@
+{
+  "common": {
+    "locale": "切换语言",
+    "retry": "重试",
+    "loading": "加载中…",
+    "confirm": "确认",
+    "cancel": "取消",
+    "save": "保存",
+    "close": "关闭",
+    "delete": "删除",
+    "edit": "编辑",
+    "send": "发送",
+    "success": "成功",
+    "failed": "失败",
+    "yes": "是",
+    "no": "否",
+    "secondsAgo": "{n} 秒前",
+    "minutesAgo": "{n} 分钟前",
+    "hoursAgo": "{n} 小时前",
+    "daysAgo": "{n} 天前"
+  },
+  "navTitles": {
+    "overview": "总览",
+    "asset": "资产",
+    "alerts": "告警中心",
+    "audit": "审计",
+    "settings": "设置"
+  },
+  "rail": {
+    "overview": "总览",
+    "asset": "资产",
+    "alerts": "告警",
+    "qa": "问答",
+    "audit": "审计",
+    "settings": "设置",
+    "demoBadge": "演示模式",
+    "menu": "导航"
+  },
+  "meta": {
+    "state": {
+      "online": "在线",
+      "offline": "离线",
+      "stale": "数据过期",
+      "insufficient": "数据不足",
+      "planned_downtime": "计划停机",
+      "unknown": "未知"
+    },
+    "level": {
+      "info": "正常",
+      "warn": "警告",
+      "crit": "严重",
+      "insufficient": "数据不足",
+      "unknown": "未知"
+    },
+    "trust": {
+      "trusted": "高可信",
+      "partial": "部分可信",
+      "none": "不可信"
+    }
+  },
+  "conditions": {
+    "nominal": "{asset} 指标处于正常范围",
+    "windowNoData": "{asset} 窗口内无数据",
+    "staleWindow": "{asset} 数据已过期",
+    "insufficientData": "{asset} 样本量不足以判定",
+    "vibrationDemo": "演示通道：模拟退化波形"
+  },
+  "tasks": {
+    "phase": {
+      "queued": "已排队",
+      "start": "运行中",
+      "running": "运行中",
+      "done": "完成",
+      "failed": "失败",
+      "timeout": "超时"
+    },
+    "kind": {
+      "report": "深度报告",
+      "learn": "学习",
+      "run-now": "手动运行",
+      "scan": "扫描",
+      "ask": "问答"
+    },
+    "statusLine": "{kind} · {phase}",
+    "timedOut": "任务超时，已终止",
+    "errorWithCode": "任务失败：{msg}"
+  },
+  "qa": {
+    "gateRefusedBody": "无数据可评估：该资产当前无有效快照，已拒绝驱动模型。",
+    "providerFailedBody": "模型服务暂时不可用，请稍后重试。",
+    "degradedBadge": "低置信度",
+    "askFailed": "提问失败：{msg}",
+    "placeholder": "问一个关于这台设备的问题…",
+    "title": "问答",
+    "history": "历史会话",
+    "newThread": "新会话"
+  },
+  "errors": {
+    "_comment": "keys mirror oxpecker/errors.py codes; zh translations; en falls back to the English error text via apiMsg()",
+    "http_pin_required_write": "未启用 HMI PIN 时写操作仅限本机访问；网络暴露部署必须设置 hmi_pin",
+    "http_pin_required_configuration": "设备与连接器配置需要先启用 HMI PIN",
+    "http_pin_required_scan": "网络扫描需要先启用 HMI PIN（或从本机访问）",
+    "http_unauthorized": "未授权，请先输入 PIN",
+    "http_demo_cross_origin": "演示模式下禁止跨域写入",
+    "http_rate_limited": "尝试次数过多，请稍后再试",
+    "http_bad_pin": "PIN 码错误",
+    "http_not_found": "资源不存在",
+    "cfg_unknown_asset": "设备不存在",
+    "cfg_asset_exists": "设备 ID 已存在",
+    "cfg_asset_id_mismatch": "URL 与配置中的设备 ID 不一致",
+    "cfg_config_changed": "配置已发生变化，请重新下载备份后再确认删除",
+    "cfg_credential_id_bound": "已绑定凭据不可直接覆盖，请创建新凭据并更新设备配置",
+    "task_timeout": "任务超时，已终止",
+    "task_recovered_after_restart": "服务器在任务完成前重启，结果未知；请重新触发",
+    "disc_llm_unavailable": "模型不可用：{msg}",
+    "disc_llm_provider_failed": "Provider 调用失败：{msg}",
+    "disc_llm_unparseable": "模型未返回可解析的建议结构",
+    "disc_llm_invalid_payload": "模型建议列表缺失或格式无效"
+  },
+  "demo": {
+    "banner": "演示模式 — 模拟数据，未连接真实设备"
+  }
+}

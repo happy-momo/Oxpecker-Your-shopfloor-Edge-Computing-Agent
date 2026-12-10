@@ -1,0 +1,123 @@
+{
+  "common": {
+    "locale": "Switch language",
+    "retry": "Retry",
+    "loading": "Loading…",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "save": "Save",
+    "close": "Close",
+    "delete": "Delete",
+    "edit": "Edit",
+    "send": "Send",
+    "success": "Success",
+    "failed": "Failed",
+    "yes": "Yes",
+    "no": "No",
+    "secondsAgo": "{n} s ago",
+    "minutesAgo": "{n} min ago",
+    "hoursAgo": "{n} h ago",
+    "daysAgo": "{n} d ago"
+  },
+  "navTitles": {
+    "overview": "Overview",
+    "asset": "Assets",
+    "alerts": "Alerts",
+    "audit": "Audit",
+    "settings": "Settings"
+  },
+  "rail": {
+    "overview": "Overview",
+    "asset": "Assets",
+    "alerts": "Alerts",
+    "qa": "Ask",
+    "audit": "Audit",
+    "settings": "Settings",
+    "demoBadge": "DEMO",
+    "menu": "Navigation"
+  },
+  "meta": {
+    "state": {
+      "online": "Online",
+      "offline": "Offline",
+      "stale": "Stale data",
+      "insufficient": "Insufficient data",
+      "planned_downtime": "Planned downtime",
+      "unknown": "Unknown"
+    },
+    "level": {
+      "info": "Normal",
+      "warn": "Warning",
+      "crit": "Critical",
+      "insufficient": "Insufficient data",
+      "unknown": "Unknown"
+    },
+    "trust": {
+      "trusted": "Trusted",
+      "partial": "Partially trusted",
+      "none": "Untrusted"
+    }
+  },
+  "conditions": {
+    "nominal": "{asset} metrics are within normal range",
+    "windowNoData": "No data in the window for {asset}",
+    "staleWindow": "Data is stale for {asset}",
+    "insufficientData": "Not enough samples to assess {asset}",
+    "vibrationDemo": "Demo channel: simulated degradation waveform"
+  },
+  "tasks": {
+    "phase": {
+      "queued": "Queued",
+      "start": "Running",
+      "running": "Running",
+      "done": "Done",
+      "failed": "Failed",
+      "timeout": "Timed out"
+    },
+    "kind": {
+      "report": "Deep report",
+      "learn": "Learning",
+      "run-now": "Manual run",
+      "scan": "Scan",
+      "ask": "Ask"
+    },
+    "statusLine": "{kind} · {phase}",
+    "timedOut": "Task timed out and was cancelled",
+    "errorWithCode": "Task failed: {msg}"
+  },
+  "qa": {
+    "gateRefusedBody": "No data to assess: the asset has no valid snapshot, so the model was not invoked.",
+    "providerFailedBody": "The model service is temporarily unavailable; please try again later.",
+    "degradedBadge": "Low confidence",
+    "askFailed": "Ask failed: {msg}",
+    "placeholder": "Ask a question about this asset…",
+    "title": "Ask",
+    "history": "History",
+    "newThread": "New thread"
+  },
+  "errors": {
+    "_comment": "keys mirror oxpecker/errors.py codes; en intentionally falls back to the backend's English text via apiMsg() — add a key here only to override",
+    "http_pin_required_write": "Write operations without the HMI PIN are limited to loopback-bound local access; reverse-proxy topologies must set hmi_pin",
+    "http_pin_required_configuration": "Device and connector configuration requires the HMI PIN to be enabled",
+    "http_pin_required_scan": "Network scan requires the HMI PIN (or access from the host itself)",
+    "http_unauthorized": "Unauthorized; enter the PIN first",
+    "http_demo_cross_origin": "Cross-origin writes are disabled in demo mode",
+    "http_rate_limited": "Too many attempts; try again later",
+    "http_bad_pin": "Bad PIN",
+    "http_not_found": "Not found",
+    "cfg_unknown_asset": "Unknown asset",
+    "cfg_asset_exists": "Asset ID already exists",
+    "cfg_asset_id_mismatch": "URL asset ID does not match the configuration body",
+    "cfg_config_changed": "Configuration has changed; re-download the backup before confirming deletion",
+    "cfg_credential_id_bound": "Bound credentials cannot be overwritten; create a new credential and update the asset",
+    "task_timeout": "Task timed out and was cancelled",
+    "task_recovered_after_restart": "The server restarted before the task finished; the result is unknown. Please trigger it again",
+    "disc_llm_unavailable": "Model unavailable: {msg}",
+    "disc_llm_provider_failed": "Provider call failed: {msg}",
+    "disc_llm_unparseable": "Model returned no parseable suggestion structure",
+    "disc_llm_invalid_payload": "Model suggestion list missing or invalid"
+  },
+  "demo": {
+    "banner": "Demo mode — simulated data, not connected to real equipment"
+  }
+}

@@ -1,7 +1,8 @@
 // Thin typed HTTP client against the FastAPI backend.
 //
 // The backend returns a uniform envelope {ok, data?, error?}. Helpers here unwrap
-// it so views get `data` directly or throw a readable Chinese error. The auth
+// it so views get `data` directly or throw a readable error (English text +
+// optional machine code; see i18n/apiMsg.ts for localization). The auth
 // token (optional shared PIN) is attached automatically from sessionStorage.
 
 // The SPA is served from "/" (FastAPI FileResponse at root) and assets under
@@ -15,6 +16,9 @@ export interface Envelope<T = unknown> {
   ok: boolean
   data: T | null
   error: string | null
+  // stable machine identifier (oxpecker/errors.py); present only on failures
+  // that carry one — lets the UI localize by code (i18n/apiMsg.ts)
+  code?: string | null
 }
 
 let _token = ''
@@ -57,14 +61,16 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new ApiError('无法连接服务器，请检查网络或服务是否运行')
+    throw new ApiError('Cannot reach the server; check the network or whether the service is running')
   }
   let env: Envelope<T>
   try {
     env = (await res.json()) as Envelope<T>
   } catch {
     // non-JSON body (e.g. an HTML error page from a proxy) → readable error
-    throw new ApiError(res.ok ? '服务器返回了无法解析的响应' : `请求失败 (${res.status})`)
+    throw new ApiError(
+      res.ok ? 'The server returned an unparseable response' : `Request failed (${res.status})`,
+    )
   }
   if (env.ok) return env.data as T
   // treat unauth specially so the app can prompt for PIN
@@ -74,13 +80,21 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
       const cb = _onUnauthorized
       cb()
     }
-    throw new UnauthorizedError(env.error || 'unauthorized')
+    throw new UnauthorizedError(env.error || 'unauthorized', env.code ?? undefined)
   }
-  throw new ApiError(env.error || `请求失败 (${res.status})`)
+  throw new ApiError(env.error || `Request failed (${res.status})`, env.code ?? undefined)
 }
 
-export class ApiError extends Error {}
-export class UnauthorizedError extends Error {}
+export class ApiError extends Error {
+  constructor(msg: string, public code?: string) {
+    super(msg)
+  }
+}
+export class UnauthorizedError extends Error {
+  constructor(msg: string, public code?: string) {
+    super(msg)
+  }
+}
 
 export const api = {
   get: <T>(url: string) => request<T>('GET', url),
@@ -95,7 +109,7 @@ export const api = {
 export async function downloadFile(url: string, filename: string): Promise<void> {
   const res = await fetch(`${BASE}${url}`, { headers: headers() })
   if (res.status === 401) throw new UnauthorizedError('unauthorized')
-  if (!res.ok) throw new ApiError(`下载失败 (${res.status})`)
+  if (!res.ok) throw new ApiError(`Download failed (${res.status})`)
   const blob = await res.blob()
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
@@ -115,7 +129,7 @@ export async function downloadJsonFile<T>(url: string, filename: string): Promis
     }
     throw new UnauthorizedError('unauthorized')
   }
-  if (!res.ok) throw new ApiError(`下载失败 (${res.status})`)
+  if (!res.ok) throw new ApiError(`Download failed (${res.status})`)
   let data: T
   try {
     data = JSON.parse(await res.text()) as T
