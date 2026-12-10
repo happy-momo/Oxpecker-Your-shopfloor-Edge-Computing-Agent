@@ -473,13 +473,13 @@ sequenceDiagram
     S->>A: analyze(samples, asset thresholds)
     A-->>S: AnalyticsSnapshot (facts + coverage/state)
     S->>W: archive snapshot and runlog outcome
-    S->>B: publish snapshot; derive/publish alert transitions
+    S->>B: publish snapshot, derive/publish alert transitions
     B-->>API: snapshot / alert event
     API-->>UI: SSE update
     UI-->>UI: update fleet cards and live views
     opt Deep-report or learn cron slot is due
       S->>S: dispatch background job (job semaphore + per-asset lock)
-      Note over S,Q: fire-and-forget — the tick never blocks on an LLM call; the job runs to completion later
+      Note over S,Q: fire-and-forget — the tick never blocks on an LLM call, the job runs to completion later
       Q->>G: check latest snapshot presence/freshness or learn policy
       alt Fresh snapshot, quality policy satisfied
         Q->>L: task + snapshot + bounded asset/history context
@@ -489,12 +489,12 @@ sequenceDiagram
         Q->>W: archive report/knowledge and audit outcome
       else Thin window (insufficient / low coverage) carrying a real alert
         G-->>Q: degraded pass, reason annotated
-        Q->>L: interpret WITH the alarm; low-confidence prefix attached
+        Q->>L: interpret WITH the alarm, low-confidence prefix attached
         L-->>Q: result marked degraded
         Q->>W: audit the degraded pass (alarm surfaced, not gated)
       else Snapshot missing, stale, or otherwise unusable
         G-->>Q: refusal reason
-        Q->>W: record gated/no-data outcome; do not call provider
+        Q->>W: record gated/no-data outcome, do not call provider
       end
     end
     opt Eval cron slot is due
