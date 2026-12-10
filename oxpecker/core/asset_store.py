@@ -494,6 +494,12 @@ class AssetStore:
     # runlog (audit ledger, P2) — append-only JSON lines
     # ------------------------------------------------------------------ #
     def append_runlog(self, asset_id: str, record: dict[str, Any]) -> None:
+        # M-2 (0.8.8): runlog_enabled=false stops the ledger entirely (it
+        # used to gate only pruning — operators turning the ledger off to
+        # save disk/IO kept writing every row anyway). Reads stay available;
+        # only writes are gated. Flipped from config by the service graph.
+        if not self.runlog_enabled:
+            return
         # P4: rides append_row so the truncate counter stays honest
         self.append_row(self.runlog_path(asset_id), record)
 

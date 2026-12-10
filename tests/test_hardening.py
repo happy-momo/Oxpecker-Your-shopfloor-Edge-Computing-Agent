@@ -188,3 +188,36 @@ def test_allow_open_hmi_restores_writes(tmp_path: Path, monkeypatch) -> None:
     client = _no_pin_client(tmp_path, hmi_host="0.0.0.0")
     r = client.post("/api/assets/pump1/feedback", json={"note": "x"})
     assert r.status_code == 200
+
+
+# --------------------------------------------------------------------- #
+# M-2: runlog_enabled=false must actually stop the audit ledger
+# --------------------------------------------------------------------- #
+def test_runlog_disabled_stops_writes(tmp_path: Path) -> None:
+    from oxpecker.core.runlog import log_run_event
+
+    store = _store(tmp_path)
+    store.runlog_enabled = False
+    log_run_event(store, "pump1", "run_once", "ok", reason="x")
+    assert not store.runlog_path("pump1").exists()
+
+
+def test_runlog_enabled_default_writes(tmp_path: Path) -> None:
+    from oxpecker.core.runlog import log_run_event
+
+    store = _store(tmp_path)
+    log_run_event(store, "pump1", "run_once", "ok", reason="x")
+    assert store.runlog_path("pump1").exists()
+
+
+def test_graph_propagates_runlog_flag(tmp_path: Path) -> None:
+    from oxpecker.graph import build_service_graph
+    from oxpecker.config import load_config
+
+    base = json.loads(_cfg_file(tmp_path).read_text(encoding="utf-8"))
+    base["runlog_enabled"] = False
+    base["workspace"] = str(tmp_path / "ws2")
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps(base), encoding="utf-8")
+    g = build_service_graph(load_config(p))
+    assert g.store.runlog_enabled is False
