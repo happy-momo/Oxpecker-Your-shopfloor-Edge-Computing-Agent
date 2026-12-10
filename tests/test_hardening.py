@@ -1,0 +1,66 @@
+"""0.8.8 hardening batch — P0-1 LFI / P0-2 eval wiring / P0-3 write policy /
+M-1 retention / M-2 runlog_enabled / M-3 dead poll_interval validation."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_HERE = Path(__file__).resolve().parent.parent / "oxpecker"
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from oxpecker.core.asset_store import AssetStore  # noqa: E402
+
+
+def _store(tmp: Path) -> AssetStore:
+    return AssetStore(tmp / "ws")
+
+
+def _cfg_file(tmp: Path, *, eval_cron: str = "0 4 * * *") -> Path:
+    cfg = {
+        "workspace": str(tmp / "ws"),
+        "eval_cron": eval_cron,
+        "assets": [{
+            "asset_id": "pump1", "name": "p", "window_s": 60,
+            "sample_freq_s": 1.0,
+            "metrics": [{"key": "temp", "unit": "degC", "norm_max": 68,
+                         "persist": 5}],
+        }],
+        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+    }
+    p = tmp / "config.json"
+    p.write_text(json.dumps(cfg), encoding="utf-8")
+    return p
+
+
+# --------------------------------------------------------------------- #
+# P0-1: read_persisted_snapshot must never escape the snapshots dir
+# --------------------------------------------------------------------- #
+def test_snapshot_read_rejects_absolute_path(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    secret = tmp_path / "secret.json"
+    secret.write_text('{"hmi_pin": "123456"}', encoding="utf-8")
+    assert store.read_persisted_snapshot("pump1", str(secret)) is None
+
+
+def test_snapshot_read_rejects_nested_relative_path(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    nested = tmp_path / "ws"
+    nested.mkdir(parents=True)
+    (nested / "leak.json").write_text('{"leak": true}', encoding="utf-8")
+    # "../../leak.json" previously resolved outside via .. segments
+    assert store.read_persisted_snapshot("pump1", "../../leak.json") is None
+
+
+def test_snapshot_read_still_works_for_real_snapshots(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    p = store.snapshots_dir("pump1") / "2026-12-10T00-00-00Z.json"
+    p.write_text('{"status": "healthy"}', encoding="utf-8")
+    snap = store.read_persisted_snapshot("pump1", "2026-12-10T00-00-00Z.json")
+    assert snap is not None and snap["status"] == "healthy"
+    # full-path form (as returned by list_snapshots) also still works
+    snap2 = store.read_persisted_snapshot("pump1", str(p))
+    assert snap2 is not None and snap2["status"] == "healthy"

@@ -385,12 +385,15 @@ class AssetStore:
     def read_persisted_snapshot(self, asset_id: str, filename: str) -> dict[str, Any] | None:
         """Read one saved snapshot by its (sanitized-window-end) filename.
 
-        `filename` may be bare ("2026-....json") or the full path returned by
-        ``list_snapshots``. Returns None if missing/unparseable.
+        SECURITY (0.8.8, P0-1): `filename` is operator-controlled via the
+        snapshot-detail API. Only the basename is ever used and it is always
+        resolved INSIDE this asset's snapshots dir — an absolute path used
+        to be passed through verbatim, letting a single unauthenticated GET
+        read any JSON file the process could open (config.json included,
+        hmi_pin and all). Full paths as returned by ``list_snapshots`` keep
+        working because only the basename is taken.
         """
-        p = Path(filename)
-        if not p.is_absolute():
-            p = self.snapshots_dir(asset_id) / p.name
+        p = self.snapshots_dir(asset_id) / Path(filename).name
         if not p.exists():
             return None
         try:
