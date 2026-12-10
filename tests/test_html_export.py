@@ -37,7 +37,7 @@ def test_includes_provenance_header() -> None:
 
 def test_degraded_flag_visible() -> None:
     out = render_report_html("# t", None, asset_id="a", date="d", degraded=True)
-    assert "降级" in out
+    assert "degraded" in out
 
 
 def test_markdown_basics_render() -> None:
@@ -88,4 +88,4 @@ def test_download_html_endpoint(tmp_path: Path) -> None:
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
     assert "attachment" in r.headers["content-disposition"]
-    assert "设备报告" in r.text
+    assert "Equipment Report" in r.text

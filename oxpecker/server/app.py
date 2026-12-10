@@ -26,6 +26,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..errors import _MSG
+from .schemas import envelope
+
 # On Windows (and some minimal conda-forge Python builds) the platform MIME
 # registry maps ".js" (and other frontend asset types) to text/plain. Starlette's
 # StaticFiles then serves the built SPA's ES modules with Content-Type:
@@ -214,8 +217,8 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
             return None
         if auth_value and verify_token(auth_value, pin, secret):
             return None
-        return JSONResponse({"ok": False, "data": None, "error": "unauthorized"},
-                            status_code=401)
+        return envelope(False, error=_MSG["http_unauthorized"],
+                        status=401, code="http_unauthorized")
 
     if pin_enabled:
         # Middleware (not per-route Depends) so every current and future /api and
@@ -289,10 +292,10 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
             # outbound destination, so there is no loopback exception (the
             # original contract: no PIN → no device configuration, period).
             if protected_config:
-                return JSONResponse(
-                    {"ok": False, "data": None,
-                     "error": "设备与连接器配置需要先启用 HMI PIN"},
-                    status_code=403,
+                return envelope(
+                    False,
+                    error=_MSG["http_pin_required_configuration"],
+                    status=403, code="http_pin_required_configuration",
                 )
             # Scans and state-changing writes keep one narrow exemption:
             # loopback callers on a LOOPBACK-BOUND server (local CLI
@@ -314,16 +317,15 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
             if trusted_caller:
                 return await call_next(request)
             if protected_scan:
-                return JSONResponse(
-                    {"ok": False, "data": None,
-                     "error": "网络扫描需要先启用 HMI PIN（或从本机访问）"},
-                    status_code=403,
+                return envelope(
+                    False,
+                    error=_MSG["http_pin_required_scan"],
+                    status=403, code="http_pin_required_scan",
                 )
-            return JSONResponse(
-                {"ok": False, "data": None,
-                 "error": "未启用 HMI PIN 时写操作仅限 loopback 绑定的本机访问；"
-                          "反向代理等网络暴露拓扑必须设置 hmi_pin"},
-                status_code=403,
+            return envelope(
+                False,
+                error=_MSG["http_pin_required_write"],
+                status=403, code="http_pin_required_write",
             )
 
     app.include_router(assets_router)
@@ -360,10 +362,10 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                     except ValueError:
                         origin_host = origin
                     if origin_host and origin_host != host:
-                        return JSONResponse(
-                            {"ok": False, "data": None,
-                             "error": "cross-origin writes are disabled in demo mode"},
-                            status_code=403)
+                        return envelope(
+                            False,
+                            error=_MSG["http_demo_cross_origin"],
+                            status=403, code="http_demo_cross_origin")
             return await call_next(request)
 
     # --- PIN exchange ---------------------------------------------------
@@ -375,10 +377,10 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
         # brute-force guard: refuse exchanges while locked out, count failures
         remaining = pin_limiter.locked()
         if remaining > 0:
-            return JSONResponse(
-                {"ok": False, "data": None,
-                 "error": f"too many attempts; retry in {int(remaining) + 1}s"},
-                status_code=429)
+            return envelope(
+                False,
+                error=f"too many attempts; retry in {int(remaining) + 1}s",
+                status=429, code="http_rate_limited")
         if body.pin == pin:
             pin_limiter.record_success()
             return JSONResponse({
@@ -386,8 +388,8 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                 "data": {"enabled": True, "token": token_for(pin, secret)},
             })
         pin_limiter.record_failure()
-        return JSONResponse({"ok": False, "data": None, "error": "bad pin"},
-                            status_code=401)
+        return envelope(False, error=_MSG["http_bad_pin"],
+                        status=401, code="http_bad_pin")
 
     # --- static SPA (only when built) -----------------------------------
     dist = _DIST
@@ -404,8 +406,8 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                     "." not in Path(request.url.path).name:
                 return FileResponse(dist / "index.html",
                                     headers={"Cache-Control": "no-cache"})
-            return JSONResponse({"ok": False, "data": None, "error": "not found"},
-                                status_code=404)
+            return envelope(False, error=_MSG["http_not_found"],
+                            status=404, code="http_not_found")
 
         @app.get("/")
         async def root() -> FileResponse:

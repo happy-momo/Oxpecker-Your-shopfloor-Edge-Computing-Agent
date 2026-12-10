@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 from pymodbus.client import AsyncModbusTcpClient
 
 from ..config.model import SourceKind, SourceSpec
+from ..errors import OxError
 
 DEFAULT_MAX_POINTS = 500
 HARD_MAX_POINTS = 5000
@@ -49,7 +50,7 @@ def _validate_timeout_s(timeout_s: float) -> float:
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) \
             or not math.isfinite(float(timeout_s)) \
             or not _TIMEOUT_MIN_S <= float(timeout_s) <= _TIMEOUT_MAX_S:
-        raise ValueError("扫描连接超时须在 1 到 30 秒之间")
+        raise OxError("disc_scan_timeout_range")
     return float(timeout_s)
 
 # OPC UA numeric data types (NodeId ns=0 identifiers) we consider metrics.
@@ -77,7 +78,7 @@ class DiscoveredPoint:
 def _guard_max_points(max_points: int) -> int:
     if isinstance(max_points, bool) or not isinstance(max_points, int) \
             or max_points < 1:
-        raise ValueError("点位上限必须是正整数")
+        raise OxError("disc_points_limit")
     return min(max_points, HARD_MAX_POINTS)
 
 
@@ -143,13 +144,13 @@ async def connect_opcua_client(url: str, params: dict[str, Any],
         private_key = str(params.get("client_private_key", ""))
         server_certificate = str(params.get("server_certificate", ""))
         if not all((certificate, private_key, server_certificate)):
-            raise ValueError("OPC UA 安全连接需要客户端证书、私钥和可信服务器证书")
+            raise OxError("disc_opcua_secure_needs_certs")
         modes = {
             "sign": ua.MessageSecurityMode.Sign,
             "sign_and_encrypt": ua.MessageSecurityMode.SignAndEncrypt,
         }
         if security_mode not in modes:
-            raise ValueError("OPC UA 安全模式无效")
+            raise OxError("disc_opcua_security_mode")
         client.set_security(
             SecurityPolicyBasic256Sha256,
             certificate,
@@ -301,36 +302,35 @@ async def scan_modbus(url: str, unit_id: int,
     timeout_s = _validate_timeout_s(timeout_s)
 
     if not isinstance(ranges, list) or not ranges:
-        raise ValueError("Modbus 扫描区间不能为空")
+        raise OxError("disc_modbus_area_empty")
     normalized: list[tuple[str, int, int]] = []
     total_registers = 0
     total_coils = 0
     for raw in ranges:
         if not isinstance(raw, dict):
-            raise ValueError("Modbus 扫描区间必须是对象")
+            raise OxError("disc_modbus_area_object")
         area = raw.get("area", "holding_registers")
         if area not in _MODBUS_AREAS:
-            raise ValueError("Modbus 扫描区功能区无效")
+            raise OxError("disc_modbus_area_function")
         start = raw.get("start", 0)
         count = raw.get("count", _MODBUS_PDU_REGISTERS)
         if isinstance(start, bool) or not isinstance(start, int) or not 0 <= start <= 65535:
-            raise ValueError("Modbus 扫描区间起始地址须在 0 到 65535 之间")
+            raise OxError("disc_modbus_area_start")
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            raise ValueError("Modbus 扫描区间长度必须是正整数")
+            raise OxError("disc_modbus_area_length")
         is_coil_area = area in ("coils", "discrete_inputs")
         cap = _MODBUS_PDU_COILS if is_coil_area else _MODBUS_PDU_REGISTERS
         if count > cap:
-            raise ValueError(
-                f"Modbus 扫描区间长度超过单次读取上限（{cap}）")
+            raise OxError("disc_modbus_area_cap", cap=cap)
         if is_coil_area:
             total_coils += count
         else:
             total_registers += count
         if start + count - 1 > 65535:
-            raise ValueError("Modbus 扫描区间地址范围超出寄存器空间")
+            raise OxError("disc_modbus_area_span")
         normalized.append((area, start, count))
     if total_registers > _MODBUS_MAX_TOTAL_REGISTERS:
-        raise ValueError("Modbus 扫描寄存器总数超过上限（2000）")
+        raise OxError("disc_modbus_register_total")
 
     parsed = urlparse(url)
     host = parsed.hostname
@@ -339,7 +339,7 @@ async def scan_modbus(url: str, unit_id: int,
     client = AsyncModbusTcpClient(host, port=port, timeout=timeout_s)
     try:
         if not await client.connect():
-            raise ConnectionError("Modbus TCP 连接失败")
+            raise ConnectionError("Modbus TCP connection failed")
         for area, start, count in normalized:
             try:
                 if area == "coils":
@@ -355,20 +355,21 @@ async def scan_modbus(url: str, unit_id: int,
                     response = await client.read_input_registers(
                         start, count=count, device_id=unit_id)
             except Exception as exc:
-                raise ValueError(
-                    f"Modbus 区间 {area}@{start} 读取失败：{type(exc).__name__}") from exc
+                raise OxError(
+                    "disc_modbus_area_read", area=area, start=start,
+                    exc_type=type(exc).__name__) from exc
             if response.isError():
-                raise ValueError(f"Modbus 区间 {area}@{start} 读取返回错误")
+                raise OxError("disc_modbus_area_error", area=area, start=start)
             values: list[int] | None = None
             bits: list[bool] | None = None
             if area in ("coils", "discrete_inputs"):
                 bits = getattr(response, "bits", None)
                 if not isinstance(bits, list) or len(bits) < count:
-                    raise ValueError(f"Modbus 区间 {area}@{start} 响应不完整")
+                    raise OxError("disc_modbus_area_incomplete", area=area, start=start)
             else:
                 values = getattr(response, "registers", None)
                 if not isinstance(values, list) or len(values) < count:
-                    raise ValueError(f"Modbus 区间 {area}@{start} 响应不完整")
+                    raise OxError("disc_modbus_area_incomplete", area=area, start=start)
             is_coil_area = area in ("coils", "discrete_inputs")
             if is_coil_area:
                 distinct = set(bool(b) for b in bits[:count])
@@ -457,10 +458,11 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
                           params={"timeout_s": timeout_s}, credentials=credentials)
     if not isinstance(observe_s, (int, float)) or isinstance(observe_s, bool) \
             or not math.isfinite(observe_s):
-        raise ValueError("MQTT 观察时长必须是有限数字")
+        raise OxError("disc_mqtt_observe_finite")
     observe_s = float(observe_s)
     if observe_s < _MQTT_MIN_OBSERVE_S or observe_s > _MQTT_MAX_OBSERVE_S:
-        raise ValueError(f"MQTT 观察时长须在 {_MQTT_MIN_OBSERVE_S:g} 到 {_MQTT_MAX_OBSERVE_S:g} 秒之间")
+        raise OxError(
+        "disc_mqtt_observe_range", lo=_MQTT_MIN_OBSERVE_S, hi=_MQTT_MAX_OBSERVE_S)
 
     import aiomqtt
 
@@ -508,7 +510,7 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        raise ValueError(f"MQTT 扫描连接失败：{type(exc).__name__}") from exc
+        raise OxError("disc_mqtt_connect", exc_type=type(exc).__name__) from exc
 
     points = [
         DiscoveredPoint(

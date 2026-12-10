@@ -25,6 +25,7 @@ from ..core.runlog import log_run_event
 from ..ingest import create_source
 from ..server.deps import AppState
 from .schemas import asset_to_dict, fail, is_secret_name, ok, source_to_dict
+from ..errors import OxError, _MSG
 
 router = APIRouter(prefix="/api", tags=["configuration"])
 _ASSET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -84,7 +85,7 @@ class CredentialInput(BaseModel):
 
 class TestConnectorInput(BaseModel):
     asset_id: str
-    name: str = "连接测试"
+    name: str = "connector test"
     kind: str = "machine"
     sample_freq_s: float = 1.0
     window_s: int = 60
@@ -164,74 +165,74 @@ def _asset_record(body: AssetInput) -> dict[str, Any]:
 
 def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
     if not _ASSET_ID.fullmatch(body.asset_id):
-        raise ValueError("设备 ID 仅允许字母、数字、下划线和连字符，且须以字母或数字开头")
+        raise OxError("cfg_asset_id_invalid")
     if not body.name.strip():
-        raise ValueError("设备名称不能为空")
+        raise OxError("cfg_asset_name_required")
     if not math.isfinite(body.sample_freq_s) or body.sample_freq_s <= 0:
-        raise ValueError("采样间隔必须是大于 0 的有限数值")
+        raise OxError("cfg_sample_freq_s_invalid")
     if body.window_s < 1 or body.window_s > 86400:
-        raise ValueError("分析窗口须在 1 到 86400 秒之间")
+        raise OxError("cfg_window_s_range")
     if not body.metrics:
-        raise ValueError("至少配置一个指标")
+        raise OxError("cfg_metric_required")
     keys: set[str] = set()
     for metric in body.metrics:
         if not _METRIC_KEY.fullmatch(metric.key):
-            raise ValueError(f"指标键无效：{metric.key}")
+            raise OxError("cfg_metric_key_invalid", key=metric.key)
         if metric.key in keys:
-            raise ValueError(f"指标键重复：{metric.key}")
+            raise OxError("cfg_metric_key_dup", key=metric.key)
         keys.add(metric.key)
         if metric.persist < 1 or metric.min_samples < 0:
-            raise ValueError(f"指标 {metric.key} 的样本要求无效")
+            raise OxError("cfg_metric_sample_req", key=metric.key)
         values = [getattr(metric, name) for name in (
             "norm_min", "norm_max", "warn_min", "warn_max", "crit_min", "crit_max")]
         if any(value is not None and not math.isfinite(value) for value in values):
-            raise ValueError(f"指标 {metric.key} 的阈值必须是有限数字")
+            raise OxError("cfg_metric_threshold_finite", metric=metric.key)
         if metric.warn_min is not None and metric.warn_max is not None \
                 and metric.warn_min > metric.warn_max:
-            raise ValueError(f"指标 {metric.key} 的警告下限不能大于警告上限")
+            raise OxError("cfg_metric_threshold_order", metric=metric.key, band="warn")
         if metric.crit_min is not None and metric.crit_max is not None \
                 and metric.crit_min > metric.crit_max:
-            raise ValueError(f"指标 {metric.key} 的严重下限不能大于严重上限")
+            raise OxError("cfg_metric_threshold_order", metric=metric.key, band="critical")
         if metric.warn_min is not None and metric.warn_max is not None \
                 and metric.crit_min is not None and metric.crit_max is not None \
                 and metric.crit_max > metric.warn_min and metric.crit_min < metric.warn_max:
-            raise ValueError(f"指标 {metric.key} 的严重区间与警告区间重叠")
+            raise OxError("cfg_metric_band_overlap", metric=metric.key)
 
     source = body.source
     source_kind = source.kind
     if source_kind not in _ENABLED_SOURCE_KINDS:
-        raise ValueError(f"{source_kind.value} 尚未接入，当前不能启用")
+        raise OxError("cfg_source_kind_not_enabled", kind=source_kind.value)
     if source.credential_id and not _ASSET_ID.fullmatch(source.credential_id):
-        raise ValueError("凭据标识格式无效")
+        raise OxError("cfg_credential_id_format")
     if source.kind == SourceKind.REST:
         parsed = urlparse(source.url)
         if len(source.url) > 2048 or parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError("REST 地址必须是有效的 HTTP 或 HTTPS URL")
+            raise OxError("cfg_rest_url_invalid")
         try:
             port = parsed.port
         except ValueError as exc:
-            raise ValueError("REST 地址端口无效") from exc
+            raise OxError("cfg_source_url_port") from exc
         if port is not None and not 1 <= port <= 65535:
-            raise ValueError("REST 地址端口无效")
+            raise OxError("cfg_source_url_port")
         if parsed.username or parsed.password or parsed.fragment:
-            raise ValueError("REST 地址不能包含用户名、密码或片段")
+            raise OxError("cfg_rest_url_parts")
         if parsed.hostname.lower() == "metadata.google.internal":
-            raise ValueError("REST 地址不允许指向云元数据服务")
+            raise OxError("cfg_source_metadata")
         try:
             address = ipaddress.ip_address(parsed.hostname)
         except ValueError:
             address = None
         if address and (address.is_link_local or address.is_unspecified or address.is_multicast):
-            raise ValueError("REST 地址不允许使用链路本地、未指定或组播地址")
+            raise OxError("cfg_source_link_local")
         if any(is_secret_name(key) for key, _ in parse_qsl(parsed.query)):
-            raise ValueError("REST 地址不能在查询参数中携带凭据，请改用后端凭据配置")
+            raise OxError("cfg_rest_url_credentials")
         allowed_params = {
             "timeout_s", "start_param", "end_param", "timestamp_field",
             "response_path", "field_map",
         }
         unknown_params = set(source.params) - allowed_params
         if unknown_params:
-            raise ValueError(f"REST 配置包含不支持的参数：{', '.join(sorted(unknown_params))}")
+            raise OxError("cfg_source_unsupported_params_named", kind="REST", params=', '.join(sorted(unknown_params)))
         # M-3 (0.8.8): no poll_interval_s validation here — REST pulls one
         # window per scheduler tick and never polls. Its cadence is
         # monitor_interval_s. The field is only meaningful for the
@@ -239,43 +240,43 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         if not str(source.params.get("start_param", "start")).strip() \
                 or not str(source.params.get("end_param", "end")).strip() \
                 or source.params.get("start_param", "start") == source.params.get("end_param", "end"):
-            raise ValueError("REST 开始和结束时间参数必须非空且不能相同")
+            raise OxError("cfg_rest_start_end")
         field_map = source.params.get("field_map", {})
         if not isinstance(field_map, dict):
-            raise ValueError("REST 指标字段映射必须是对象")
+            raise OxError("cfg_field_map_object", kind="REST")
         unknown_metrics = set(field_map) - keys
         if unknown_metrics:
-            raise ValueError(f"REST 字段映射引用了未配置指标：{', '.join(sorted(unknown_metrics))}")
+            raise OxError("cfg_field_map_unknown_metrics", kind="REST", params=', '.join(sorted(unknown_metrics)))
         if any(not isinstance(value, str) or not value.strip() for value in field_map.values()):
-            raise ValueError("REST 来源字段名不能为空")
+            raise OxError("cfg_field_map_empty_field", kind="REST")
         if source.credential_id and not _ASSET_ID.fullmatch(source.credential_id):
-            raise ValueError("凭据标识格式无效")
+            raise OxError("cfg_credential_id_format")
         timeout_s = source.params.get("timeout_s", 10)
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) \
                 or not math.isfinite(timeout_s) or not 1 <= timeout_s <= 30:
-            raise ValueError("连接超时须在 1 到 30 秒之间")
+            raise OxError("cfg_source_timeout_range")
     elif source.kind == SourceKind.MQTT:
         parsed = urlparse(source.url)
         if len(source.url) > 2048 or parsed.scheme not in ("mqtt", "mqtts") or not parsed.hostname:
-            raise ValueError("MQTT 地址必须是有效的 mqtt:// 或 mqtts:// URL")
+            raise OxError("ingest_mqtt_url_invalid")
         try:
             port = parsed.port
         except ValueError as exc:
-            raise ValueError("MQTT 地址端口无效") from exc
+            raise OxError("ingest_mqtt_url_port") from exc
         if port is not None and not 1 <= port <= 65535:
-            raise ValueError("MQTT 地址端口无效")
+            raise OxError("ingest_mqtt_url_port")
         if parsed.username or parsed.password or parsed.path not in ("", "/") \
                 or parsed.query or parsed.fragment:
-            raise ValueError("MQTT 地址不能包含凭据、路径、查询参数或片段")
+            raise OxError("ingest_mqtt_url_parts")
         topic = source.topic.strip()
         if not topic or len(topic.encode("utf-8")) > 65535 or "\x00" in topic:
-            raise ValueError("MQTT topic 必须是有效的非空主题过滤器")
+            raise OxError("cfg_mqtt_topic_invalid")
         levels = topic.split("/")
         if any(("#" in level and level != "#") or ("+" in level and level != "+")
                for level in levels) or any(
                    level == "#" for level in levels[:-1]
                ):
-            raise ValueError("MQTT topic 中的 + 和 # 必须作为独立主题级别使用，# 只能位于末尾")
+            raise OxError("cfg_mqtt_topic_wildcard")
         # M-3 (0.8.8): no poll_interval_s validation — MQTT buffers a live
         # subscription and never polls; its cadence is monitor_interval_s.
         allowed_params = {
@@ -283,48 +284,48 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         }
         unknown_params = set(source.params) - allowed_params
         if unknown_params:
-            raise ValueError(f"MQTT 配置包含不支持的参数：{', '.join(sorted(unknown_params))}")
+            raise OxError("cfg_source_unsupported_params_named", kind="MQTT", params=', '.join(sorted(unknown_params)))
         timeout_s = source.params.get("timeout_s", 10)
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) \
                 or not math.isfinite(timeout_s) or not 1 <= timeout_s <= 30:
-            raise ValueError("连接超时须在 1 到 30 秒之间")
+            raise OxError("cfg_source_timeout_range")
         qos = source.params.get("qos", 0)
         if isinstance(qos, bool) or not isinstance(qos, int) or qos not in (0, 1, 2):
-            raise ValueError("MQTT QoS 必须是 0、1 或 2")
+            raise OxError("cfg_source_qos")
         timestamp_field = source.params.get("timestamp_field", "ts")
         response_path = source.params.get("response_path", "")
         if not isinstance(timestamp_field, str) or not timestamp_field.strip() \
                 or not isinstance(response_path, str):
-            raise ValueError("MQTT 时间戳字段和响应路径无效")
+            raise OxError("cfg_mqtt_paths_invalid")
         if any(not part for part in timestamp_field.split(".")) \
                 or (response_path and any(not part for part in response_path.split("."))):
-            raise ValueError("MQTT 时间戳字段和响应路径不能包含空路径段")
+            raise OxError("cfg_mqtt_paths_empty_segment")
         field_map = source.params.get("field_map", {})
         if not isinstance(field_map, dict):
-            raise ValueError("MQTT 指标字段映射必须是对象")
+            raise OxError("cfg_field_map_object", kind="MQTT")
         unknown_metrics = set(field_map) - keys
         if unknown_metrics:
-            raise ValueError(f"MQTT 字段映射引用了未配置指标：{', '.join(sorted(unknown_metrics))}")
+            raise OxError("cfg_field_map_unknown_metrics", kind="MQTT", params=', '.join(sorted(unknown_metrics)))
         if any(not isinstance(value, str) or not value.strip() for value in field_map.values()):
-            raise ValueError("MQTT 来源字段名不能为空")
+            raise OxError("cfg_field_map_empty_field", kind="MQTT")
         if any(any(not part for part in value.split(".")) for value in field_map.values()):
-            raise ValueError("MQTT 来源字段路径不能包含空路径段")
+            raise OxError("cfg_mqtt_field_path_empty_segment")
         if source.credential_id and not _ASSET_ID.fullmatch(source.credential_id):
-            raise ValueError("凭据标识格式无效")
+            raise OxError("cfg_credential_id_format")
     elif source.kind == SourceKind.OPCUA:
         parsed = urlparse(source.url)
         if len(source.url) > 2048 or parsed.scheme != "opc.tcp" or not parsed.hostname:
-            raise ValueError("OPC UA 地址必须是有效的 opc.tcp:// URL")
+            raise OxError("ingest_opcua_url_invalid")
         try:
             port = parsed.port
         except ValueError as exc:
-            raise ValueError("OPC UA 地址端口无效") from exc
+            raise OxError("ingest_opcua_url_port") from exc
         if port is not None and not 1 <= port <= 65535:
-            raise ValueError("OPC UA 地址端口无效")
+            raise OxError("ingest_opcua_url_port")
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("OPC UA 地址不能包含凭据、查询参数或片段")
+            raise OxError("ingest_opcua_url_parts")
         if parsed.hostname.lower() == "metadata.google.internal":
-            raise ValueError("OPC UA 地址不允许指向云元数据服务")
+            raise OxError("ingest_opcua_metadata")
         try:
             address = ipaddress.ip_address(parsed.hostname)
         except ValueError:
@@ -332,63 +333,63 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         if address and (
             address.is_link_local or address.is_unspecified or address.is_multicast
         ):
-            raise ValueError("OPC UA 地址不允许使用链路本地、未指定或组播地址")
+            raise OxError("ingest_opcua_link_local")
         if source.poll_interval_s < 0.1 or source.poll_interval_s > 3600 \
                 or not math.isfinite(source.poll_interval_s):
-            raise ValueError("OPC UA 采集间隔须在 0.1 到 3600 秒之间")
+            raise OxError("ingest_opcua_poll_interval")
         allowed_params = {
             "timeout_s", "node_map", "security_mode", "client_certificate",
             "client_private_key", "server_certificate",
         }
         unknown_params = set(source.params) - allowed_params
         if unknown_params:
-            raise ValueError(f"OPC UA 配置包含不支持的参数：{', '.join(sorted(unknown_params))}")
+            raise OxError("cfg_source_unsupported_params_named", kind="OPC UA", params=', '.join(sorted(unknown_params)))
         timeout_s = source.params.get("timeout_s", 10)
         if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) \
                 or not math.isfinite(timeout_s) or not 1 <= timeout_s <= 30:
-            raise ValueError("OPC UA 连接超时须在 1 到 30 秒之间")
+            raise OxError("ingest_opcua_timeout_range")
         node_map = source.params.get("node_map")
         if not isinstance(node_map, dict) or set(node_map) != keys:
-            raise ValueError("OPC UA 节点映射必须为每个已配置指标各指定一个 NodeId")
+            raise OxError("cfg_source_node_map")
         if any(not isinstance(node_id, str) or not node_id.strip() for node_id in node_map.values()):
-            raise ValueError("OPC UA NodeId 不能为空")
+            raise OxError("cfg_opcua_nodeid_empty")
         security_mode = source.params.get("security_mode", "none")
         if not isinstance(security_mode, str) \
                 or security_mode not in {"none", "sign", "sign_and_encrypt"}:
-            raise ValueError("OPC UA 安全模式无效")
+            raise OxError("ingest_opcua_security_mode")
         certificate_fields = (
             source.params.get("client_certificate", ""),
             source.params.get("client_private_key", ""),
             source.params.get("server_certificate", ""),
         )
         if security_mode == "none" and any(certificate_fields):
-            raise ValueError("OPC UA 无安全模式不能配置证书路径")
+            raise OxError("ingest_opcua_no_security_certs")
         if security_mode != "none" and not all(
             isinstance(path, str) and path.strip() for path in certificate_fields
         ):
-            raise ValueError("OPC UA 安全连接需要客户端证书、私钥和可信服务器证书")
+            raise OxError("ingest_opcua_secure_needs_certs")
         if source.credential_id and not _ASSET_ID.fullmatch(source.credential_id):
-            raise ValueError("凭据标识格式无效")
+            raise OxError("cfg_credential_id_format")
     elif source.kind == SourceKind.MODBUS:
         if source.credential_id:
-            raise ValueError("Modbus TCP 不支持连接凭据")
+            raise OxError("ingest_modbus_no_creds")
         register_map = source.params.get("register_map")
         if not isinstance(register_map, dict) or set(register_map) != keys:
-            raise ValueError("Modbus 寄存器映射必须为每个已配置指标各指定一项")
+            raise OxError("cfg_source_register_map")
     else:
         allowed_params = {"regime", "sample_freq_s"}
         unknown_params = set(source.params) - allowed_params
         if unknown_params:
-            raise ValueError(f"模拟数据配置包含不支持的参数：{', '.join(sorted(unknown_params))}")
+            raise OxError("cfg_source_unsupported_params_named", kind="Simulator", params=', '.join(sorted(unknown_params)))
         if any(metric.key not in {"temp", "vibration", "rpm"} for metric in body.metrics):
-            raise ValueError("模拟数据仅支持 temp、vibration、rpm 指标")
+            raise OxError("cfg_simulator_metrics")
         simulated_frequency = source.params.get("sample_freq_s", body.sample_freq_s)
         if not isinstance(simulated_frequency, (int, float)) or isinstance(simulated_frequency, bool) \
                 or not math.isfinite(simulated_frequency) or simulated_frequency <= 0:
-            raise ValueError("模拟数据采样间隔必须是大于 0 的有限数值")
+            raise OxError("cfg_simulator_sample_freq")
         regime = source.params.get("regime", "clean")
         if regime not in {"clean", "shift", "spike", "degrade", "offline", "fault"}:
-            raise ValueError("模拟数据工况无效")
+            raise OxError("cfg_simulator_regime")
     asset = asset_from_dict(_asset_record(body))
     spec = SourceSpec(
         kind=source.kind,
@@ -417,7 +418,7 @@ def _audit_configuration_change(
         )
     except OSError as exc:
         logger.error("configuration audit write failed for {a}: {e}", a=asset_id, e=exc)
-        return "配置已保存，但审计记录写入失败"
+        return _MSG["cfg_audit_write_failed"]
     return None
 
 
@@ -452,50 +453,61 @@ async def configuration(request: Request) -> Any:
 async def put_credentials(request: Request, credential_id: str, body: CredentialInput) -> Any:
     state = await _state(request)
     if not _ASSET_ID.fullmatch(credential_id):
-        return fail("凭据标识格式无效", status=400)
+        return fail(_MSG["cfg_credential_id_format"], status=400,
+                    code="cfg_credential_id_format")
     cleaned: dict[str, str] = {}
     if body.headers and (
         body.username is not None or body.password is not None
         or body.private_key_password is not None
     ):
-        return fail("REST 请求头与协议用户名密码不能同时提交", status=400)
+        return fail("REST header credentials and protocol username/password cannot be submitted together", status=400,
+                    code="cred_mixed_forms")
     if body.headers:
         for name, value in body.headers.items():
             key = name.lower().strip()
             if key not in _ALLOWED_HEADERS:
-                return fail(f"不支持的认证请求头：{name}", status=400)
+                return fail(f"Unsupported auth header: {name}", status=400,
+                        code="cred_header_unsupported")
             if not value or len(value) > 4096 or "\r" in value or "\n" in value:
-                return fail("认证值不能为空、不能换行且长度不能超过 4096 字符", status=400)
+                return fail("Auth value must not be empty, contain line breaks, or exceed 4096 characters", status=400,
+                    code="cred_value_invalid")
             cleaned[key] = value
     elif body.username is not None or body.password is not None \
             or body.private_key_password is not None:
         if (body.username is None) != (body.password is None):
-            return fail("MQTT/OPC UA 用户名和密码必须同时填写", status=400)
+            return fail("MQTT/OPC UA username and password must be provided together", status=400,
+                    code="cred_pair_required")
         if body.username is not None and (not body.username or not body.password):
-            return fail("用户名和密码不能为空", status=400)
+            return fail("Username and password must not be empty", status=400,
+                    code="cred_pair_required")
         if body.private_key_password is not None and not body.private_key_password:
-            return fail("私钥密码不能为空", status=400)
+            return fail("Private-key passphrase must not be empty", status=400,
+                    code="cred_value_invalid")
         values = [
             value for value in (body.username, body.password, body.private_key_password)
             if value is not None
         ]
         if not values:
-            return fail("至少填写一项协议凭据", status=400)
+            return fail("Provide at least one protocol credential", status=400,
+                    code="cred_value_invalid")
         if any(len(value) > 4096 or "\r" in value or "\n" in value for value in values):
-            return fail("认证值不能换行且长度不能超过 4096 字符", status=400)
+            return fail("Auth value must not contain line breaks or exceed 4096 characters", status=400,
+                    code="cred_value_invalid")
         if body.username is not None and body.password is not None:
             cleaned = {"username": body.username, "password": body.password}
         if body.private_key_password is not None:
             cleaned["private_key_password"] = body.private_key_password
     else:
-        return fail("请填写 REST 认证请求头、MQTT/OPC UA 用户名密码或私钥密码", status=400)
+        return fail("Provide REST auth headers, MQTT/OPC UA username/password, or a private-key passphrase", status=400,
+                    code="cred_empty")
     async with state.configuration_lock:
         if any(source.credential_id == credential_id for source in state.config.sources):
-            return fail("已绑定凭据不可直接覆盖，请创建新凭据并更新设备配置", status=409)
+            return fail(_MSG["cfg_credential_id_bound"], status=409,
+                        code="cfg_credential_id_bound")
         try:
             state.credential_vault.put(credential_id, cleaned)
         except (RuntimeError, ValueError, OSError) as exc:
-            return fail(str(exc), status=400)
+            return fail(str(exc), status=400, code=getattr(exc, "code", None))
     return ok(data={"credential_id": credential_id, "configured": True})
 
 
@@ -503,14 +515,16 @@ async def put_credentials(request: Request, credential_id: str, body: Credential
 async def delete_credentials(request: Request, credential_id: str) -> Any:
     state = await _state(request)
     if not _ASSET_ID.fullmatch(credential_id):
-        return fail("凭据标识格式无效", status=400)
+        return fail(_MSG["cfg_credential_id_format"], status=400,
+                    code="cfg_credential_id_format")
     async with state.configuration_lock:
         if any(source.credential_id == credential_id for source in state.config.sources):
-            return fail("该凭据仍被设备配置引用，不能删除", status=409)
+            return fail("Credential is still referenced by an asset; it cannot be deleted", status=409,
+                    code="cred_in_use")
         try:
             state.credential_vault.delete(credential_id)
         except (RuntimeError, ValueError, OSError) as exc:
-            return fail(str(exc), status=400)
+            return fail(str(exc), status=400, code=getattr(exc, "code", None))
     return ok(data={"deleted": True})
 
 
@@ -518,12 +532,14 @@ async def delete_credentials(request: Request, credential_id: str) -> Any:
 async def test_connector(request: Request, body: TestConnectorInput) -> Any:
     state = await _state(request)
     if body.window_s < 5 or body.window_s > 300:
-        return fail("测试窗口须在 5 到 300 秒之间", status=400)
+        return fail("Test window must be between 5 and 300 seconds", status=400,
+                    code="cfg_test_window")
     if body.source.kind not in (
         SourceKind.SIMULATOR, SourceKind.REST, SourceKind.MQTT,
         SourceKind.OPCUA, SourceKind.MODBUS,
     ):
-        return fail("该通信协议尚未接入", status=400)
+        return fail("This protocol is not wired up yet", status=400,
+                    code="cfg_source_kind")
     try:
         test_asset = AssetInput(
             asset_id=body.asset_id, name=body.name, kind=body.kind,
@@ -534,7 +550,7 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
         credentials = state.credential_vault.get(spec.credential_id) if spec.credential_id else {}
         src = create_source(spec, credentials=credentials)
     except (KeyError, RuntimeError, TypeError, ValueError, NotImplementedError) as exc:
-        return fail(str(exc), status=400)
+        return fail(str(exc), status=400, code=getattr(exc, "code", None))
 
     checks: list[dict[str, Any]] = []
     total_samples = 0
@@ -563,20 +579,20 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                             timeout=min(float(spec.params.get("timeout_s", 10)), 30),
                         )
                     except TimeoutError:
-                        issues.append("等待实时数据超时")
-                        checks.append({"run": index + 1, "ok": False, "error": "等待消息超时"})
+                        issues.append("Timed out waiting for realtime data")
+                        checks.append({"run": index + 1, "ok": False, "error": "Timed out waiting for a message"})
                         break
                     except Exception as exc:
                         issues.append(
-                            "MQTT 消息接收失败" if spec.kind == SourceKind.MQTT
+                            "MQTT message receive failed" if spec.kind == SourceKind.MQTT
                             else (
-                                "OPC UA 节点读取失败" if spec.kind == SourceKind.OPCUA
-                                else "Modbus 寄存器读取失败"
+                                "OPC UA node read failed" if spec.kind == SourceKind.OPCUA
+                                else "Modbus register read failed"
                             )
                         )
                         checks.append({
                             "run": index + 1, "ok": False,
-                            "error": f"连接器返回 {type(exc).__name__}",
+                            "error": f"Connector raised {type(exc).__name__}",
                         })
                         break
                     if samples or asyncio.get_running_loop().time() >= realtime_deadline:
@@ -585,21 +601,21 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                 if not samples:
                     if not checks or checks[-1]["run"] != index + 1:
                         issues.append(
-                            "测试期间未收到 MQTT 消息" if spec.kind == SourceKind.MQTT
+                            "No MQTT message received during the test" if spec.kind == SourceKind.MQTT
                             else (
-                                "测试期间未读取到 OPC UA 数据"
+                                "No OPC UA data read during the test"
                                 if spec.kind == SourceKind.OPCUA
-                                else "测试期间未读取到 Modbus 数据"
+                                else "No Modbus data read during the test"
                             )
                         )
                         checks.append({
                             "run": index + 1, "ok": False,
                             "error": (
-                                "测试期间未收到消息" if spec.kind == SourceKind.MQTT
+                                "No message received during the test" if spec.kind == SourceKind.MQTT
                                 else (
-                                    "测试期间未读取到 OPC UA 数据"
+                                    "No OPC UA data read during the test"
                                     if spec.kind == SourceKind.OPCUA
-                                    else "测试期间未读取到 Modbus 数据"
+                                    else "No Modbus data read during the test"
                                 )
                             ),
                         })
@@ -613,14 +629,14 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                         timeout=min(float(spec.params.get("timeout_s", 10)), 30),
                     )
                 except TimeoutError:
-                    issues.append(f"第 {index + 1} 次采集超时")
-                    checks.append({"run": index + 1, "ok": False, "error": "请求超时"})
+                    issues.append(f"Run {index + 1} timed out")
+                    checks.append({"run": index + 1, "ok": False, "error": "Request timed out"})
                     continue
                 except Exception as exc:
-                    issues.append(f"第 {index + 1} 次采集失败")
+                    issues.append(f"Run {index + 1} failed")
                     checks.append({
                         "run": index + 1, "ok": False,
-                        "error": f"连接器返回 {type(exc).__name__}",
+                        "error": f"Connector raised {type(exc).__name__}",
                     })
                     continue
             total_samples += len(samples)
@@ -638,7 +654,7 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
             sample_coverage = len(samples) / expected_samples
             if sample_coverage < state.config.coverage_threshold:
                 run_issues.append(
-                    f"第 {index + 1} 次采集覆盖率不足："
+                    f"Run {index + 1} coverage below threshold: "
                     f"{sample_coverage:.0%}/{state.config.coverage_threshold:.0%}")
             for row in samples:
                 stamp = row.get("ts")
@@ -648,10 +664,10 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                         parsed = parsed.replace(tzinfo=UTC)
                     parsed_times.append(parsed.astimezone(UTC))
                 except (TypeError, ValueError):
-                    run_issues.append("时间戳缺失或格式无效")
+                    run_issues.append("Timestamp missing or invalid")
                     continue
                 if parsed < start or parsed >= end:
-                    run_issues.append("样本时间戳超出请求窗口")
+                    run_issues.append("Sample timestamp outside the requested window")
                 if latest_timestamp is None or parsed > latest_timestamp:
                     latest_timestamp = parsed
                 for metric in asset.metrics:
@@ -662,25 +678,25 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                         isinstance(value, bool) or not isinstance(value, (int, float))
                         or not math.isfinite(value)
                     ):
-                        run_issues.append(f"指标 {metric.key} 不是有效数值")
+                        run_issues.append(f"Metric {metric.key} has a non-numeric value")
                     else:
                         metric_counts[metric.key] += 1
                         metric_sample_counts[metric.key] += 1
             if not samples:
-                run_issues.append("采集窗口无样本")
+                run_issues.append("No samples in the collection window")
             if parsed_times and parsed_times != sorted(parsed_times):
-                run_issues.append("样本时间顺序异常")
+                run_issues.append("Sample timestamps out of order")
             if len(set(parsed_times)) != len(parsed_times):
-                run_issues.append("样本时间戳重复")
+                run_issues.append("Duplicate sample timestamps")
             for metric in asset.metrics:
                 required = metric.min_samples
                 if metric_counts[metric.key] < required:
                     run_issues.append(
-                        f"指标 {metric.key} 有效样本不足：{metric_counts[metric.key]}/{required}")
+                        f"Metric {metric.key} has too few valid samples: {metric_counts[metric.key]}/{required}")
                 metric_coverage = metric_counts[metric.key] / expected_samples
                 if metric_coverage < state.config.coverage_threshold:
                     run_issues.append(
-                        f"指标 {metric.key} 覆盖率不足："
+                        f"Metric {metric.key} coverage below threshold: "
                         f"{metric_coverage:.0%}/{state.config.coverage_threshold:.0%}")
             issues.extend(run_issues)
             checks.append({
@@ -701,10 +717,10 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
     if latest_timestamp is not None:
         age_s = (now - latest_timestamp).total_seconds()
         if age_s > state.config.data_freshness_s:
-            issues.append(f"最新样本已过期：{int(age_s)} 秒")
+            issues.append(f"Latest sample is stale: {int(age_s)} s old")
     for metric in asset.metrics:
         if metric_sample_counts[metric.key] == 0:
-            issues.append(f"指标 {metric.key} 没有收到有效数值")
+            issues.append(f"Metric {metric.key} received no valid values")
     return ok(data={
         "ok": not issues and total_samples > 0,
         "runs": checks,
@@ -720,10 +736,11 @@ async def create_asset(request: Request, body: AssetInput) -> Any:
     try:
         asset, source = _validate_asset(body)
     except ValueError as exc:
-        return fail(str(exc), status=400)
+        return fail(str(exc), status=400, code=getattr(exc, "code", None))
     async with state.configuration_lock:
         if state.config.asset(asset.asset_id):
-            return fail("设备 ID 已存在", status=409)
+            return fail("Asset ID already exists", status=409,
+                    code="cfg_asset_exists")
         try:
             prepared = state.supervisor.prepare_source(source)
             if asset.enabled:
@@ -736,7 +753,7 @@ async def create_asset(request: Request, body: AssetInput) -> Any:
             raw["sources"].append(_source_record(source))
             _write_raw(state, raw)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, NotImplementedError) as exc:
-            return fail(str(exc), status=400)
+            return fail(str(exc), status=400, code=getattr(exc, "code", None))
         state.config.assets.append(asset)
         state.config.sources = [s for s in state.config.sources if s.asset_id != asset.asset_id]
         state.config.sources.append(source)
@@ -745,7 +762,7 @@ async def create_asset(request: Request, body: AssetInput) -> Any:
             warning = await state.supervisor.install_source(asset.asset_id, prepared)
             if warning:
                 warnings.append(warning)
-        audit_warning = _audit_configuration_change(state, asset.asset_id, "设备配置已新增")
+        audit_warning = _audit_configuration_change(state, asset.asset_id, "asset created")
         if audit_warning:
             warnings.append(audit_warning)
     return ok(data={"asset_id": asset.asset_id, "warnings": warnings})
@@ -755,15 +772,17 @@ async def create_asset(request: Request, body: AssetInput) -> Any:
 async def update_asset(request: Request, asset_id: str, body: AssetInput) -> Any:
     state = await _state(request)
     if asset_id != body.asset_id:
-        return fail("URL 与配置中的设备 ID 不一致", status=400)
+        return fail("URL asset ID does not match the configuration body", status=400,
+                    code="cfg_asset_id_mismatch")
     try:
         asset, source = _validate_asset(body)
     except ValueError as exc:
-        return fail(str(exc), status=400)
+        return fail(str(exc), status=400, code=getattr(exc, "code", None))
     async with state.configuration_lock:
         old_asset, old_source = _find_pair(state, asset_id)
         if old_asset is None:
-            return fail("设备不存在", status=404)
+            return fail(_MSG["cfg_unknown_asset"], status=404,
+                    code="cfg_unknown_asset")
         try:
             prepared = state.supervisor.prepare_source(source)
             if asset.enabled:
@@ -779,7 +798,7 @@ async def update_asset(request: Request, asset_id: str, body: AssetInput) -> Any
             raw["sources"].append(_source_record(source))
             _write_raw(state, raw)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, NotImplementedError) as exc:
-            return fail(str(exc), status=400)
+            return fail(str(exc), status=400, code=getattr(exc, "code", None))
         index = state.config.assets.index(old_asset)
         state.config.assets[index] = asset
         state.config.sources = [s for s in state.config.sources if s.asset_id != asset_id]
@@ -800,8 +819,8 @@ async def update_asset(request: Request, asset_id: str, body: AssetInput) -> Any
                 state.credential_vault.delete(old_source.credential_id)
             except (RuntimeError, ValueError, OSError) as exc:
                 logger.warning("orphaned connector credential could not be removed: {e}", e=exc)
-                warnings.append("旧凭据未能清理，请管理员检查凭据库")
-        audit_warning = _audit_configuration_change(state, asset_id, "设备配置已更新")
+                warnings.append("Previous credential could not be cleaned up; an administrator should check the vault")
+        audit_warning = _audit_configuration_change(state, asset_id, "asset updated")
         if audit_warning:
             warnings.append(audit_warning)
     return ok(data={"asset_id": asset_id, "warnings": warnings})
@@ -812,7 +831,8 @@ async def download_asset_backup(request: Request, asset_id: str) -> Any:
     state = await _state(request)
     asset, source = _find_pair(state, asset_id)
     if asset is None:
-        return fail("设备不存在", status=404)
+        return fail(_MSG["cfg_unknown_asset"], status=404,
+                    code="cfg_unknown_asset")
     asset_record = asset_to_dict(asset)
     source_record = _source_record(source) if source else None
     revision = _revision(asset_record, source_record)
@@ -841,18 +861,20 @@ async def delete_asset(request: Request, asset_id: str, body: DeleteInput) -> An
     async with state.configuration_lock:
         asset, source = _find_pair(state, asset_id)
         if asset is None:
-            return fail("设备不存在", status=404)
+            return fail(_MSG["cfg_unknown_asset"], status=404,
+                    code="cfg_unknown_asset")
         asset_record = asset_to_dict(asset)
         source_record = _source_record(source) if source else None
         if body.expected_revision != _revision(asset_record, source_record):
-            return fail("配置已发生变化，请重新下载备份后再确认删除", status=409)
+            return fail(_MSG["cfg_config_changed"], status=409,
+                        code="cfg_config_changed")
         try:
             raw = _read_raw(state)
             raw["assets"] = [a for a in raw["assets"] if a.get("asset_id") != asset_id]
             raw["sources"] = [s for s in raw["sources"] if s.get("asset_id") != asset_id]
             _write_raw(state, raw)
         except (OSError, RuntimeError, ValueError) as exc:
-            return fail(str(exc), status=400)
+            return fail(str(exc), status=400, code=getattr(exc, "code", None))
         state.config.assets = [a for a in state.config.assets if a.asset_id != asset_id]
         state.config.sources = [s for s in state.config.sources if s.asset_id != asset_id]
         warnings: list[str] = []
@@ -865,9 +887,9 @@ async def delete_asset(request: Request, asset_id: str, body: DeleteInput) -> An
                 state.credential_vault.delete(source.credential_id)
             except (RuntimeError, ValueError, OSError) as exc:
                 logger.warning("orphaned connector credential could not be removed: {e}", e=exc)
-                warnings.append("凭据未能清理，请管理员检查凭据库")
+                warnings.append("Credential could not be cleaned up; an administrator should check the vault")
         audit_warning = _audit_configuration_change(
-            state, asset_id, "设备配置已删除；历史数据保留",
+            state, asset_id, "asset removed; history retained",
         )
         if audit_warning:
             warnings.append(audit_warning)

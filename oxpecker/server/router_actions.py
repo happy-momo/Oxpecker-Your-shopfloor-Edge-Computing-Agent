@@ -24,6 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from pydantic import BaseModel
 
 from ..config.model import ModelRole
+from ..errors import _MSG
 from ..core.bus import KIND_ALERT, KIND_SNAPSHOT, KIND_TASK, make_snapshot_event
 from ..llm.gateway import interactive_llm_scope
 from .deps import AppState
@@ -151,7 +152,8 @@ async def report(request: Request, asset_id: str,
                     log_run_event(state.store, asset_id, "deep_report", "exception",
                                   reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
                                   elapsed_s=round(time.time() - started, 3))
-                    task.mark_timed_out(f"任务超时（>{TASK_TIMEOUT_S}s），已终止")
+                    task.mark_timed_out(_MSG["task_timeout"].format(limit=TASK_TIMEOUT_S),
+                        code="task_timeout")
                 except Exception as exc:  # noqa: BLE001 — must not kill the worker
                     task.mark_failed(str(exc))
 
@@ -198,7 +200,8 @@ async def learn(request: Request, asset_id: str,
                     log_run_event(state.store, asset_id, "learn", "exception",
                                   reason=f"task timeout after {TASK_TIMEOUT_S}s", actor="hmi",
                                   elapsed_s=round(time.time() - started, 3))
-                    task.mark_timed_out(f"任务超时（>{TASK_TIMEOUT_S}s），已终止")
+                    task.mark_timed_out(_MSG["task_timeout"].format(limit=TASK_TIMEOUT_S),
+                        code="task_timeout")
                 except Exception as exc:  # noqa: BLE001
                     task.mark_failed(str(exc))
 
@@ -279,6 +282,7 @@ class _task:
         self.token = token or uuid4().hex  # unique per action so /stream/task/{token} can isolate it
         self.failed = False  # set by handlers returning fail() so __aexit__ reports it
         self.error = ""      # gate/provider reason — the UI must say WHY it failed
+        self.code: str = ""  # stable machine code for the terminal error (oxpecker/errors.py)
         self.terminal_phase: str | None = None
 
     async def __aenter__(self):
@@ -300,20 +304,25 @@ class _task:
         if error:
             self.error = error
 
-    def mark_timed_out(self, error: str) -> None:
+    def mark_timed_out(self, error: str, code: str = "") -> None:
         self.failed = True
         self.terminal_phase = "timeout"
         self.error = error
+        self.code = code
 
     async def __aexit__(self, exc_type, exc, tb):
         phase = self.terminal_phase or ("failed" if (exc or self.failed) else "done")
-        payload = {"token": self.token, "kind": self.kind, "phase": phase}
+        payload: dict[str, Any] = {"token": self.token, "kind": self.kind, "phase": phase}
         if exc_type is not None:
             payload["error"] = str(exc)
+            # OxError raised through a task keeps its machine code for the UI
+            payload["code"] = getattr(exc, "code", None) or ""
         elif self.error:
-            # a gated/provider failure must carry its reason — "失败" alone is
+            # a gated/provider failure must carry its reason — "failed" alone is
             # unactionable for the operator and unanswerable in an audit
             payload["error"] = self.error
+            if self.code:
+                payload["code"] = self.code
         await self.state.bus.publish(KIND_TASK, self.asset_id, payload=payload)
         # terminal journal row: the startup replay must see this token closed
         journal = getattr(self.state, "task_journal", None)
@@ -333,7 +342,8 @@ async def recover_pending_tasks(state: AppState) -> int:
             KIND_TASK, rec.get("asset_id", ""),
             payload={"token": rec["token"], "kind": rec.get("kind", ""),
                      "phase": "failed",
-                     "error": "服务器在任务完成前重启，结果未知；请重新触发"})
+                     "error": _MSG["task_recovered_after_restart"],
+                     "code": "task_recovered_after_restart"})
     journal.mark_recovered([r["token"] for r in pending])
     journal.compact()  # M-1: bound the journal's growth per restart cycle
     return len(pending)

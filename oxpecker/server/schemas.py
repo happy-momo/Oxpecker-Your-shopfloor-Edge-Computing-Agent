@@ -5,7 +5,7 @@ so the frontend can reason about success/failure without inspecting HTTP codes f
 every endpoint. Writes (run/report/learn/ask) that are refused by the freshness
 gate still return HTTP 200 with ``ok=false`` and a human-readable ``error`` — that
 is a *deterministic refusal*, not a server fault, and the UI renders it as
-"无新鲜快照，已拒绝回答/报告" rather than an exception.
+"no fresh snapshot, refused to answer/report" rather than an exception.
 """
 
 from __future__ import annotations
@@ -19,16 +19,24 @@ from fastapi.responses import JSONResponse
 from ..config.model import SourceKind
 
 
-def envelope(ok: bool, data: Any = None, error: str | None = None, status: int = 200) -> JSONResponse:
-    return JSONResponse({"ok": ok, "data": data, "error": error}, status_code=status)
+def envelope(ok: bool, data: Any = None, error: str | None = None,
+             status: int = 200, code: str | None = None) -> JSONResponse:
+    # `code` is a stable machine identifier (see oxpecker/errors.py) the HMI
+    # uses for localization; it appears ONLY when set so old clients and
+    # success responses keep the exact envelope shape.
+    body: dict[str, Any] = {"ok": ok, "data": data, "error": error}
+    if code:
+        body["code"] = code
+    return JSONResponse(body, status_code=status)
 
 
 def ok(data: Any = None) -> JSONResponse:
     return envelope(True, data=data)
 
 
-def fail(error: str, status: int = 200, data: Any = None) -> JSONResponse:
-    return envelope(False, data=data, error=error, status=status)
+def fail(error: str, status: int = 200, data: Any = None,
+         code: str | None = None) -> JSONResponse:
+    return envelope(False, data=data, error=error, status=status, code=code)
 
 
 def metric_to_dict(m: Any) -> dict[str, Any]:
@@ -102,7 +110,7 @@ def source_to_dict(source: Any, *, redact_secrets: bool = False,
     gains a param, extend BOTH places — an allowlist that lags behind the
     validator silently strips mappings (node_map / register_map / field_map)
     from GET /api/configuration, and the editor then refuses to re-save
-    ("每个指标需要一个 NodeId") or silently drops the mapping on MQTT.
+    ("one NodeId per metric") or silently drops the mapping on MQTT.
     """
     url = source.url
     params = dict(source.params)

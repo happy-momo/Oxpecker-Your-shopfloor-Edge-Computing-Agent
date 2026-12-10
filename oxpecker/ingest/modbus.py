@@ -31,6 +31,7 @@ from pymodbus.client import AsyncModbusTcpClient
 
 from ..config.model import SourceKind, SourceSpec
 from .base import PollingSource, Sample
+from ..errors import OxError
 
 _READ_AREAS = {"coils", "discrete_inputs", "holding_registers", "input_registers"}
 _REGISTER_TYPES = {"uint16", "int16", "uint32", "int32", "float32"}
@@ -55,47 +56,47 @@ def _finite_number(value: object, name: str, default: float) -> float:
     if value is None:
         return default
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"Modbus {name} 必须是有限数字")
+        raise OxError("modbus_number_finite", name=name)
     try:
         number = float(value)
     except OverflowError as exc:
-        raise ValueError(f"Modbus {name} 必须是有限数字") from exc
+        raise OxError("modbus_number_finite", name=name) from exc
     if not math.isfinite(number):
-        raise ValueError(f"Modbus {name} 必须是有限数字")
+        raise OxError("modbus_number_finite", name=name)
     return number
 
 
 def _register(metric: str, raw: object) -> _Register:
     if not isinstance(raw, dict):
-        raise ValueError(f"Modbus 指标 {metric} 的寄存器配置必须是对象")
+        raise OxError("modbus_register_config", metric=metric)
     if set(raw) - {"area", "address", "type", "scale", "offset", "word_order"}:
-        raise ValueError(f"Modbus 指标 {metric} 包含不支持的寄存器参数")
+        raise OxError("modbus_register_param", metric=metric)
 
     area = raw.get("area")
     address = raw.get("address")
     data_type = raw.get("type")
     if not isinstance(area, str) or area not in _READ_AREAS:
-        raise ValueError(f"Modbus 指标 {metric} 的功能区无效")
+        raise OxError("modbus_function_area", metric=metric)
     if isinstance(address, bool) or not isinstance(address, int) or not 0 <= address <= 65535:
-        raise ValueError(f"Modbus 指标 {metric} 的地址须在 0 到 65535 之间")
+        raise OxError("modbus_address_range", metric=metric)
     if not isinstance(data_type, str):
-        raise ValueError(f"Modbus 指标 {metric} 的数据类型无效")
+        raise OxError("modbus_datatype", metric=metric)
     if area in {"coils", "discrete_inputs"}:
         if data_type != "bool":
-            raise ValueError(f"Modbus 指标 {metric} 的线圈数据类型必须是 bool")
+            raise OxError("modbus_coil_bool", metric=metric)
     elif data_type not in _REGISTER_TYPES:
-        raise ValueError(f"Modbus 指标 {metric} 的寄存器数据类型无效")
+        raise OxError("modbus_register_datatype", metric=metric)
 
-    scale = _finite_number(raw.get("scale"), "缩放系数", 1.0)
-    offset = _finite_number(raw.get("offset"), "偏移量", 0.0)
+    scale = _finite_number(raw.get("scale"), "scale", 1.0)
+    offset = _finite_number(raw.get("offset"), "offset", 0.0)
     word_order = raw.get("word_order", "big")
     if not isinstance(word_order, str) or word_order not in {"big", "little"}:
-        raise ValueError(f"Modbus 指标 {metric} 的字序必须是 big 或 little")
+        raise OxError("modbus_word_order", metric=metric)
     count = 2 if data_type in {"uint32", "int32", "float32"} else 1
     if address + count - 1 > 65535:
-        raise ValueError(f"Modbus 指标 {metric} 的地址范围超出寄存器空间")
+        raise OxError("modbus_span", metric=metric)
     if count == 1 and word_order != "big":
-        raise ValueError(f"Modbus 指标 {metric} 的单寄存器数据不能设置字序")
+        raise OxError("modbus_single_reg_word_order", metric=metric)
     return _Register(area, address, data_type, scale, offset, word_order)
 
 
@@ -108,19 +109,19 @@ class ModbusSource(PollingSource):
         super().__init__(spec)
         parsed = urlparse(spec.url)
         if len(spec.url) > 2048 or parsed.scheme != "modbus" or not parsed.hostname:
-            raise ValueError("Modbus 地址必须是有效的 modbus:// URL")
+            raise OxError("ingest_modbus_url_invalid")
         try:
             port = parsed.port
         except ValueError as exc:
-            raise ValueError("Modbus 地址端口无效") from exc
+            raise OxError("ingest_modbus_url_port") from exc
         if port is not None and not 1 <= port <= 65535:
-            raise ValueError("Modbus 地址端口无效")
+            raise OxError("ingest_modbus_url_port")
         if parsed.username or parsed.password or parsed.path not in {"", "/"} \
                 or parsed.query or parsed.fragment:
-            raise ValueError("Modbus 地址不能包含凭据、路径、查询参数或片段")
+            raise OxError("ingest_modbus_url_parts")
         hostname = parsed.hostname.lower()
         if hostname in _METADATA_HOSTS:
-            raise ValueError("Modbus 地址不允许指向云元数据服务")
+            raise OxError("ingest_modbus_metadata")
         try:
             address = ipaddress.ip_address(parsed.hostname)
         except ValueError:
@@ -128,25 +129,25 @@ class ModbusSource(PollingSource):
         if address and (
             address.is_link_local or address.is_unspecified or address.is_multicast
         ):
-            raise ValueError("Modbus 地址不允许使用链路本地、未指定或组播地址")
+            raise OxError("ingest_modbus_link_local")
         if spec.credentials or spec.credential_id:
-            raise ValueError("Modbus TCP 不支持连接凭据")
+            raise OxError("ingest_modbus_no_creds")
 
         params = spec.params
         if set(params) - {"timeout_s", "unit_id", "register_map"}:
-            raise ValueError("Modbus 配置包含不支持的参数")
-        timeout_s = _finite_number(params.get("timeout_s"), "连接超时", 10)
+            raise OxError("ingest_modbus_unsupported_params")
+        timeout_s = _finite_number(params.get("timeout_s"), "timeout", 10)
         if not 1 <= timeout_s <= 30:
-            raise ValueError("连接超时须在 1 到 30 秒之间")
+            raise OxError("modbus_timeout_range")
         unit_id = params.get("unit_id", 1)
         if isinstance(unit_id, bool) or not isinstance(unit_id, int) or not 0 <= unit_id <= 255:
-            raise ValueError("Modbus Unit ID 须在 0 到 255 之间")
+            raise OxError("ingest_modbus_unit_id")
 
         raw_map = params.get("register_map")
         if not isinstance(raw_map, dict) or not raw_map:
-            raise ValueError("Modbus 寄存器映射不能为空")
+            raise OxError("ingest_modbus_register_map_empty")
         if any(not isinstance(metric, str) or not metric.strip() for metric in raw_map):
-            raise ValueError("Modbus 寄存器映射的指标键无效")
+            raise OxError("register_map_key_invalid")
         self._registers = {
             metric: _register(metric, raw)
             for metric, raw in raw_map.items()

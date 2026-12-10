@@ -17,6 +17,7 @@ from loguru import logger
 
 from ..config.model import SourceKind, SourceSpec
 from .base import DataSource, Sample
+from ..errors import OxError
 
 _MAX_PAYLOAD_BYTES = 1_048_576
 _MAX_BUFFERED_SAMPLES = 10_000
@@ -61,30 +62,30 @@ class MqttSource(DataSource):
         super().__init__(spec)
         parsed = urlparse(spec.url)
         if parsed.scheme not in {"mqtt", "mqtts"} or not parsed.hostname:
-            raise ValueError("MQTT 地址必须是有效的 mqtt:// 或 mqtts:// URL")
+            raise OxError("ingest_mqtt_url_invalid")
         try:
             port = parsed.port
         except ValueError as exc:
-            raise ValueError("MQTT 地址端口无效") from exc
+            raise OxError("ingest_mqtt_url_port") from exc
         if port is not None and not 1 <= port <= 65535:
-            raise ValueError("MQTT 地址端口无效")
+            raise OxError("ingest_mqtt_url_port")
         if parsed.username or parsed.password or parsed.path not in {"", "/"} \
                 or parsed.query or parsed.fragment:
-            raise ValueError("MQTT 地址不能包含凭据、路径、查询参数或片段")
+            raise OxError("ingest_mqtt_url_parts")
         hostname = parsed.hostname.lower()
         if hostname == "metadata.google.internal":
-            raise ValueError("MQTT 地址不允许指向云元数据服务")
+            raise OxError("ingest_mqtt_metadata")
         try:
             address = ipaddress.ip_address(parsed.hostname)
         except ValueError:
             address = None
         if address and (address.is_link_local or address.is_unspecified or address.is_multicast):
-            raise ValueError("MQTT 地址不允许使用链路本地、未指定或组播地址")
+            raise OxError("ingest_mqtt_link_local")
         if not spec.topic.strip():
-            raise ValueError("MQTT topic 不能为空")
+            raise OxError("ingest_mqtt_topic_empty")
         credential_keys = set(spec.credentials)
         if credential_keys - {"username", "password"}:
-            raise ValueError("MQTT 凭据必须使用用户名和密码格式")
+            raise OxError("ingest_mqtt_cred_format")
         username = spec.credentials.get("username")
         password = spec.credentials.get("password")
         if (username is None) != (password is None) or (
@@ -95,7 +96,7 @@ class MqttSource(DataSource):
                        for value in (username, password))
             )
         ):
-            raise ValueError("MQTT 用户名和密码必须同时有效填写")
+            raise OxError("ingest_mqtt_creds_both")
 
         params = spec.params
         self._host = parsed.hostname

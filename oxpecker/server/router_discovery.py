@@ -36,6 +36,7 @@ from ..ingest.discovery import (
 )
 from ..llm.discovery_suggest import suggest_metric_mappings
 from .schemas import fail, ok
+from ..errors import OxError, _MSG
 
 router = APIRouter(prefix="/api", tags=["discovery"])
 
@@ -137,7 +138,7 @@ async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
                 timeout_s=_scan_timeout(body), max_points=body.max_points,
             )
         else:
-            raise ValueError(f"协议 {kind} 暂不支持扫描")
+            raise OxError("disc_protocol_unsupported")
         payload = {
             "kind": kind,
             "points": [point.to_dict() for point in points],
@@ -153,7 +154,7 @@ async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
     except Exception as exc:  # noqa: BLE001 — surfaced to the task stream
         await _publish_phase(
             state, token, "failed", "scan",
-            error=f"扫描失败：{type(exc).__name__}: {exc}"[:300],
+            error=f"Scan failed: {type(exc).__name__}: {exc}"[:300],
         )
         _audit(state, kind, "failed", started, reason=str(exc)[:200])
 
@@ -166,7 +167,7 @@ def _modbus_unit_id(body: ScanInput) -> int:
     unit_id = body.params.get("unit_id", 1)
     if isinstance(unit_id, bool) or not isinstance(unit_id, int) \
             or not 0 <= unit_id <= 255:
-        raise ValueError("Modbus Unit ID 须在 0 到 255 之间")
+        raise OxError("ingest_modbus_unit_id")
     return unit_id
 
 
@@ -197,14 +198,18 @@ async def start_scan(request: Request, body: ScanInput,
                      background: BackgroundTasks) -> Any:
     state = await _state(request)
     if body.kind not in ("opcua", "modbus", "mqtt"):
-        return fail(f"协议 {body.kind} 暂不支持扫描", status=400)
+        return fail(f"Protocol {body.kind} does not support scanning", status=400,
+                code="disc_protocol_unsupported")
     if isinstance(body.max_points, bool) or body.max_points < 1 \
             or body.max_points > HARD_MAX_POINTS:
-        return fail(f"点位上限须在 1 到 {HARD_MAX_POINTS} 之间", status=400)
+        return fail(f"Point limit must be between 1 and {HARD_MAX_POINTS}", status=400,
+                code="disc_points_limit")
     if not body.url.strip():
-        return fail("连接地址不能为空", status=400)
+        return fail("Target address is required", status=400,
+                code="disc_target_required")
     if body.credential_id and not body.credential_id.strip():
-        return fail("凭据标识无效", status=400)
+        return fail("Credential ID is invalid", status=400,
+                code="cfg_credential_id_format")
     token = uuid.uuid4().hex
     background.add_task(_run_scan, state, token, body)
     await state.bus.publish(
@@ -219,7 +224,8 @@ async def get_scan(request: Request, token: str) -> Any:
     state = await _state(request)
     payload = _scan_store(state).get(token)
     if payload is None:
-        return fail("扫描结果不存在或已过期（10 分钟）", status=404)
+        return fail("Scan result not found or expired (10 minutes)", status=404,
+                code="disc_scan_expired")
     return ok(data=payload)
 
 
@@ -228,19 +234,23 @@ async def suggest(request: Request, body: SuggestInput) -> Any:
     state = await _state(request)
     intent = (body.intent or "").strip()
     if not intent:
-        return fail("请先用一句话描述设备（例如：这是 2 号窑炉的主电机）", status=400)
+        return fail(_MSG["disc_intent_required"], status=400,
+                code="disc_intent_required")
     points: list[Any] | None = body.points
     kind = ""
     if body.token:
         scan = _scan_store(state).get(body.token)
         if scan is None:
-            return fail("扫描结果不存在或已过期，请重新扫描", status=404)
+            return fail("Scan result not found or expired; scan again", status=404,
+                code="disc_scan_expired")
         kind = scan.get("kind", "")
         points = scan.get("points") or []
     if points is None:
-        return fail("请提供扫描令牌或点位列表", status=400)
+        return fail("Provide a scan token or a point list", status=400,
+                code="disc_points_required")
     if len(points) > _SUGGEST_MAX_POINTS:
-        return fail(f"点位数量超过建议上限（{_SUGGEST_MAX_POINTS}）", status=400)
+        return fail(f"Point count exceeds the suggestion cap ({_SUGGEST_MAX_POINTS})", status=400,
+                code="disc_points_limit")
     from ..config.model import ModelRole
     from ..llm.gateway import interactive_llm_scope
     # v0.8.4: an operator is waiting on this suggestion — interactive lane.

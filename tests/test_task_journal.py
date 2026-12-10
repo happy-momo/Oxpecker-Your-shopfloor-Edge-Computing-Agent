@@ -94,6 +94,7 @@ def test_recover_pending_tasks_publishes_failed(tmp_path: Path) -> None:
     task_events = [e for e in seen if e["kind"] == "task"]
     assert task_events and task_events[0]["payload"]["token"] == "t1"
     assert task_events[0]["payload"]["phase"] == "failed"
-    assert "重启" in task_events[0]["payload"]["error"]
+    assert task_events[0]["payload"]["code"] == "task_recovered_after_restart"
+    assert "restarted" in task_events[0]["payload"]["error"]
     # journal stamped clean
     assert TaskJournal(tmp_path).open_tasks() == []

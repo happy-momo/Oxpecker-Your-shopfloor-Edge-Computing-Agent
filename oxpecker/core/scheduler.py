@@ -36,6 +36,7 @@ from ..llm.gateway import LLMGateway, LLMResult
 from ..report.generator import ReportGenerator
 from ..learn.learner import Learner
 from ..qa.engine import QAEngine
+from ..errors import _MSG
 
 
 @dataclass
@@ -234,7 +235,7 @@ class Supervisor:
                 await previous.aclose()
             except Exception as exc:
                 logger.warning("old source close failed for {a}: {e}", a=asset_id, e=exc)
-                return "旧连接器关闭异常，建议重启服务确认连接释放"
+                return _MSG["warn_prev_connector_close"]
         return None
 
     async def replace_source(self, spec: SourceSpec) -> None:
@@ -252,7 +253,7 @@ class Supervisor:
                 await previous.aclose()
             except Exception as exc:
                 logger.warning("source close failed for {a}: {e}", a=asset_id, e=exc)
-                return "连接器关闭异常，建议重启服务确认连接释放"
+                return _MSG["warn_connector_close"]
         return None
 
     def _save_and_prune(self, asset_id: str, snap_dict: dict[str, Any]) -> None:

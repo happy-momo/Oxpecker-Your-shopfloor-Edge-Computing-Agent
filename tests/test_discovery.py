@@ -144,7 +144,8 @@ async def test_suggest_provider_unavailable_degrades() -> None:
     result = await suggest_metric_mappings(
         "opcua", [_point("ns=2;i=1", "a")], "意图", gateway)
     assert result["suggestions"] == []
-    assert "模型不可用" in result["error"]
+    assert result["code"] == "disc_llm_unavailable"
+    assert "Model unavailable" in result["error"]
 
 
 @pytest.mark.asyncio
@@ -153,7 +154,8 @@ async def test_suggest_exception_degrades_honestly() -> None:
     result = await suggest_metric_mappings(
         "opcua", [_point("ns=2;i=1", "a")], "意图", gateway)
     assert result["suggestions"] == []
-    assert "provider 调用失败" in result["error"]
+    assert result["code"] == "disc_llm_provider_failed"
+    assert "Provider call failed" in result["error"]
 
 
 @pytest.mark.asyncio
@@ -161,7 +163,8 @@ async def test_suggest_unparseable_json_reported() -> None:
     gateway = _FakeGateway(payload="not-a-dict")
     result = await suggest_metric_mappings(
         "opcua", [_point("ns=2;i=1", "a")], "意图", gateway)
-    assert "可解析" in result["error"]
+    assert result["code"] == "disc_llm_unparseable"
+    assert "parseable" in result["error"]
 
 
 @pytest.mark.asyncio

@@ -374,7 +374,8 @@ def test_report_timeout_publishes_timeout_phase(tmp_path: Path, monkeypatch) -> 
         and event["payload"].get("token") == token
     )
     assert payload["phase"] == "timeout"
-    assert "超时" in payload["error"]
+    assert payload["code"] == "task_timeout"
+    assert "timed out" in payload["error"]
 
 
 # --------------------------------------------------------------------------- #

@@ -17,6 +17,7 @@ from typing import Any
 from loguru import logger
 
 from ..config.model import SourceSpec
+from ..errors import OxError
 
 Sample = dict[str, Any]  # {"ts": iso string, "<metric>": value, ...}
 
@@ -77,7 +78,7 @@ class PollingSource(DataSource):
         super().__init__(spec)
         self._poll_interval_s = float(spec.poll_interval_s)
         if not (0.1 <= self._poll_interval_s <= 3600):
-            raise ValueError(f"{type(self).__name__} 采集间隔须在 0.1 到 3600 秒之间")
+            raise OxError("ingest_poll_interval", cls=type(self).__name__)
         # subclasses override this in their own __init__ validation blocks
         # (OPC UA / Modbus both range-check 1..30 s against their params)
         self._timeout_s: float = 10.0

@@ -15,6 +15,7 @@ from ..core.asset_store import AssetStore
 from ..llm.context import ContextBuilder
 from ..llm.gateway import LLMGateway, LLMResult
 from ..llm.providers import asset_session
+from ..errors import _MSG
 
 _QA_SYSTEM = """You are an industrial equipment advisor. A user asks about the status
 of a piece of equipment. Use ONLY the provided snapshot and knowledge; do not
@@ -64,7 +65,7 @@ class QAEngine:
         gate = gate_snapshot_for_read(self.store, asset, self.config)
         if not gate.ok and not allow_stale:
             return LLMResult(
-                content=f"无数据可评估：该资产当前无有效快照（{gate.reason}）。",
+                content=_MSG["qa_no_data"].format(reason=gate.reason),
                 error=f"no_fresh_snapshot: {gate.reason}",
             )
         snapshot = gate.snapshot or self._latest_snapshot(asset.asset_id)
@@ -75,7 +76,7 @@ class QAEngine:
         if gate.ok and gate.reason.startswith("degraded:"):
             result.degraded = True
             result.error = f"degraded_read: {gate.reason}"
-            prefix = f"[数据置信度低：{gate.reason[len('degraded:'):]}]\n"
+            prefix = _MSG["qa_degraded_prefix"].format(reason=gate.reason[len('degraded:'):]) + "\n"
             if not result.content.startswith(prefix):
                 result.content = prefix + (result.content or "")
         return result

@@ -1,4 +1,5 @@
 from ..config.model import SourceKind
+from ..errors import OxError
 from .base import DataSource, AsyncDataSource, Sample
 from .modbus import ModbusSource
 from .mqtt import MqttSource
@@ -30,7 +31,7 @@ def create_source(spec, credentials: dict[str, str] | None = None) -> DataSource
         if resolved.kind == SourceKind.REST and set(resolved.credentials) - {
             "authorization", "x-api-key",
         }:
-            raise ValueError("非 REST 请求头凭据不能用于 REST 连接器")
+            raise OxError("cfg_credential_non_header_rest")
         # Skeleton classes declare abstract pull() — instantiating one is how
         # the "wire the protocol client before use" error below is produced.
         return cls(resolved)  # type: ignore[abstract]

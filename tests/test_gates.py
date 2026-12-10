@@ -131,7 +131,7 @@ def test_qa_ask_degraded_pass_annotates_answer(tmp_path: Path) -> None:
     res = asyncio.run(qa.ask(asset, "current status?"))
     assert res.degraded is True
     assert "degraded:insufficient_with_real_alert" in (res.error or "")
-    assert res.content.startswith("[数据置信度低：")
+    assert res.content.startswith("[confidence: low:")
     assert "温度超限" in res.content
 
 

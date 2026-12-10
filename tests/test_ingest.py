@@ -464,7 +464,7 @@ def test_mqtt_rejects_cloud_metadata_endpoints(url: str) -> None:
     from oxpecker.config.model import SourceKind, SourceSpec
     from oxpecker.ingest.mqtt import MqttSource
 
-    with pytest.raises(ValueError, match="云元数据服务|链路本地"):
+    with pytest.raises(ValueError, match="cloud metadata|link-local"):
         MqttSource(SourceSpec(
             kind=SourceKind.MQTT,
             asset_id="pump1",
@@ -484,7 +484,7 @@ def test_connector_credentials_cannot_cross_protocols() -> None:
         topic="factory/pump1",
         credentials={"authorization": "header-secret"},
     )
-    with pytest.raises(ValueError, match="用户名和密码格式"):
+    with pytest.raises(ValueError, match="username/password"):
         create_source(mqtt_spec)
 
     rest_spec = SourceSpec(
@@ -493,7 +493,7 @@ def test_connector_credentials_cannot_cross_protocols() -> None:
         url="http://historian.test/records",
         credentials={"username": "operator", "password": "private-password"},
     )
-    with pytest.raises(ValueError, match="不能用于 REST"):
+    with pytest.raises(ValueError, match="header credentials"):
         create_source(rest_spec)
 
 
@@ -702,7 +702,7 @@ def test_opcua_source_rejects_bad_nodes_and_insecure_passwords() -> None:
     }
     with pytest.raises(ValueError, match="NodeId"):
         OpcUaSource(SourceSpec(**base))
-    with pytest.raises(ValueError, match="必须使用签名"):
+    with pytest.raises(ValueError, match="Sign or SignAndEncrypt"):
         OpcUaSource(SourceSpec(
             **{
                 **base,

@@ -289,7 +289,7 @@ def test_connector_test_checks_samples_and_redacts_unmapped_fields(
     )
     sparse = client.post("/api/connectors/test", json=payload, headers=headers).json()["data"]
     assert sparse["ok"] is False
-    assert any("覆盖率不足" in issue for issue in sparse["issues"])
+    assert any("coverage below threshold" in issue for issue in sparse["issues"])
 
 
 def test_mqtt_configuration_and_backend_credentials(

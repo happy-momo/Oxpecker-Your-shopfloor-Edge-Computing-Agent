@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from ..config.model import ModelRole
+from ..errors import _MSG
 
 # Same contract as router_configuration._METRIC_KEY
 _METRIC_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
@@ -193,22 +194,30 @@ async def suggest_metric_mappings(
         for p in points
     }
     prompt = _SYSTEM_PROMPT + "\n\n" + _PROMPT_TEMPLATE.format(
-        intent=intent or "（未提供）",
+        intent=intent or "(not provided)",
         count=len(candidates),
         points="\n".join(_point_line(point) for point in candidates),
     )
     try:
         result = await gateway.run(prompt, role=role, parse_json=True)
     except Exception as exc:  # noqa: BLE001 — provider errors degrade honestly
-        return {"suggestions": [], "dropped": 0, "error": f"provider 调用失败：{type(exc).__name__}"}
+        return {"suggestions": [], "dropped": 0,
+                "error": _MSG["disc_llm_provider_failed"].format(reason=type(exc).__name__),
+                "code": "disc_llm_provider_failed"}
     if result.error and not result.parsed_json:
-        return {"suggestions": [], "dropped": 0, "error": f"模型不可用：{result.error}"}
+        return {"suggestions": [], "dropped": 0,
+                "error": _MSG["disc_llm_unavailable"].format(reason=result.error),
+                "code": "disc_llm_unavailable"}
     payload = result.parsed_json
     if not isinstance(payload, dict):
-        return {"suggestions": [], "dropped": 0, "error": "模型未返回可解析的建议结构"}
+        return {"suggestions": [], "dropped": 0,
+                "error": _MSG["disc_llm_unparseable"],
+                "code": "disc_llm_unparseable"}
     raw_suggestions = payload.get("suggestions")
     if not isinstance(raw_suggestions, list):
-        return {"suggestions": [], "dropped": 0, "error": "模型建议列表缺失或格式无效"}
+        return {"suggestions": [], "dropped": 0,
+                "error": _MSG["disc_llm_invalid_payload"],
+                "code": "disc_llm_invalid_payload"}
     cleaned: list[dict[str, Any]] = []
     dropped = 0
     for raw in raw_suggestions[:_MAX_SUGGESTIONS * 2]:
