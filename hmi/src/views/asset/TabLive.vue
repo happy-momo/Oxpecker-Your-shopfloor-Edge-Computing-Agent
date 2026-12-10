@@ -22,7 +22,7 @@ import { useRuntime, type SnapshotPayload } from '../../stores/runtime'
 import { localizeConditionText } from '../../copy'
 import { fetchAlerts, fetchReport, fetchSnapshots } from '../../api'
 import { levelMeta, stateMeta, stateLabel, levelLabel, type AlertLevel, type AssetState } from '../../theme/meta'
-import { i18n } from '../../i18n'
+import { currentLocale, i18n } from '../../i18n'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
 import MetricChart from '../../components/MetricChart.vue'
@@ -30,6 +30,7 @@ import MetricSpark from '../../components/MetricSpark.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import type { MetricSpecMeta } from '../../theme/meta'
 import { createRequestSequence } from '../../utils/requestSequence'
+import { apiMsg } from '../../i18n/apiMsg'
 
 const props = defineProps<{ assetId: string; refreshTick?: number }>()
 
@@ -190,7 +191,7 @@ async function loadHistory() {
     if (!loadSequence.isCurrent(mySeq) || asset !== props.assetId) return
     history.value = Array.isArray(rows) ? rows : []
   } catch {
-    if (loadSequence.isCurrent(mySeq)) toast('历史快照加载失败', 'warn')
+    if (loadSequence.isCurrent(mySeq)) toast(i18n.global.t('history.loadFailed'), 'warn')
   } finally {
     if (loadSequence.isCurrent(mySeq)) loading.value = false
   }
@@ -299,10 +300,10 @@ const reportAgeText = computed(() => {
   const t = iso ? new Date(iso).getTime() : NaN
   if (!Number.isFinite(t)) return ''
   const s = Math.max(0, Math.floor((rt.nowSec * 1000 - t) / 1000))
-  if (s < 60) return '刚刚'
-  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
-  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
-  return `${Math.floor(s / 86400)} 天前`
+  if (s < 60) return i18n.global.t('common.justNow')
+  if (s < 3600) return i18n.global.t('common.minutesAgo', { n: Math.floor(s / 60) })
+  if (s < 86400) return i18n.global.t('common.hoursAgo', { n: Math.floor(s / 3600) })
+  return i18n.global.t('common.daysAgo', { n: Math.floor(s / 86400) })
 })
 /** interpretation older than the freshness gate reads dimmed — old reads
  * deserve a visual “this is not the current picture” cue, same as dataAge */
@@ -324,13 +325,13 @@ const reportTime = computed(() => {
 
 const reportSource = computed(() =>
   (report.value?.meta?.provider || report.value?.provider || '')
-    .replace(/^mock-online$/, '模拟数据'))
+    .replace(/^mock-online$/, i18n.global.t('asset.simulatedSource')))
 
 function fmtWindowEnd(value?: string): string {
   if (!value) return ''
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return ''
-  return new Intl.DateTimeFormat('zh-CN', {
+  return new Intl.DateTimeFormat(currentLocale(), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -378,7 +379,7 @@ async function loadAlerts() {
     // switch, or surface an empty-but-failed state via toast on cold load
     if (!loadSequence.isCurrent(mySeq) || asset !== props.assetId) return
     if (alerts.value.length) {
-      toast('活跃告警刷新失败，显示的可能是过期数据', 'warn')
+      toast(i18n.global.t('asset.alertsRefreshFailed'), 'warn')
     } else {
       alerts.value = []
       alertsFailed.value = true
@@ -417,9 +418,9 @@ async function ackOne(a: AlertRow) {
   try {
     await rt.acknowledge(props.assetId, a.ts)
     alerts.value = alerts.value.filter((x) => x.ts !== a.ts)
-    toast('告警已确认')
+    toast(i18n.global.t('alerts.ackOneOk'))
   } catch (e) {
-    toast(e instanceof Error ? `确认失败：${e.message}` : '确认失败', 'crit')
+    toast(i18n.global.t('errors.ackFailed', { msg: apiMsg(e) }), 'crit')
   } finally {
     acking.value[a.ts] = false
   }
@@ -462,9 +463,9 @@ async function ackAll(): Promise<void> {
     // same contract as AckDialog's bulk paths
     await rt.acknowledgeMany([props.assetId], null, '')
     alerts.value = []
-    toast('全部告警已确认')
+    toast(i18n.global.t('alerts.ackAllOk'))
   } catch (e) {
-    toast(e instanceof Error ? `全部确认失败：${e.message}` : '全部确认失败', 'crit')
+    toast(i18n.global.t('errors.ackAllFailed', { msg: apiMsg(e) }), 'crit')
   } finally {
     ackAllBusy.value = false
   }
@@ -502,7 +503,7 @@ watch(() => props.assetId, (v, o) => {
     <div class="tl-charts">
       <!-- ── 模式切换器：点位多时自动概览，可手动锁定 ───────────────────────── -->
       <div v-if="metricKeys.length > OVERVIEW_THRESHOLD" class="tl-mode mono">
-        <span class="tl-mode-count">{{ metricKeys.length }} 项指标</span>
+        <span class="tl-mode-count">{{ $t("asset.metricCount", { n: metricKeys.length }) }}</span>
         <span class="tl-spacer" />
         <button
           v-for="m in ['auto', 'overview', 'charts'] as const"
@@ -511,19 +512,19 @@ watch(() => props.assetId, (v, o) => {
           class="tl-mode-btn"
           :class="{ 'is-on': mode === m }"
           @click="mode = m"
-        >{{ { auto: '自动', overview: '概览', charts: '全图' }[m] }}</button>
+        >{{ $t(`asset.mode.${m}`) }}</button>
       </div>
 
       <!-- ── 概览列表：异常行置顶（不分页、实时重排），正常行稳定分页；
            点击行就地展开大图（图表直接出现在所点击行下方，不再置顶） ── -->
-      <div v-if="isOverview" class="tl-overview" aria-label="指标概览">
+      <div v-if="isOverview" class="tl-overview" :aria-label="$t('asset.metricOverview')">
         <template v-for="row in abnormalRows" :key="row.key">
           <button
             type="button"
             class="tl-row"
             :class="row.level !== 'ok' ? `tl-row-${row.level}` : ''"
             :aria-expanded="expandedKeys.has(row.key)"
-            :title="expandedKeys.has(row.key) ? `收起 ${row.key}` : `展开 ${row.key} 大图`"
+            :title="expandedKeys.has(row.key) ? $t('asset.collapse', { key: row.key }) : $t('asset.expand', { key: row.key })"
             @click="toggleExpanded(row.key)"
           >
             <span class="tl-dot" :style="{ background: levelMeta[row.level].color }" />
@@ -551,8 +552,8 @@ watch(() => props.assetId, (v, o) => {
               />
               <EmptyState
                 v-else-if="!loading"
-                label="暂无该指标样本"
-                hint="点击「立即采集」获取第一个窗口"
+                :label="$t('asset.noSamplesYet')"
+                :hint="$t('asset.noSamplesHint')"
               />
               <div v-else class="mc-skeleton" aria-hidden="true" />
             </div>
@@ -566,7 +567,7 @@ watch(() => props.assetId, (v, o) => {
             type="button"
             class="tl-row"
             :aria-expanded="expandedKeys.has(row.key)"
-            :title="expandedKeys.has(row.key) ? `收起 ${row.key}` : `展开 ${row.key} 大图`"
+            :title="expandedKeys.has(row.key) ? $t('asset.collapse', { key: row.key }) : $t('asset.expand', { key: row.key })"
             @click="toggleExpanded(row.key)"
           >
             <span class="tl-dot" :style="{ background: levelMeta[row.level].color }" />
@@ -594,8 +595,8 @@ watch(() => props.assetId, (v, o) => {
               />
               <EmptyState
                 v-else-if="!loading"
-                label="暂无该指标样本"
-                hint="点击「立即采集」获取第一个窗口"
+                :label="$t('asset.noSamplesYet')"
+                :hint="$t('asset.noSamplesHint')"
               />
               <div v-else class="mc-skeleton" aria-hidden="true" />
             </div>
@@ -605,7 +606,7 @@ watch(() => props.assetId, (v, o) => {
         <!-- pager: abnormal rows excluded from the count — they are always visible -->
         <div v-if="okPageCount > 1" class="tl-pager mono">
           <span class="tl-pager-count">
-            第 {{ overviewPage + 1 }} / {{ okPageCount }} 页 · 共 {{ okRows.length }} 项正常指标
+            {{ $t('asset.pageOf', { page: overviewPage + 1, total: okPageCount }) }} · {{ $t('asset.okTotal', { n: okRows.length }) }}
           </span>
           <span class="tl-spacer" />
           <button
@@ -613,13 +614,13 @@ watch(() => props.assetId, (v, o) => {
             class="tl-mode-btn"
             :disabled="overviewPage <= 0"
             @click="overviewPage--"
-          >上一页</button>
+          >{{ $t('asset.prevPage') }}</button>
           <button
             type="button"
             class="tl-mode-btn"
             :disabled="overviewPage >= okPageCount - 1"
             @click="overviewPage++"
-          >下一页</button>
+          >{{ $t('asset.nextPage') }}</button>
         </div>
       </div>
 
@@ -649,15 +650,15 @@ watch(() => props.assetId, (v, o) => {
           />
           <EmptyState
             v-else-if="!loading"
-            label="暂无该指标样本"
-            hint="点击「立即采集」获取第一个窗口"
+            :label="$t('asset.noSamplesYet')"
+            :hint="$t('asset.noSamplesHint')"
           />
           <div v-else class="mc-skeleton" aria-hidden="true" />
         </div>
       </ObsPanel>
 
-      <ObsPanel v-if="!loading && !metricKeys.length" title="实时">
-        <EmptyState label="暂无指标数据" hint="配置指标或先采集一个窗口" />
+      <ObsPanel v-if="!loading && !metricKeys.length" :title="$t('asset.tabs.live')">
+        <EmptyState :label="$t('asset.noMetrics')" :hint="$t('asset.noMetricsHint')" />
       </ObsPanel>
     </div>
 
@@ -665,7 +666,7 @@ watch(() => props.assetId, (v, o) => {
       <!-- ─── AI 解读卡（紫 = AI 专属色）：结论 + 异常/建议行 + 时效 + 动作 ── -->
       <ObsPanel
         v-if="conclusion"
-        title="AI 解读"
+        :title="$t('asset.aiCard')"
         :meta="reportAgeText || undefined"
         :class="{ 'ai-panel-stale': reportStale }"
       >
@@ -675,26 +676,26 @@ watch(() => props.assetId, (v, o) => {
                the deep detail stays in the 报告 tab (nav: ai-actions) -->
           <div v-if="anomalyLine || adviceLine" class="ai-lines">
             <div v-if="anomalyLine" class="ai-line ai-line-anomaly" :title="anomalyLine">
-              <span class="ai-line-tag">异常</span>
+              <span class="ai-line-tag">{{ $t("asset.aiAbnormal") }}</span>
               <span class="ai-line-text">{{ anomalyLine }}</span>
             </div>
             <div v-if="adviceLine" class="ai-line ai-line-advice" :title="adviceLine">
-              <span class="ai-line-tag">建议</span>
+              <span class="ai-line-tag">{{ $t("asset.aiAdvice") }}</span>
               <span class="ai-line-text">{{ adviceLine }}</span>
             </div>
           </div>
           <div class="ai-prov mono">
             <span class="ai-marker">AI</span>
-            <span>依据报告 {{ report?.date }} {{ reportTime }}{{ reportSource ? ` · ${reportSource}` : '' }}</span>
+            <span>{{ $t('asset.aiBasedOn') }} {{ report?.date }} {{ reportTime }}{{ reportSource ? ` · ${reportSource}` : '' }}</span>
           </div>
           <!-- actions: ask a follow-up with THIS asset context / jump to the
                full report — the two exits every static card was missing -->
           <div class="ai-actions">
             <button type="button" class="ai-act" @click="openQa(props.assetId)">
-              <span class="ai-act-ico">⌁</span>追问
+              <span class="ai-act-ico">⌁</span>{{ $t("asset.aiFollowUp") }}
             </button>
             <button type="button" class="ai-act" @click="gotoTab('reports')">
-              <span class="ai-act-ico">▤</span>查看报告
+              <span class="ai-act-ico">▤</span>{{ $t("asset.aiOpenReport") }}
             </button>
           </div>
         </div>
@@ -702,8 +703,8 @@ watch(() => props.assetId, (v, o) => {
 
       <!-- ─── 活跃告警卡：持续时长 + 触发指标 + 折叠 + 全部确认 ──────────── -->
       <ObsPanel
-        title="活跃告警"
-        :meta="alerts.length ? `${alerts.length} 条` : undefined"
+        :title="$t('asset.activeAlerts')"
+        :meta="alerts.length ? `${alerts.length} ${$t('overview.items')}` : undefined"
       >
         <template v-if="alerts.length">
           <!-- trigger metrics: the on-screen facts behind a warn/crit subject →
@@ -727,13 +728,13 @@ watch(() => props.assetId, (v, o) => {
               <span class="al-tag" :style="{ color: alertColor(a) }">{{ alertLabel(a) }}</span>
               <!-- duration replaces the flat timestamp: an operator triages by
                    “how long has this been going on”, not by wall clock -->
-              <span class="al-ts mono">{{ alertAgeText(a) ? `已持续 ${alertAgeText(a)}` : fmtWindowEnd(a.window_end) }}</span>
+              <span class="al-ts mono">{{ alertAgeText(a) ? $t('asset.ongoing', { dur: alertAgeText(a) }) : fmtWindowEnd(a.window_end) }}</span>
               <button
                 type="button"
                 class="al-ack"
                 :disabled="!!acking[a.ts]"
                 @click="ackOne(a)"
-              >{{ acking[a.ts] ? '确认中…' : '确认' }}</button>
+              >{{ acking[a.ts] ? $t('overview.acking') : $t('common.confirm') }}</button>
             </div>
             <div class="al-body">{{ localizeConditionText(a.headline || a.reason) }}</div>
           </div>
@@ -742,7 +743,7 @@ watch(() => props.assetId, (v, o) => {
                one call (backend ack-all endpoint) -->
           <div v-if="alerts.length > ALERT_FOLD_AT" class="al-fold mono">
             <button type="button" class="al-fold-btn" @click="alertsExpanded = !alertsExpanded">
-              {{ alertsExpanded ? '收起' : `展开全部 ${alerts.length} 条` }}
+              {{ alertsExpanded ? $t('asset.collapseAll') : $t('asset.expandAll', { n: alerts.length }) }}
             </button>
             <span class="tl-spacer" />
             <button
@@ -750,15 +751,15 @@ watch(() => props.assetId, (v, o) => {
               class="al-fold-btn"
               :disabled="ackAllBusy"
               @click="ackAll()"
-            >{{ ackAllBusy ? '确认中…' : '全部确认' }}</button>
+            >{{ ackAllBusy ? $t('overview.acking') : $t('alerts.bulkFleet') }}</button>
           </div>
         </template>
         <EmptyState
           v-else-if="alertsFailed"
-          label="告警加载失败"
-          :hint="`无法读取 ${displayName} 的活跃告警`"
+          :label="$t('asset.alertsLoadFailed')"
+          :hint="$t('asset.alertsLoadHint', { name: displayName })"
         />
-        <EmptyState v-else label="无活跃告警" :hint="`${displayName} 当前无需处理`" />
+        <EmptyState v-else :label="$t('asset.noActiveAlerts')" :hint="$t('asset.noActiveAlertsHint', { name: displayName })" />
       </ObsPanel>
     </div>
   </div>

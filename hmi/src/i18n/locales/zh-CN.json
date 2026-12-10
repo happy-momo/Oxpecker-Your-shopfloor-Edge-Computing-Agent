@@ -18,7 +18,8 @@
     "minutesAgo": "{n} 分钟前",
     "hoursAgo": "{n} 小时前",
     "daysAgo": "{n} 天前",
-    "andMore": "…等 {n} 项指标"
+    "andMore": "…等 {n} 项指标",
+    "justNow": "刚刚"
   },
   "navTitles": {
     "overview": "总览",
@@ -129,7 +130,9 @@
     "disc_llm_provider_failed": "Provider 调用失败：{msg}",
     "disc_llm_unparseable": "模型未返回可解析的建议结构",
     "disc_llm_invalid_payload": "模型建议列表缺失或格式无效",
-    "ackFailed": "确认失败：{msg}"
+    "ackFailed": "确认失败：{msg}",
+    "collectFailed": "采集失败：{msg}",
+    "ackAllFailed": "全部确认失败：{msg}"
   },
   "demo": {
     "banner": "演示模式 — 模拟数据，未连接真实设备"
@@ -153,7 +156,8 @@
     "samplesTitle": "{n} 个样本",
     "samples": "样本",
     "noThresholds": "无可用阈值",
-    "trustAria": "可信度 {pct}%"
+    "trustAria": "可信度 {pct}%",
+    "titleShort": "覆盖率"
   },
   "alerts": {
     "fallbackSubject": "告警",
@@ -178,7 +182,9 @@
     "actions": "操作",
     "viewAlert": "查看告警 {headline}",
     "unackedCount": "{n} 条未确认告警",
-    "noteDisplay": "处理备注："
+    "noteDisplay": "处理备注：",
+    "ackOneOk": "告警已确认",
+    "ackAllOk": "全部告警已确认"
   },
   "overview": {
     "eyebrow": "设备运行概况",
@@ -231,5 +237,74 @@
     "sec": "{n}秒",
     "minSec": "{m}分{s}秒",
     "hourMin": "{h}小时{m}分"
+  },
+  "asset": {
+    "tabs": {
+      "live": "实时",
+      "history": "历史",
+      "reports": "报告",
+      "knowledge": "知识",
+      "settings": "设置"
+    },
+    "kind": {
+      "motor": "电机",
+      "pump": "泵",
+      "chiller": "冷水机组",
+      "cooling_tower": "冷却塔",
+      "feeder": "给料机",
+      "simulator": "模拟设备"
+    },
+    "collectDone": "采集完成 — {name}",
+    "breadcrumb": "面包屑",
+    "prevAsset": "上一个设备",
+    "nextAsset": "下一个设备",
+    "switchAsset": "切换设备",
+    "samples": "样本数",
+    "dataAge": "数据年龄",
+    "collecting": "采集中…",
+    "collectNow": "立即采集",
+    "viewsAria": "资产详情视图",
+    "info": "设备信息",
+    "notFound": "未找到该设备",
+    "loading": "加载设备…",
+    "notFoundHint": "检查 asset_id 或回到总览选择设备",
+    "loadingHint": "设备注册表正在加载",
+    "backToOverview": "回到总览",
+    "metricCount": "{n} 项指标",
+    "mode": {
+      "auto": "自动",
+      "overview": "概览",
+      "charts": "全图"
+    },
+    "metricOverview": "指标概览",
+    "collapse": "收起 {key}",
+    "expand": "展开 {key} 大图",
+    "noSamplesYet": "暂无该指标样本",
+    "noSamplesHint": "点击「立即采集」获取第一个窗口",
+    "pageOf": "第 {page} / {total} 页",
+    "okTotal": "共 {n} 项正常指标",
+    "prevPage": "上一页",
+    "nextPage": "下一页",
+    "noMetrics": "暂无指标数据",
+    "noMetricsHint": "配置指标或先采集一个窗口",
+    "aiCard": "AI 解读",
+    "aiAbnormal": "异常",
+    "aiAdvice": "建议",
+    "aiBasedOn": "依据报告",
+    "aiFollowUp": "追问",
+    "aiOpenReport": "查看报告",
+    "activeAlerts": "活跃告警",
+    "collapseAll": "收起",
+    "expandAll": "展开全部 {n} 条",
+    "alertsLoadFailed": "告警加载失败",
+    "alertsLoadHint": "无法读取 {name} 的活跃告警",
+    "noActiveAlerts": "无活跃告警",
+    "noActiveAlertsHint": "{name} 当前无需处理",
+    "ongoing": "已持续 {dur}",
+    "simulatedSource": "模拟数据",
+    "alertsRefreshFailed": "活跃告警刷新失败，显示的可能是过期数据"
+  },
+  "history": {
+    "loadFailed": "历史快照加载失败"
   }
 }

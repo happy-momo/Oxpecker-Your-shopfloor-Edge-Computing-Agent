@@ -18,7 +18,7 @@ import {
 } from 'reka-ui'
 import { useRuntime, type AssetCard, type SnapshotPayload } from '../stores/runtime'
 import { fetchReports, runNow } from '../api'
-import { levelMeta, stateMeta, trustMeta, type AlertLevel, type AssetState, type TrustLevel } from '../theme/meta'
+import { levelMeta, stateMeta, trustMeta, trustLabel as trustLabelRaw, type AlertLevel, type AssetState, type TrustLevel } from '../theme/meta'
 import { localizeConditionText } from '../copy'
 import { toast } from '../stores/toast'
 import VerdictFrame from '../components/VerdictFrame.vue'
@@ -32,6 +32,8 @@ import TabReports from './asset/TabReports.vue'
 import TabKnowledge from './asset/TabKnowledge.vue'
 import TabSettings from './asset/TabSettings.vue'
 import InfoTip from '../components/InfoTip.vue'
+import { i18n } from '../i18n'
+import { apiMsg } from '../i18n/apiMsg'
 
 const route = useRoute()
 const router = useRouter()
@@ -111,14 +113,11 @@ const live = computed<SnapshotPayload | null>(() => rt.liveFor(assetId.value) ||
 
 const displayName = computed(() => card.value?.name || assetId.value)
 const kind = computed(() => card.value?.kind || '')
-const kindLabel = computed(() => ({
-  motor: '电机',
-  pump: '泵',
-  chiller: '冷水机组',
-  cooling_tower: '冷却塔',
-  feeder: '给料机',
-  simulator: '模拟设备',
-}[kind.value] || kind.value))
+const kindLabel = computed(() => {
+  const k = kind.value
+  const key = k && i18n.global.te(`asset.kind.${k}`) ? `asset.kind.${k}` : ''
+  return key ? i18n.global.t(key) : (k || '')
+})
 
 const stateOf = computed<AssetState>(() => {
   const s = (live.value?.status || card.value?.runtime.state) || ''
@@ -202,12 +201,13 @@ async function loadReportCount() {
 }
 
 // -------------------------------------------------------------------- tabs --
+// tab labels are i18n keys resolved at render time (asset.tabs.*)
 const TABS = [
-  { key: 'live', label: '实时', icon: 'radar' },
-  { key: 'history', label: '历史', icon: 'history' },
-  { key: 'reports', label: '报告', icon: 'reports' },
-  { key: 'knowledge', label: '知识', icon: 'knowledge' },
-  { key: 'settings', label: '设置', icon: 'settings' },
+  { key: 'live', labelKey: 'asset.tabs.live', icon: 'radar' },
+  { key: 'history', labelKey: 'asset.tabs.history', icon: 'history' },
+  { key: 'reports', labelKey: 'asset.tabs.reports', icon: 'reports' },
+  { key: 'knowledge', labelKey: 'asset.tabs.knowledge', icon: 'knowledge' },
+  { key: 'settings', labelKey: 'asset.tabs.settings', icon: 'settings' },
 ] as const
 
 type TabKey = typeof TABS[number]['key']
@@ -257,10 +257,10 @@ async function onRunNow() {
   try {
     const snap = await runNow(assetId.value)
     void snap
-    toast(`采集完成 — ${displayName.value}`)
+    toast(i18n.global.t('asset.collectDone', { name: displayName.value }))
     runRefreshTick.value++
   } catch (e) {
-    toast(e instanceof Error ? `采集失败：${e.message}` : '采集失败', 'crit')
+    toast(i18n.global.t('errors.collectFailed', { msg: apiMsg(e) }), 'crit')
   } finally {
     running.value = false
   }
@@ -288,9 +288,9 @@ watch(assetId, () => {
 <template>
   <div class="ad">
     <!-- ─── breadcrumb + asset switcher ─────────────────────────────────────── -->
-    <nav class="crumb" aria-label="面包屑">
+    <nav class="crumb" :aria-label="$t('asset.breadcrumb')">
       <div class="crumb-trail">
-        <button type="button" class="crumb-link" @click="router.push({ name: 'overview' })">总览</button>
+        <button type="button" class="crumb-link" @click="router.push({ name: 'overview' })">{{ $t("navTitles.overview") }}</button>
         <span class="crumb-sep">/</span>
         <span class="crumb-cur mono">{{ assetId || '…' }}</span>
       </div>
@@ -298,12 +298,12 @@ watch(assetId, () => {
       <div v-if="orderedCards.length" class="crumb-switch">
         <button
           type="button" class="asw-btn" :disabled="orderedCards.length <= 1"
-          aria-label="上一个设备" title="上一个设备"
+          :aria-label="$t('asset.prevAsset')" :title="$t('asset.prevAsset')"
           @click="stepAsset(-1)"
         ><ChevronLeft :size="14" :stroke-width="1.5" /></button>
 
         <SelectRoot v-model="selectedAsset">
-          <SelectTrigger class="asw-sel" aria-label="切换设备">
+          <SelectTrigger class="asw-sel" :aria-label="$t('asset.switchAsset')">
             <span class="asw-dot" :style="{ background: stateColorOf(rt.assetById(assetId) as AssetCard) }" />
             <SelectValue :placeholder="displayName" />
           </SelectTrigger>
@@ -321,7 +321,7 @@ watch(assetId, () => {
 
         <button
           type="button" class="asw-btn" :disabled="orderedCards.length <= 1"
-          aria-label="下一个设备" title="下一个设备"
+          :aria-label="$t('asset.nextAsset')" :title="$t('asset.nextAsset')"
           @click="stepAsset(1)"
         ><ChevronRight :size="14" :stroke-width="1.5" /></button>
       </div>
@@ -343,7 +343,7 @@ watch(assetId, () => {
               <InfoTip term="level" class="vf-tip" />
               <span class="vf-sep">·</span>
               <span class="vf-trust mono" :style="{ color: trustMeta[trustOf].color }">
-                可信度 {{ trustMeta[trustOf].label }}
+                {{ $t("qa.trust") }} {{ trustLabelRaw(trustOf) }}
               </span>
               <InfoTip term="trust" class="vf-tip" />
             </VerdictFrame>
@@ -352,15 +352,15 @@ watch(assetId, () => {
 
           <!-- 门禁事实行 (mono) -->
           <div class="facts mono">
-            <span class="fact"><span class="fact-k">样本数</span><span class="fact-v">{{ sampleCount }}</span></span>
+            <span class="fact"><span class="fact-k">{{ $t("asset.samples") }}</span><span class="fact-v">{{ sampleCount }}</span></span>
             <span class="fact-sep" />
             <span class="fact">
-              <span class="fact-k">覆盖率</span><span class="fact-v">{{ coveragePct }}%</span>
+              <span class="fact-k">{{ $t("coverage.titleShort") }}</span><span class="fact-v">{{ coveragePct }}%</span>
               <InfoTip term="coverage" class="vf-tip" />
             </span>
             <span class="fact-sep" />
             <span class="fact">
-              <span class="fact-k">数据年龄</span>
+              <span class="fact-k">{{ $t("asset.dataAge") }}</span>
               <span class="fact-v" :class="{ 'fact-stale': ageStale }">{{ dataAge }}</span>
               <InfoTip term="dataAge" class="vf-tip" />
             </span>
@@ -370,17 +370,17 @@ watch(assetId, () => {
         <div class="head-actions">
           <button type="button" class="btn" :disabled="running" @click="onRunNow">
             <RefreshCw :size="14" :stroke-width="1.5" :class="{ 'spin': running }" />
-            <span>{{ running ? '采集中…' : '立即采集' }}</span>
+            <span>{{ running ? $t('asset.collecting') : $t('asset.collectNow') }}</span>
           </button>
           <button type="button" class="btn btn-ai" @click="onAskAi">
             <MessageSquare :size="14" :stroke-width="1.5" />
-            <span>问 AI</span>
+            <span>{{ $t("overview.askAi") }}</span>
           </button>
         </div>
       </header>
 
       <!-- ─── tab bar ────────────────────────────────────────────────────────── -->
-      <nav class="tabs" role="tablist" aria-label="资产详情视图" @keydown="onTabKeydown">
+      <nav class="tabs" role="tablist" :aria-label="$t('asset.viewsAria')" @keydown="onTabKeydown">
         <button
           v-for="t in TABS"
           :key="t.key"
@@ -395,7 +395,7 @@ watch(assetId, () => {
           :class="{ 'tab-on': activeTab === t.key }"
           @click="activeTab = t.key"
         >
-          <span class="tab-label">{{ t.label }}</span>
+          <span class="tab-label">{{ $t(t.labelKey) }}</span>
           <span v-if="t.key === 'reports' && reportCount" class="tab-badge mono">{{ reportCount }}</span>
         </button>
       </nav>
@@ -417,13 +417,13 @@ watch(assetId, () => {
     </template>
 
     <!-- ─── unknown / not-yet-resolved asset ─────────────────────────────────── -->
-    <ObsPanel v-else title="设备信息">
+    <ObsPanel v-else :title="$t('asset.info')">
       <EmptyState
-        :label="rt.ready ? '未找到该设备' : '加载设备…'"
-        :hint="rt.ready ? '检查 asset_id 或回到总览选择设备' : '设备注册表正在加载'"
+        :label="rt.ready ? $t('asset.notFound') : $t('asset.loading')"
+        :hint="rt.ready ? $t('asset.notFoundHint') : $t('asset.loadingHint')"
       />
       <div v-if="rt.ready" class="unknown-actions">
-        <button type="button" class="btn" @click="router.push({ name: 'overview' })">回到总览</button>
+        <button type="button" class="btn" @click="router.push({ name: 'overview' })">{{ $t('asset.backToOverview') }}</button>
       </div>
     </ObsPanel>
   </div>

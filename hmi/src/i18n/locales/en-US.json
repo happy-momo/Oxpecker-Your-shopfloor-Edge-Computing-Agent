@@ -18,7 +18,8 @@
     "minutesAgo": "{n} min ago",
     "hoursAgo": "{n} h ago",
     "daysAgo": "{n} d ago",
-    "andMore": "…and {n} more metrics"
+    "andMore": "…and {n} more metrics",
+    "justNow": "just now"
   },
   "navTitles": {
     "overview": "Overview",
@@ -129,7 +130,9 @@
     "disc_llm_provider_failed": "Provider call failed: {msg}",
     "disc_llm_unparseable": "Model returned no parseable suggestion structure",
     "disc_llm_invalid_payload": "Model suggestion list missing or invalid",
-    "ackFailed": "Ack failed: {msg}"
+    "ackFailed": "Ack failed: {msg}",
+    "collectFailed": "Collection failed: {msg}",
+    "ackAllFailed": "Bulk ack failed: {msg}"
   },
   "demo": {
     "banner": "Demo mode — simulated data, not connected to real equipment"
@@ -153,7 +156,8 @@
     "samplesTitle": "{n} samples",
     "samples": "samples",
     "noThresholds": "No thresholds available",
-    "trustAria": "Trust {pct}%"
+    "trustAria": "Trust {pct}%",
+    "titleShort": "Coverage"
   },
   "alerts": {
     "fallbackSubject": "Alert",
@@ -178,7 +182,9 @@
     "actions": "Actions",
     "viewAlert": "View alert {headline}",
     "unackedCount": "{n} unacknowledged alerts",
-    "noteDisplay": "Note: "
+    "noteDisplay": "Note: ",
+    "ackOneOk": "Alert acknowledged",
+    "ackAllOk": "All alerts acknowledged"
   },
   "overview": {
     "eyebrow": "Fleet at a glance",
@@ -231,5 +237,74 @@
     "sec": "{n}s",
     "minSec": "{m}m{s}s",
     "hourMin": "{h}h{m}m"
+  },
+  "asset": {
+    "tabs": {
+      "live": "Live",
+      "history": "History",
+      "reports": "Reports",
+      "knowledge": "Knowledge",
+      "settings": "Settings"
+    },
+    "kind": {
+      "motor": "Motor",
+      "pump": "Pump",
+      "chiller": "Chiller",
+      "cooling_tower": "Cooling tower",
+      "feeder": "Feeder",
+      "simulator": "Simulated"
+    },
+    "collectDone": "Collection done — {name}",
+    "breadcrumb": "Breadcrumb",
+    "prevAsset": "Previous asset",
+    "nextAsset": "Next asset",
+    "switchAsset": "Switch asset",
+    "samples": "Samples",
+    "dataAge": "Data age",
+    "collecting": "Collecting…",
+    "collectNow": "Collect now",
+    "viewsAria": "Asset detail views",
+    "info": "Asset info",
+    "notFound": "Asset not found",
+    "loading": "Loading asset…",
+    "notFoundHint": "Check the asset_id or pick an asset on the overview",
+    "loadingHint": "The asset registry is loading",
+    "backToOverview": "Back to overview",
+    "metricCount": "{n} metrics",
+    "mode": {
+      "auto": "Auto",
+      "overview": "Overview",
+      "charts": "All charts"
+    },
+    "metricOverview": "Metric overview",
+    "collapse": "Collapse {key}",
+    "expand": "Expand {key}",
+    "noSamplesYet": "No samples for this metric yet",
+    "noSamplesHint": "Click \"Collect now\" to get the first window",
+    "pageOf": "Page {page} / {total}",
+    "okTotal": "{n} nominal metrics in total",
+    "prevPage": "Prev",
+    "nextPage": "Next",
+    "noMetrics": "No metric data",
+    "noMetricsHint": "Configure metrics or collect one window first",
+    "aiCard": "AI interpretation",
+    "aiAbnormal": "Abnormal",
+    "aiAdvice": "Advice",
+    "aiBasedOn": "Based on report",
+    "aiFollowUp": "Follow up",
+    "aiOpenReport": "Open report",
+    "activeAlerts": "Active alerts",
+    "collapseAll": "Collapse",
+    "expandAll": "Expand all {n}",
+    "alertsLoadFailed": "Alerts failed to load",
+    "alertsLoadHint": "Could not read active alerts for {name}",
+    "noActiveAlerts": "No active alerts",
+    "noActiveAlertsHint": "{name} needs no attention right now",
+    "ongoing": "ongoing for {dur}",
+    "simulatedSource": "simulated data",
+    "alertsRefreshFailed": "Active alerts refresh failed; the list shown may be stale"
+  },
+  "history": {
+    "loadFailed": "Snapshot history failed to load"
   }
 }
