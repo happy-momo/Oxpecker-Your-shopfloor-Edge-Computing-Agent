@@ -498,8 +498,15 @@ class AssetStore:
             "note": note,
             **extra,
         }
-        with open(self.feedback_path(asset_id), "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        # M-1 (0.8.8): ride append_row (counter discipline) + cap like the
+        # other ledgers — feedback.jsonl used to grow without bound.
+        p = self.feedback_path(asset_id)
+        self.append_row(p, rec)
+        if self.max_feedback_rows > 0:
+            try:
+                self.truncate_jsonl(p, self.max_feedback_rows)
+            except Exception:  # noqa: BLE001 — pruning must never break a write
+                pass
 
     def read_feedback(self, asset_id: str) -> list[dict[str, Any]]:
         p = self.feedback_path(asset_id)

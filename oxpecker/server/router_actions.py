@@ -335,4 +335,5 @@ async def recover_pending_tasks(state: AppState) -> int:
                      "phase": "failed",
                      "error": "服务器在任务完成前重启，结果未知；请重新触发"})
     journal.mark_recovered([r["token"] for r in pending])
+    journal.compact()  # M-1: bound the journal's growth per restart cycle
     return len(pending)

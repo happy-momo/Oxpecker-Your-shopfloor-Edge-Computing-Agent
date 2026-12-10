@@ -253,3 +253,38 @@ def test_config_rejects_tiny_max_reports(tmp_path: Path) -> None:
     p.write_text(json.dumps(base), encoding="utf-8")
     with pytest.raises(ValueError, match="max_reports"):
         load_config(p)
+
+
+# --------------------------------------------------------------------- #
+# M-1b: feedback ledger capped; task journal compacted on recovery
+# --------------------------------------------------------------------- #
+def test_feedback_ledger_is_capped(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.max_feedback_rows = 5
+    for i in range(8):
+        store.append_feedback("pump1", f"note-{i}")
+    rows = store.read_feedback("pump1")
+    assert len(rows) == 5
+    assert rows[-1]["note"] == "note-7"  # newest kept, oldest dropped
+
+
+def test_task_journal_compact_keeps_newest(tmp_path: Path) -> None:
+    from oxpecker.core.task_journal import TaskJournal
+
+    j = TaskJournal(tmp_path / "ws")
+    for i in range(10):
+        j.append({"token": f"t{i}", "status": "done"})
+    j.compact(keep=3)
+    rows = j._rows()
+    assert len(rows) == 3
+    assert [r["token"] for r in rows] == ["t7", "t8", "t9"]
+
+
+def test_config_rejects_tiny_max_feedback_rows(tmp_path: Path) -> None:
+    from oxpecker.config.loader import load_config
+    base = json.loads(_cfg_file(tmp_path, eval_cron="").read_text(encoding="utf-8"))
+    base["max_feedback_rows"] = 10
+    p = tmp_path / "bad.json"
+    p.write_text(json.dumps(base), encoding="utf-8")
+    with pytest.raises(ValueError, match="max_feedback_rows"):
+        load_config(p)

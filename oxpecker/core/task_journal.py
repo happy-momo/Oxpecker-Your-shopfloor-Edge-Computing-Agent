@@ -61,3 +61,21 @@ class TaskJournal:
             self.append({"token": tok, "status": "failed",
                          "error": "server restarted before the task finished "
                                   "(recovered by startup)"})
+
+    def compact(self, keep: int = 1000) -> None:
+        """Rewrite the journal keeping only its newest ``keep`` rows.
+
+        M-1 (0.8.8): the journal is append-only and grew without bound
+        (every restart appends recovery rows for every historical token).
+        Called once per process start from recover_pending_tasks — the
+        natural point where the file has just been fully read anyway.
+        """
+        rows = self._rows()
+        if len(rows) <= keep:
+            return
+        kept = rows[-keep:]
+        tmp = self.path.with_suffix(".jsonl.tmp")
+        tmp.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in kept) + "\n",
+            encoding="utf-8")
+        tmp.replace(self.path)

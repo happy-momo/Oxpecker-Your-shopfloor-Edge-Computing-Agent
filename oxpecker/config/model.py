@@ -366,6 +366,8 @@ class AdviserConfig:
     # M-1 (0.8.8): archived deep reports (one dir per asset per day) were
     # the one unbounded store on disk. 90 days of daily reports ≈ default.
     max_reports: int = 90
+    # M-1 (0.8.8): operator feedback ledger cap (rows per asset).
+    max_feedback_rows: int = 2000
 
     # ---- HMI (human-machine interface) settings ----------------------------
     # Optional shared access PIN for the web UI. "none" (default) = LAN open.

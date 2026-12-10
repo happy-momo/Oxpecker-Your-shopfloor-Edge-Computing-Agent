@@ -65,8 +65,8 @@ def build_service_graph(
     # M-2: the store owns the runlog on/off switch so the config flag is
     # honored at the single write path (append_runlog).
     store.runlog_enabled = bool(config.runlog_enabled)
-    # M-1: cap the feedback ledger from config (Task 7 wires this through).
-    store.max_feedback_rows = int(getattr(config, "max_feedback_rows", 2000))
+    # M-1: cap the feedback ledger from config (0.8.8).
+    store.max_feedback_rows = int(config.max_feedback_rows)
 
     credential_vault = CredentialVault(
         store.workspace / ".connector_credentials.enc",
