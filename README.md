@@ -147,8 +147,10 @@ choice, Oxpecker's performance story is structural and verifiable in code:
   to the local model and stamps `degraded: true` on the output, so you always
   know which tier of model wrote a given report (compliance-friendly).
 - **Runs on modest edge hardware.** Pure Python + numpy, no GPU required for
-  the fact layer; bounded event bus and retention-capped snapshot storage are
-  designed for fanless industrial PCs, not workstations.
+  the fact layer; bounded event bus and retention-capped storage (snapshots,
+  audit runlog, alerts, archived reports, feedback, and task journal are all
+  pruned or compacted by configured caps) are designed for fanless industrial
+  PCs, not workstations.
 
 ## Features
 
@@ -187,8 +189,8 @@ choice, Oxpecker's performance story is structural and verifiable in code:
   protectable, desktop and mobile layouts.
 - Operate from the CLI: one-shot collect/monitor/report/learn/ask/feedback
   commands for scripting, commissioning, and CI.
-- Schedule deep reports, learning, and (optional) retrospective evaluation by
-  cron; run headless with `oxpecker serve` when no HMI is wanted.
+- Schedule deep reports, learning, and retrospective evaluation by cron — all
+  three fire identically in web mode, headless `oxpecker serve`, and the CLI.
 - Deploy as a single Docker Compose container or bare-metal systemd (hardened
   unit included); retention-capped storage fits fanless industrial PCs.
 
@@ -514,7 +516,13 @@ configuration/provider credentials when upgrading: the workspace holds
 snapshots, reports, knowledge, alert state, feedback, and audit records.
 Oxpecker serves HTTP directly; use a TLS-terminating reverse proxy for
 non-localhost access, enable a strong HMI PIN, and restrict network access to
-trusted operators. See the full [deployment and commissioning guide](deploy/README.md)
+trusted operators. Note the write-protection policy: without a PIN, write and
+scan endpoints are reserved for loopback callers **only when the server is
+bound to a loopback address** — any network-exposed deployment (including
+behind a same-host reverse proxy) requires `hmi_pin`. The built-in demo
+config is exempt (simulator + mock gateway, nothing real to expose), and
+`OXPECKER_ALLOW_OPEN_HMI=1` is the documented escape hatch. See the full
+[deployment and commissioning guide](deploy/README.md)
 for health checks, connector commissioning, TLS/SSE proxy settings, upgrades,
 and recovery.
 
