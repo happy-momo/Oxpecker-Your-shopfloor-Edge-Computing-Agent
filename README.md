@@ -98,10 +98,13 @@ connect → collect → analyze (deterministic) → gate (trust decision) → in
 3. **Classify data quality and gate reads** — deterministic analysis records
    sample sufficiency, coverage, freshness, and consecutive-empty state in each
    snapshot. Before Q&A or report interpretation, a read gate refuses when the
-   latest snapshot is missing or stale. A fresh snapshot marked partial or
-   insufficient is not silently promoted to healthy: its trust/status metadata
-   accompanies interpretation. The learning path applies its own configurable
-   soft/strict gate before updating `MEMORY.md`.
+   latest snapshot is missing, stale, or below the quality bar — the one
+   exception being a thin window that already carries a deterministic
+   warn/critical verdict, which passes degraded with an explicit low-confidence
+   annotation so a real alarm is never buried by a coverage verdict. A fresh
+   snapshot marked partial is never silently promoted to healthy: its
+   trust/status metadata accompanies interpretation. The learning path applies
+   its own configurable soft/strict gate before updating `MEMORY.md`.
 4. **Interpret** — only for gate-passed snapshots, an LLM explains the facts:
    routine status lines, scheduled deep reports, and engineering Q&A. The
    snapshot, asset profile, and retrieved knowledge are injected as context —
@@ -119,7 +122,7 @@ connect → collect → analyze (deterministic) → gate (trust decision) → in
 | Data condition | Behavior |
 |---|---|
 | Fresh snapshot, sufficient samples and coverage | Deterministic analysis + interpretation, with the snapshot's data-scope metadata attached |
-| Fresh snapshot, low coverage or insufficient samples | Quality status and coverage stay visible to the model; the learning gate applies its configured soft/strict policy |
+| Fresh snapshot, low coverage or insufficient samples | The read gate refuses **unless** the deterministic layer already computed a real warn/critical verdict — then it passes degraded with an explicit low-confidence annotation; the learning gate applies its configured soft/strict policy |
 | No snapshot, or latest snapshot is stale | Q&A and deep-report read gates **refuse before a model call** and record the reason |
 
 Consecutive empty windows are classified as insufficient/offline and recorded as
@@ -440,9 +443,11 @@ workspace/
 
 The collection loop runs once per `monitor_interval_s` for each enabled asset.
 Deep reports, learning, and retrospective evaluation run only when their
-configured cron slots are due. Manual collection, report, and learning actions
-share the per-asset lock with the scheduler to prevent overlapping runs;
-read-only Q&A uses the latest-snapshot freshness gate.
+configured cron slots are due — dispatched as background tasks bounded by a
+concurrency semaphore, so a long LLM call never blocks the collection tick.
+Manual collection, report, and learning actions share the per-asset lock with
+the scheduler to prevent overlapping runs; read-only Q&A uses the
+latest-snapshot freshness gate.
 
 <details>
 <summary><strong>Expand: sequence diagram</strong></summary>
@@ -473,24 +478,30 @@ sequenceDiagram
     API-->>UI: SSE update
     UI-->>UI: update fleet cards and live views
     opt Deep-report or learn cron slot is due
-      S->>Q: invoke scheduled service
+      S->>S: dispatch background job (job semaphore + per-asset lock)
+      Note over S,Q: fire-and-forget — the tick never blocks on an LLM call; the job runs to completion later
       Q->>G: check latest snapshot presence/freshness or learn policy
-      alt Task-specific gate passes (freshness and configured quality policy)
+      alt Fresh snapshot, quality policy satisfied
         Q->>L: task + snapshot + bounded asset/history context
         L->>P: routed request (task-specific provider)
         P-->>L: interpretation
         L-->>Q: result + provider/degraded metadata
         Q->>W: archive report/knowledge and audit outcome
-      else Snapshot missing or stale
+      else Thin window (insufficient / low coverage) carrying a real alert
+        G-->>Q: degraded pass, reason annotated
+        Q->>L: interpret WITH the alarm; low-confidence prefix attached
+        L-->>Q: result marked degraded
+        Q->>W: audit the degraded pass (alarm surfaced, not gated)
+      else Snapshot missing, stale, or otherwise unusable
         G-->>Q: refusal reason
         Q->>W: record gated/no-data outcome; do not call provider
       end
     end
     opt Eval cron slot is due
-      S->>Q: run retrospective evaluation over sampled history
-      Q->>L: evaluate prior responses and knowledge
-      L-->>Q: evaluation result
-      Q->>W: archive evaluation and audit outcome
+      S->>S: dispatch eval background job (same bounded dispatch)
+      Q->>L: answer sampled history snapshots, review verdicts
+      L-->>Q: evaluation results
+      Q->>W: archive evaluation ledger and audit outcome
     end
   end
 
@@ -498,7 +509,9 @@ sequenceDiagram
     UI->>API: REST ask / task action
     API->>Q: dispatch to QA/report service
     Q->>G: validate snapshot presence/freshness for interpretation
-    G-->>Q: pass (quality metadata retained) or explicit refusal
+    G-->>Q: pass, degraded pass (annotated), or explicit refusal
+    Q->>L: model call on the interactive priority lane
+    L-->>Q: answer + provider metadata
     Q-->>API: result / task status
     API-->>UI: REST response + task SSE
   end
@@ -508,11 +521,16 @@ sequenceDiagram
 
 The classification and read-gate decisions are deterministic. Missing or stale
 snapshots stop Q&A and deep-report generation before a model call, with the
-reason recorded. Other low-confidence but fresh snapshots retain their state,
-coverage, and trust metadata; the default learning policy can label low-quality
-input as low-confidence rather than treating it as verified knowledge. When
-interpretation runs, the model receives a compact snapshot and bounded context,
-not the raw telemetry window.
+reason recorded. A fresh-but-thin snapshot that nonetheless carries a
+deterministic warn/critical verdict passes **degraded**: the alarm reaches the
+operator with an explicit low-confidence annotation, while the snapshot's own
+status and trust stay honest. Other low-confidence but fresh snapshots retain
+their state, coverage, and trust metadata; the default learning policy can
+label low-quality input as low-confidence rather than treating it as verified
+knowledge. When interpretation runs, the model receives a compact snapshot and
+bounded context, not the raw telemetry window. Operator-initiated requests
+(ask, manual report/learn) run on the gateway's interactive priority lane, so
+they are never stuck behind queued batch LLM work.
 
 ## Deployment
 
