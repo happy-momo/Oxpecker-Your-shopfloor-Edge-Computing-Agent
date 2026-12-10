@@ -23,7 +23,7 @@ import {
 } from 'reka-ui'
 import { useRuntime, type AssetCard } from '../stores/runtime'
 import { useQaStore, type QaMsg } from '../stores/qa'
-import { trustMeta } from '../theme/meta'
+import { trustMeta, trustLabel as trustLabelRaw, type TrustLevel } from '../theme/meta'
 import MarkdownView from './MarkdownView.vue'
 import EmptyState from './EmptyState.vue'
 import InfoTip from './InfoTip.vue'
@@ -107,11 +107,11 @@ function snapClock(ts?: number): string {
 /** trust vocabulary full|partial|low|none → design-system % (meta.ts labels) */
 function trustLabel(trust: string): string {
   const key = trust === 'full' ? 'high' : trust === 'partial' ? 'medium' : 'low'
-  return trustMeta[key].label
+  return trustLabelRaw(key as TrustLevel)
 }
 function trustColor(trust: string): string {
   const key = trust === 'full' ? 'high' : trust === 'partial' ? 'medium' : 'low'
-  return trustMeta[key].color
+  return trustMeta[key as TrustLevel].color
 }
 
 /** message wall-clock "x 分钟前" — mono suffix on every bubble */
@@ -185,13 +185,13 @@ function kindOf(m: QaMsg): string {
         <div v-else class="qp-ai" :class="`qp-ai-${kindOf(m)}`">
           <!-- answer: violet bar + eyebrow + markdown + mono provenance -->
           <template v-if="kindOf(m) === 'answer'">
-            <div class="qp-eyebrow">模型回答</div>
+            <div class="qp-eyebrow">{{ $t('qa.modelAnswer') }}</div>
             <div class="qp-answer-body">
               <MarkdownView :source="m.text" />
             </div>
             <div v-if="m.ref" class="qp-prov mono">
-              <span>依据快照 {{ snapClock(m.ref.ts) }}</span>
-              <span :style="{ color: trustColor(m.ref.trust) }">可信度 {{ trustLabel(m.ref.trust) }}<InfoTip term="trust" /></span>
+              <span>{{ $t('qa.basedOnSnapshot') }} {{ snapClock(m.ref.ts) }}</span>
+              <span :style="{ color: trustColor(m.ref.trust) }">{{ $t('qa.trust') }} {{ trustLabel(m.ref.trust) }}<InfoTip term="trust" /></span>
               <span>{{ m.ref.provider || '—' }}</span>
             </div>
           </template>
@@ -200,22 +200,22 @@ function kindOf(m: QaMsg): string {
           <template v-else-if="kindOf(m) === 'gate_refused'">
             <div class="qp-refuse-head">
               <Lock :size="14" :stroke-width="1.5" />
-              <span>门禁拒绝</span>
+              <span>{{ $t('qa.gateRefusedHead') }}</span>
             </div>
-            <p class="qp-refuse-text">{{ m.text }}</p>
+            <p class="qp-refuse-text">{{ $t('qa.gateRefusedBody') }}</p>
             <button
               type="button"
               class="qp-retry"
               :disabled="busy"
               @click="retryAllowStale"
-            >确认并使用较旧数据</button>
+            >{{ $t('qa.retryWithOlder') }}</button>
           </template>
 
           <!-- provider_failed: WARN-bordered card, distinct copy -->
           <template v-else>
             <div class="qp-refuse-head qp-refuse-head-warn">
               <RefreshCw :size="14" :stroke-width="1.5" />
-              <span>回答服务暂不可用</span>
+              <span>{{ $t('qa.providerFailedHead') }}</span>
             </div>
             <p class="qp-refuse-text">{{ m.text }}</p>
           </template>
@@ -226,7 +226,7 @@ function kindOf(m: QaMsg): string {
 
       <div v-if="busy" class="qp-msg qp-msg-ai">
         <div class="qp-ai qp-ai-thinking">
-          <span class="qp-eyebrow">模型回答</span>
+          <span class="qp-eyebrow">{{ $t('qa.modelAnswer') }}</span>
           <span class="qp-thinking-text">正在生成回答…</span>
         </div>
       </div>

@@ -15,7 +15,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRuntime, type AssetCard } from '../stores/runtime'
-import { stateMeta, levelMeta, type AssetState, type AlertLevel } from '../theme/meta'
+import { stateMeta, levelMeta, stateLabel, levelLabel, type AssetState, type AlertLevel } from '../theme/meta'
 import { localizeConditionText } from '../copy'
 import { toast } from '../stores/toast'
 import ObsPanel from '../components/ObsPanel.vue'
@@ -281,7 +281,7 @@ onMounted(() => {
               <div class="vrow-verdict">
                 <VerdictFrame :color="levelMeta[levelOf(c)].color">
                   <span class="vf-word" :style="{ color: levelMeta[levelOf(c)].color }">
-                    {{ levelMeta[levelOf(c)].label }}
+                    {{ levelLabel(levelOf(c)) }}
                   </span>
                 </VerdictFrame>
               </div>
@@ -333,7 +333,7 @@ onMounted(() => {
               <StateDot :state="stateOf(c)" :glow="stateOf(c) === 'offline'" />
               <span class="frow-name">{{ c.name }}</span>
               <span class="frow-id mono">{{ c.asset_id }}</span>
-              <span class="frow-reason">{{ localizeConditionText(c.runtime.state_reason) || stateMeta[stateOf(c)].label }}</span>
+              <span class="frow-reason">{{ localizeConditionText(c.runtime.state_reason) || stateLabel(stateOf(c)) }}</span>
               <span
                 v-if="unackedOf(c.asset_id) > 0"
                 class="frow-badge mono"

@@ -72,7 +72,7 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
 </script>
 
 <template>
-  <ToastProvider :duration="OPEN_MS" swipe-direction="right" label="通知">
+  <ToastProvider :duration="OPEN_MS" swipe-direction="right" :label="$t('common.notifications')">
     <ToastViewport class="th-viewport" />
     <ToastRoot
       v-for="h in hosted"
@@ -85,7 +85,7 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
       @update:open="(v: boolean) => { if (!v) finish(h) }"
     >
       <span class="th-msg">{{ h.item.msg }}</span>
-      <ToastClose class="th-x" aria-label="关闭通知">
+      <ToastClose class="th-x" :aria-label="$t('common.closeNotifications')">
         <X :size="13" :stroke-width="1.5" />
       </ToastClose>
     </ToastRoot>

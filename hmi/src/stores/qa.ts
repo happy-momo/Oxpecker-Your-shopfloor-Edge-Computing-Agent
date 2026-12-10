@@ -20,6 +20,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { ask as askApi } from '../api'
 import { toast } from './toast'
+import { i18n } from '../i18n'
 
 export type QaRole = 'user' | 'ai'
 export type QaKind = 'answer' | 'gate_refused' | 'provider_failed'
@@ -108,7 +109,7 @@ export const useQaStore = defineStore('qa', () => {
       const snap = r?.snapshot
       threads.value[assetId].push({
         role: 'ai',
-        text: r?.content || '(空回答)',
+        text: r?.content || i18n.global.t('qa.emptyAnswer'),
         kind: 'answer',
         ref: snap
           ? {
@@ -127,18 +128,16 @@ export const useQaStore = defineStore('qa', () => {
       const isGate = code.includes('no_fresh_snapshot')
       const isProvider = code.includes('provider_failed')
       if (isGate) lastGateRefusal.value[assetId] = code
+      // the card copy is rendered by QaPanel from the kind (i18n-aware);
+      // the store keeps only the raw error string for unexpected failures
       threads.value[assetId].push({
         role: 'ai',
-        text: isGate
-          ? '无新鲜快照，已拒绝回答（未调用模型）。请先采集到新鲜数据。'
-          : isProvider
-            ? '模型服务不可用，请稍后重试。'
-            : code,
+        text: isGate || isProvider ? '' : code,
         kind: isGate ? 'gate_refused' : isProvider ? 'provider_failed' : 'answer',
         ts: Date.now(),
       })
       // refusal cards are the UI (not a toast); only unexpected errors toast
-      if (!isGate && !isProvider) toast(`问答失败：${code}`, 'warn')
+      if (!isGate && !isProvider) toast(`${i18n.global.t('qa.askFailed', { msg: code })}`, 'warn')
     } finally {
       // keep each transcript bounded even across a long shift
       const t = threads.value[assetId]

@@ -9,7 +9,7 @@
 // Canvas-free, CSS-var driven (no hex in .vue CSS); the rgba tints below use
 // color-mix on the state tokens so they stay in sync with meta.ts.
 import { computed } from 'vue'
-import { levelMeta, type AlertLevel, type MetricSpecMeta } from '../theme/meta'
+import { levelMeta, levelLabel, type AlertLevel, type MetricSpecMeta } from '../theme/meta'
 
 const props = withDefaults(defineProps<{
   metric: MetricSpecMeta
@@ -108,7 +108,7 @@ const fmt = (v: number | null | undefined): string => {
         {{ fmt(value) }}
       </span>
       <span class="mb-lv" :style="{ color: levelMeta[level].color }">
-        {{ levelMeta[level].label }}
+        {{ levelLabel(level) }}
       </span>
     </div>
 
@@ -135,7 +135,7 @@ const fmt = (v: number | null | undefined): string => {
           :style="{ left: marker + '%' }"
         />
       </template>
-      <span v-else class="mb-flat" title="无可用阈值">—</span>
+      <span v-else class="mb-flat" :title="$t('coverage.noThresholds')">—</span>
     </div>
 
     <div class="mb-scale mono">

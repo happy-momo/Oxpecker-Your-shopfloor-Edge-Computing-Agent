@@ -46,14 +46,19 @@ const errorText = ref('')
 let closeStream: (() => void) | null = null
 let watchdog: number | null = null
 
-const PHASE_LABEL: Record<Phase, string> = {
-  idle: '待机',
-  queued: '已排队',
-  start: '运行中',
-  done: '完成',
-  failed: '失败',
-  timeout: '超时',
+import { i18n } from '../i18n'
+import { apiMsg } from '../i18n/apiMsg'
+
+// phase label — locale-aware via tasks.phase.* (phase keys are machine values)
+const PHASE_KEY: Record<Phase, string> = {
+  idle: 'tasks.phase.idle',
+  queued: 'tasks.phase.queued',
+  start: 'tasks.phase.running',
+  done: 'tasks.phase.done',
+  failed: 'tasks.phase.failed',
+  timeout: 'tasks.phase.timeout',
 }
+const phaseLabel = (p: Phase): string => i18n.global.t(PHASE_KEY[p])
 
 // phase monotonicity for SSE replays (a reconnect re-delivers the last event)
 const PHASE_RANK: Record<string, number> = {
@@ -132,7 +137,7 @@ async function start(): Promise<void> {
     const token = r?.token
     if (!token) {
       // backend acknowledged but produced no token → nothing to watch
-      errorText.value = '任务未返回 token，无法跟踪进度'
+      errorText.value = i18n.global.t('tasks.noToken')
       phase.value = 'failed'
       phaseAt.value = now()
       finishTerminal()
@@ -145,7 +150,14 @@ async function start(): Promise<void> {
       // replay guard: a later-or-equal phase only — a stale `queued` must not
       // rewind a visible `start` (SSE re-delivers the last event on reconnect)
       if ((PHASE_RANK[p] ?? 0) < (PHASE_RANK[phase.value] ?? 0)) return
-      errorText.value = (data as { error?: string }).error || ''
+      {
+        const d = data as { error?: string; code?: string }
+        // backend errors carrying a machine code render localized (zh UI);
+        // arbitrary exception strings stay English (correct degradation)
+        errorText.value = d.code && i18n.global.te(`errors.${d.code}`)
+          ? i18n.global.t(`errors.${d.code}`)
+          : d.error || ''
+      }
       if (p === 'queued' || p === 'start') {
         bumpWatch()
         phase.value = p
@@ -163,7 +175,7 @@ async function start(): Promise<void> {
     })
   } catch (e) {
     // run() itself threw (gate refusal, network, provider down)
-    errorText.value = e instanceof Error ? e.message : String(e)
+    errorText.value = apiMsg(e)
     phase.value = 'failed'
     phaseAt.value = now()
     finishTerminal()
@@ -192,13 +204,13 @@ onBeforeUnmount(() => {
         class="tp-spin"
         aria-hidden="true"
       />
-      <span>{{ running ? `${label}中…` : label }}</span>
+      <span>{{ running ? $t('tasks.runningLabel', { label }) : label }}</span>
     </button>
 
     <!-- status line: machine phase in mono (facts stay mono, spec §1.2) -->
     <span class="tp-status mono" :style="{ color: phaseColor }" aria-live="polite">
       <span class="tp-dot" :class="{ 'tp-dot-live': running }" />
-      <span class="tp-phase">{{ PHASE_LABEL[phase] }}</span>
+      <span class="tp-phase">{{ phaseLabel(phase) }}</span>
       <span v-if="phaseAt" class="tp-at">{{ phaseAt }}</span>
       <span v-if="errorText && (phase === 'failed' || phase === 'timeout')" class="tp-err">
         {{ errorText }}

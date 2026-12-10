@@ -1,26 +1,36 @@
+// Condition-sentence rendering — localized at the presentation layer.
+//
+// CONTRACT: the regexes below match the deterministic English headlines
+// emitted by oxpecker/analytics/engine.py (state_reason / headline). If you
+// change the engine's wording, update these patterns in the same commit —
+// an unmatched pattern falls through to the raw English text (safe degrade).
+import { i18n } from './i18n'
+
 export function localizeConditionText(value: string | null | undefined): string {
   if (!value) return ''
 
+  const t = i18n.global.t
+
   const offline = value.match(/^(.+): no data in window — status unknown\.?$/i)
-  if (offline) return `${offline[1]}：当前数据窗口无有效数据，设备状态未知。`
+  if (offline) return t('conditions.windowNoData', { asset: offline[1] })
 
   const critical = value.match(/^(.+): one or more parameters exceed critical bands\.?$/i)
-  if (critical) return `${critical[1]}：部分参数超出严重阈值范围。`
+  if (critical) return t('conditions.critical', { asset: critical[1] })
 
   const warning = value.match(/^(.+): some parameters approach warning bands\.?$/i)
-  if (warning) return `${warning[1]}：部分参数接近警告阈值。`
+  if (warning) return t('conditions.warning', { asset: warning[1] })
 
   const nominal = value.match(/^(.+): nominal conditions\.?$/i)
-  if (nominal) return `${nominal[1]}：各项指标均在正常范围内，设备运行平稳。`
+  if (nominal) return t('conditions.nominalLong', { asset: nominal[1] })
 
-  if (value === 'no samples in window') return '当前数据窗口无有效样本，设备状态未知。'
-  if (value === 'no samples for metric') return '该指标在当前数据窗口内没有有效样本。'
+  if (value === 'no samples in window') return t('conditions.noSamples')
+  if (value === 'no samples for metric') return t('conditions.noSamplesMetric')
 
   const insufficient = value.match(/^n=(\d+)<min_samples=(\d+)$/)
-  if (insufficient) return `样本不足：当前 ${insufficient[1]} 个，至少需要 ${insufficient[2]} 个。`
+  if (insufficient) return t('conditions.insufficient', { n: insufficient[1], need: insufficient[2] })
 
   if (/^vibration\s+/i.test(value)) {
-    return value.replace(/^vibration\s+/i, '振动信号').replace(/初期/g, '早期').replace(/,/g, '，')
+    return t('conditions.vibrationDemo') + ' — ' + value.replace(/^vibration\s+/i, '')
   }
 
   return value

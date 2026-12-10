@@ -17,7 +17,8 @@
     "secondsAgo": "{n} s ago",
     "minutesAgo": "{n} min ago",
     "hoursAgo": "{n} h ago",
-    "daysAgo": "{n} d ago"
+    "daysAgo": "{n} d ago",
+    "andMore": "…and {n} more metrics"
   },
   "navTitles": {
     "overview": "Overview",
@@ -38,11 +39,13 @@
   },
   "meta": {
     "state": {
-      "online": "Online",
+      "healthy": "Healthy",
+      "warn": "Warning",
+      "critical": "Critical",
       "offline": "Offline",
-      "stale": "Stale data",
-      "insufficient": "Insufficient data",
+      "stale": "Stale",
       "planned_downtime": "Planned downtime",
+      "insufficient": "Insufficient data",
       "unknown": "Unknown"
     },
     "level": {
@@ -63,16 +66,17 @@
     "windowNoData": "No data in the window for {asset}",
     "staleWindow": "Data is stale for {asset}",
     "insufficientData": "Not enough samples to assess {asset}",
-    "vibrationDemo": "Demo channel: simulated degradation waveform"
+    "vibrationDemo": "Demo channel: simulated degradation waveform",
+    "critical": "{asset}: one or more parameters exceed critical bands",
+    "warning": "{asset}: some parameters approach warning bands",
+    "nominalLong": "{asset}: nominal conditions, running steady",
+    "noSamples": "No valid samples in the current window; state unknown",
+    "noSamplesMetric": "No valid samples for this metric in the current window",
+    "insufficient": "Insufficient samples: {n} present, at least {need} required"
   },
   "tasks": {
     "phase": {
-      "queued": "Queued",
-      "start": "Running",
-      "running": "Running",
-      "done": "Done",
-      "failed": "Failed",
-      "timeout": "Timed out"
+      "idle": "Idle"
     },
     "kind": {
       "report": "Deep report",
@@ -83,7 +87,9 @@
     },
     "statusLine": "{kind} · {phase}",
     "timedOut": "Task timed out and was cancelled",
-    "errorWithCode": "Task failed: {msg}"
+    "errorWithCode": "Task failed: {msg}",
+    "noToken": "The task returned no token; progress cannot be tracked",
+    "runningLabel": "{label}…"
   },
   "qa": {
     "gateRefusedBody": "No data to assess: the asset has no valid snapshot, so the model was not invoked.",
@@ -93,7 +99,14 @@
     "placeholder": "Ask a question about this asset…",
     "title": "Ask",
     "history": "History",
-    "newThread": "New thread"
+    "newThread": "New thread",
+    "modelAnswer": "Model answer",
+    "basedOnSnapshot": "Based on snapshot",
+    "trust": "Trust",
+    "gateRefusedHead": "Refused by the freshness gate",
+    "retryWithOlder": "Acknowledge and use older data",
+    "providerFailedHead": "Answer service unavailable",
+    "emptyAnswer": "(empty answer)"
   },
   "errors": {
     "_comment": "keys mirror oxpecker/errors.py codes; en intentionally falls back to the backend's English text via apiMsg() — add a key here only to override",
@@ -119,5 +132,30 @@
   },
   "demo": {
     "banner": "Demo mode — simulated data, not connected to real equipment"
+  },
+  "pin": {
+    "title": "Enter the floor-access PIN",
+    "body": "The PIN unlocks this service; you can retry later if you cancel.",
+    "required": "PIN is required",
+    "verifying": "Verifying…"
+  },
+  "conn": {
+    "online": "LIVE",
+    "reconnecting": "Reconnecting",
+    "connecting": "Connecting",
+    "noEvents": "No data events received yet",
+    "lastEvent": "Last data event: {age} ago"
+  },
+  "coverage": {
+    "ariaLabel": "Coverage {pct}%",
+    "title": "Coverage = actual samples / expected samples",
+    "samplesTitle": "{n} samples",
+    "samples": "samples",
+    "noThresholds": "No thresholds available",
+    "trustAria": "Trust {pct}%"
+  },
+  "alerts": {
+    "fallbackSubject": "Alert",
+    "openDetailHint": "click to open the asset"
   }
 }

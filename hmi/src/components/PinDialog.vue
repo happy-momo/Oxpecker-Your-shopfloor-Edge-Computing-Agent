@@ -9,6 +9,7 @@ import {
   AlertDialogRoot,
   AlertDialogTitle,
 } from 'reka-ui'
+import { i18n } from '../i18n'
 
 const props = defineProps<{
   open: boolean
@@ -34,7 +35,7 @@ function submit(): void {
   if (props.busy) return
   const value = pin.value.trim()
   if (!value) {
-    error.value = '请输入 PIN 码'
+    error.value = i18n.global.t('pin.required')
     return
   }
   emit('submit', value)
@@ -46,9 +47,9 @@ function submit(): void {
     <AlertDialogPortal>
       <AlertDialogOverlay class="pin-ov" />
       <AlertDialogContent class="pin-dialog" :aria-describedby="undefined">
-        <AlertDialogTitle class="pin-title">请输入现场访问 PIN</AlertDialogTitle>
+        <AlertDialogTitle class="pin-title">{{ $t('pin.title') }}</AlertDialogTitle>
         <AlertDialogDescription class="pin-desc">
-          PIN 用于解锁当前服务；取消后可在需要时再次重试。
+          {{ $t('pin.body') }}
         </AlertDialogDescription>
         <label class="pin-label">
           <span class="eyebrow">PIN</span>
@@ -66,10 +67,10 @@ function submit(): void {
         <p v-if="error || authError" class="pin-error">{{ error || authError }}</p>
         <div class="pin-actions">
           <AlertDialogCancel as-child>
-            <button type="button" class="pin-btn" :disabled="busy" @click="emit('cancel')">取消</button>
+            <button type="button" class="pin-btn" :disabled="busy" @click="emit('cancel')">{{ $t('common.cancel') }}</button>
           </AlertDialogCancel>
           <button type="button" class="pin-btn pin-btn-primary" :disabled="busy" @click="submit">
-            {{ busy ? '验证中…' : '确认' }}
+            {{ busy ? $t('pin.verifying') : $t('common.confirm') }}
           </button>
         </div>
       </AlertDialogContent>

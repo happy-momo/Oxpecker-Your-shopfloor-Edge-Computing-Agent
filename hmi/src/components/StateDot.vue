@@ -3,7 +3,7 @@
 // pulse halo: spec §1.1 allows a glow ONLY for critical ("唯一允许光晕的状态"),
 // so an explicit glow=true is ignored for every other state.
 import { computed } from 'vue'
-import { stateMeta, type AssetState } from '../theme/meta'
+import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
 
 const props = defineProps<{ state: AssetState; glow?: boolean }>()
 
@@ -12,7 +12,7 @@ const halo = computed(() => !!props.glow && !!stateMeta[props.state]?.glow)
 </script>
 
 <template>
-  <span class="sd" role="img" :aria-label="stateMeta[props.state]?.label || state">
+  <span class="sd" role="img" :aria-label="props.state ? stateLabel(props.state) : state">
     <span
       class="sd-dot"
       :class="{ 'sd-halo': halo }"

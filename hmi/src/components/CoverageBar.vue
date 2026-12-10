@@ -21,10 +21,10 @@ const color = computed(() =>
 </script>
 
 <template>
-  <span class="cb mono" role="img" :aria-label="`覆盖率 ${pct}%`" title="覆盖率 = 实际采样 / 期望采样">
+  <span class="cb mono" role="img" :aria-label="$t('coverage.ariaLabel', { pct })" :title="$t('coverage.title')">
     <span class="cb-track"><span class="cb-fill" :style="{ width: pct + '%', background: color }" /></span>
     <span class="cb-num" :style="{ color }">{{ pct }}<span class="cb-pct">%</span></span>
-    <span v-if="samples !== undefined" class="cb-samples" :title="`${samples} 个样本`">{{ samples }}<span class="cb-unit"> 样本</span></span>
+    <span v-if="samples !== undefined" class="cb-samples" :title="$t('coverage.samplesTitle', { n: samples })">{{ samples }}<span class="cb-unit"> {{ $t('coverage.samples') }}</span></span>
   </span>
 </template>
 

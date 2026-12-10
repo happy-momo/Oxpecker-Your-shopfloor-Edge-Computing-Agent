@@ -4,6 +4,7 @@
 // allows exactly four animations site-wide, so state changes are color-only.
 import { computed } from 'vue'
 import { useRuntime } from '../stores/runtime'
+import { i18n } from '../i18n'
 
 const props = withDefaults(
   defineProps<{ conn: 'online' | 'reconnecting' | 'connecting'; lastEventAt?: number }>(),
@@ -13,9 +14,9 @@ const props = withDefaults(
 const rt = useRuntime()
 
 const LABEL: Record<'online' | 'reconnecting' | 'connecting', string> = {
-  online: '实时',
-  reconnecting: '重连中',
-  connecting: '连接中',
+  online: 'conn.online',
+  reconnecting: 'conn.reconnecting',
+  connecting: 'conn.connecting',
 }
 
 const label = computed(() => LABEL[props.conn])
@@ -38,7 +39,9 @@ const ageText = computed(() => {
 
 const tip = computed(() => {
   const s = ageS.value
-  return s === null ? '尚未收到数据事件' : `最近数据事件：${ageText.value}前`
+  return s === null
+    ? i18n.global.t('conn.noEvents')
+    : i18n.global.t('conn.lastEvent', { age: ageText.value })
 })
 </script>
 

@@ -21,7 +21,8 @@ import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useRuntime, type SnapshotPayload } from '../../stores/runtime'
 import { localizeConditionText } from '../../copy'
 import { fetchAlerts, fetchReport, fetchSnapshots } from '../../api'
-import { levelMeta, stateMeta, type AlertLevel } from '../../theme/meta'
+import { levelMeta, stateMeta, stateLabel, levelLabel, type AlertLevel, type AssetState } from '../../theme/meta'
+import { i18n } from '../../i18n'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
 import MetricChart from '../../components/MetricChart.vue'
@@ -402,7 +403,7 @@ function alertColor(a: AlertRow): string {
 function alertLabel(a: AlertRow): string {
   const s = a.subject || a.state || ''
   const m = (s === 'crit' ? 'critical' : s) as keyof typeof stateMeta
-  return stateMeta[m]?.label || '告警'
+  return m ? stateLabel(m as AssetState) : i18n.global.t('alerts.fallbackSubject')
 }
 
 const acking = ref<Record<number, boolean>>({})
@@ -537,7 +538,7 @@ watch(() => props.assetId, (v, o) => {
               <span class="tl-unit">{{ unitOf(row.key) }}</span>
             </span>
             <span class="tl-level" :style="{ color: levelMeta[row.level].color }">
-              {{ levelMeta[row.level].label }}
+              {{ levelLabel(row.level) }}
             </span>
           </button>
           <div v-if="expandedKeys.has(row.key)" class="tl-expand">
@@ -580,7 +581,7 @@ watch(() => props.assetId, (v, o) => {
               <span class="tl-unit">{{ unitOf(row.key) }}</span>
             </span>
             <span class="tl-level" :style="{ color: levelMeta[row.level].color }">
-              {{ levelMeta[row.level].label }}
+              {{ levelLabel(row.level) }}
             </span>
           </button>
           <div v-if="expandedKeys.has(row.key)" class="tl-expand">
@@ -635,7 +636,7 @@ watch(() => props.assetId, (v, o) => {
               {{ fmtVal(currents[key].v) }}<span class="mc-now-unit">{{ unitOf(key) }}</span>
             </span>
             <span class="mc-now-level" :style="{ color: levelMeta[currents[key].level].color }">
-              {{ levelMeta[currents[key].level].label }}
+              {{ levelLabel(currents[key].level) }}
             </span>
           </span>
         </template>

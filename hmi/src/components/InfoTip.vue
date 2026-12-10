@@ -31,7 +31,7 @@ const lines = computed(() => TERM_INFO[props.term].lines)
           type="button"
           class="it"
           :class="{ 'it-bare': bare }"
-          :aria-label="`说明：${title}`"
+          :aria-label="$t('common.explain', { title })"
         >
           <CircleQuestionMark :size="12" :stroke-width="1.75" />
         </button>

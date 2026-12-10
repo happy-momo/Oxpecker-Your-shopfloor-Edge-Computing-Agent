@@ -6,7 +6,8 @@
 // `trust` accepts a 0–1 fraction OR a 0–100 percentage (backend snapshots
 // carry fractions; some UI copy uses percent) — clamped to 0..100.
 import { computed } from 'vue'
-import { trustMeta, type TrustLevel } from '../theme/meta'
+import { trustMeta, trustLabel, type TrustLevel } from '../theme/meta'
+import { i18n } from '../i18n'
 
 const props = withDefaults(
   defineProps<{ trust: number; level?: TrustLevel }>(),
@@ -20,11 +21,11 @@ const pct = computed(() => {
 const color = computed(() =>
   props.level ? trustMeta[props.level].color : 'var(--cyan)')
 const label = computed(() =>
-  props.level ? trustMeta[props.level].label : '可信度')
+  props.level ? trustLabel(props.level) : i18n.global.t('qa.trust'))
 </script>
 
 <template>
-  <span class="tb mono" role="img" :aria-label="`可信度 ${pct}%`" :title="label">
+  <span class="tb mono" role="img" :aria-label="$t('coverage.trustAria', { pct })" :title="label">
     <span class="tb-num num-glow" :style="{ color }">{{ pct }}<span class="tb-pct">%</span></span>
     <span class="tb-track"><span class="tb-fill" :style="{ width: pct + '%', background: color }" /></span>
   </span>

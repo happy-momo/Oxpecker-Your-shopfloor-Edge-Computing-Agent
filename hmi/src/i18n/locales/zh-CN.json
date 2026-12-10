@@ -17,7 +17,8 @@
     "secondsAgo": "{n} 秒前",
     "minutesAgo": "{n} 分钟前",
     "hoursAgo": "{n} 小时前",
-    "daysAgo": "{n} 天前"
+    "daysAgo": "{n} 天前",
+    "andMore": "…等 {n} 项指标"
   },
   "navTitles": {
     "overview": "总览",
@@ -38,11 +39,13 @@
   },
   "meta": {
     "state": {
-      "online": "在线",
+      "healthy": "正常",
+      "warn": "警告",
+      "critical": "严重",
       "offline": "离线",
-      "stale": "数据过期",
-      "insufficient": "数据不足",
+      "stale": "过期",
       "planned_downtime": "计划停机",
+      "insufficient": "数据不足",
       "unknown": "未知"
     },
     "level": {
@@ -54,8 +57,8 @@
     },
     "trust": {
       "trusted": "高可信",
-      "partial": "部分可信",
-      "none": "不可信"
+      "partial": "中可信",
+      "none": "低可信"
     }
   },
   "conditions": {
@@ -63,16 +66,17 @@
     "windowNoData": "{asset} 窗口内无数据",
     "staleWindow": "{asset} 数据已过期",
     "insufficientData": "{asset} 样本量不足以判定",
-    "vibrationDemo": "演示通道：模拟退化波形"
+    "vibrationDemo": "演示通道：模拟退化波形",
+    "critical": "{asset} 部分参数超出严重阈值范围",
+    "warning": "{asset} 部分参数接近警告阈值",
+    "nominalLong": "{asset} 各项指标均在正常范围内，设备运行平稳",
+    "noSamples": "当前数据窗口无有效样本，设备状态未知",
+    "noSamplesMetric": "该指标在当前数据窗口内没有有效样本",
+    "insufficient": "样本不足：当前 {n} 个，至少需要 {need} 个"
   },
   "tasks": {
     "phase": {
-      "queued": "已排队",
-      "start": "运行中",
-      "running": "运行中",
-      "done": "完成",
-      "failed": "失败",
-      "timeout": "超时"
+      "idle": "待机"
     },
     "kind": {
       "report": "深度报告",
@@ -83,7 +87,9 @@
     },
     "statusLine": "{kind} · {phase}",
     "timedOut": "任务超时，已终止",
-    "errorWithCode": "任务失败：{msg}"
+    "errorWithCode": "任务失败：{msg}",
+    "noToken": "任务未返回 token，无法跟踪进度",
+    "runningLabel": "{label}中…"
   },
   "qa": {
     "gateRefusedBody": "无数据可评估：该资产当前无有效快照，已拒绝驱动模型。",
@@ -93,7 +99,14 @@
     "placeholder": "问一个关于这台设备的问题…",
     "title": "问答",
     "history": "历史会话",
-    "newThread": "新会话"
+    "newThread": "新会话",
+    "modelAnswer": "模型回答",
+    "basedOnSnapshot": "依据快照",
+    "trust": "可信度",
+    "gateRefusedHead": "门禁拒绝",
+    "retryWithOlder": "确认并使用较旧数据",
+    "providerFailedHead": "回答服务暂不可用",
+    "emptyAnswer": "(空回答)"
   },
   "errors": {
     "_comment": "keys mirror oxpecker/errors.py codes; zh translations; en falls back to the English error text via apiMsg()",
@@ -119,5 +132,30 @@
   },
   "demo": {
     "banner": "演示模式 — 模拟数据，未连接真实设备"
+  },
+  "pin": {
+    "title": "请输入现场访问 PIN",
+    "body": "PIN 用于解锁当前服务；取消后可在需要时再次重试。",
+    "required": "请输入 PIN 码",
+    "verifying": "验证中…"
+  },
+  "conn": {
+    "online": "实时",
+    "reconnecting": "重连中",
+    "connecting": "连接中",
+    "noEvents": "尚未收到数据事件",
+    "lastEvent": "最近数据事件：{age}前"
+  },
+  "coverage": {
+    "ariaLabel": "覆盖率 {pct}%",
+    "title": "覆盖率 = 实际采样 / 期望采样",
+    "samplesTitle": "{n} 个样本",
+    "samples": "样本",
+    "noThresholds": "无可用阈值",
+    "trustAria": "可信度 {pct}%"
+  },
+  "alerts": {
+    "fallbackSubject": "告警",
+    "openDetailHint": "点击进入设备详情"
   }
 }

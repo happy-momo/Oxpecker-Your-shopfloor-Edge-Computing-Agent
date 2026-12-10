@@ -13,7 +13,8 @@ import { AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
 import { fmtTs } from '../utils/fmt'
 import { useRuntime, type AlertRec } from '../stores/runtime'
 import { toast } from '../stores/toast'
-import { stateMeta } from '../theme/meta'
+import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
+import { i18n } from '../i18n'
 import { localizeConditionText } from '../copy'
 
 const props = defineProps<{
@@ -67,7 +68,7 @@ function levelColor(a: AlertRec): string {
 }
 function levelLabel(a: AlertRec): string {
   const s = subjectKey(a)
-  return (stateMeta as Record<string, { label: string }>)[s]?.label || s || '告警'
+  return s ? stateLabel(s as AssetState) : i18n.global.t('alerts.fallbackSubject')
 }
 function displayHeadline(a: AlertRec): string {
   return localizeConditionText(a.headline || a.reason)

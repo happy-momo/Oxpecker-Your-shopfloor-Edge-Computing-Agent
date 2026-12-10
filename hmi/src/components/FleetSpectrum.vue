@@ -9,7 +9,8 @@
 // Data contract: cards = runtime.overviewCards. The strip re-colors live from
 // the store's SSE-driven card mutations (no local copy of the data).
 import { TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot, TooltipTrigger } from 'reka-ui'
-import { stateMeta, type AssetState } from '../theme/meta'
+import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
+import { i18n } from '../i18n'
 import type { AssetCard } from '../stores/runtime'
 
 const props = defineProps<{ cards: AssetCard[] }>()
@@ -55,9 +56,9 @@ function shortCode(id: string): string {
 /** planned downtime / insufficient / unknown carry an explanatory suffix */
 function stateSuffix(card: AssetCard): string {
   const st = stateOf(card)
-  if (st === 'planned_downtime') return ' · 计划停机'
-  if (st === 'insufficient') return ' · 数据不足'
-  if (st === 'unknown') return ' · 未知'
+  if (st === 'planned_downtime') return ` · ${i18n.global.t('meta.state.planned_downtime')}`
+  if (st === 'insufficient') return ` · ${i18n.global.t('meta.state.insufficient')}`
+  if (st === 'unknown') return ` · ${i18n.global.t('meta.state.unknown')}`
   return ''
 }
 
@@ -107,7 +108,7 @@ function tipLines(card: AssetCard): string[] {
   const levels = card.runtime.latest_levels || {}
   const keys = Object.keys(vals)
   const l: string[] = [
-    `状态 ${st.label} · 覆盖 ${cov}%`,
+    `${i18n.global.t('common.state')} ${stateLabel(stateOf(card))} · ${i18n.global.t('common.coverage')} ${cov}%`,
   ]
   if (keys.length) {
     const ranked = keys
@@ -117,7 +118,7 @@ function tipLines(card: AssetCard): string[] {
       l.push(`${k} ${fmtVal(vals[k])}`)
     }
     const rest = ranked.length - TIP_METRIC_LIMIT
-    if (rest > 0) l.push(`…等 ${ranked.length} 项指标`)
+    if (rest > 0) l.push(i18n.global.t('common.andMore', { n: ranked.length }))
   } else {
     l.push('无最新值')
   }
@@ -156,7 +157,7 @@ function onKey(e: KeyboardEvent, id: string) {
               '--seg-c': colorOf(c),
               '--seg-w': String(weightOf(c)),
             }"
-            :aria-label="`${c.asset_id} ${stateMeta[stateOf(c)].label}，点击进入设备详情`"
+            :aria-label="`${c.asset_id} ${stateLabel(stateOf(c))}, ` + $t('alerts.openDetailHint')"
             @click="emit('select', c.asset_id)"
             @keydown="onKey($event, c.asset_id)"
           >

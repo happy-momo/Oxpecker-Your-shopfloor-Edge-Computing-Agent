@@ -13,7 +13,7 @@
 // report concluded — the report's interpretation lives in the markdown body
 // below this badge (deterministic provenance vs AI output stay separated).
 import { computed } from 'vue'
-import { stateMeta, trustMeta, type AssetState, type TrustLevel } from '../theme/meta'
+import { stateMeta, trustMeta, stateLabel, trustLabel as trustLabelRaw, type AssetState, type TrustLevel } from '../theme/meta'
 import InfoTip from './InfoTip.vue'
 
 const props = defineProps<{ meta: Record<string, any> | null | undefined }>()
@@ -36,11 +36,11 @@ const TRUST_KEY: Record<string, TrustLevel> = {
 }
 
 const status = computed<AssetState>(() => STATE_KEY[String(m.value.status || '')] || 'unknown')
-const statusLabel = computed(() => stateMeta[status.value].label)
+const statusLabel = computed(() => stateLabel(status.value))
 const statusColor = computed(() => stateMeta[status.value].color)
 
 const trustLevel = computed<TrustLevel>(() => TRUST_KEY[String(m.value.trust || '')] || 'low')
-const trustLabel = computed(() => trustMeta[trustLevel.value].label)
+const trustLabel = computed(() => trustLabelRaw(trustLevel.value))
 const trustColor = computed(() => trustMeta[trustLevel.value].color)
 
 /** coverage arrives as a 0–1 fraction (backend); tolerate a percent form too.
