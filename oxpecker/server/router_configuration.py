@@ -232,8 +232,10 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         unknown_params = set(source.params) - allowed_params
         if unknown_params:
             raise ValueError(f"REST 配置包含不支持的参数：{', '.join(sorted(unknown_params))}")
-        if source.poll_interval_s <= 0 or not math.isfinite(source.poll_interval_s):
-            raise ValueError("采集间隔必须是大于 0 的有限数值")
+        # M-3 (0.8.8): no poll_interval_s validation here — REST pulls one
+        # window per scheduler tick and never polls. Its cadence is
+        # monitor_interval_s. The field is only meaningful for the
+        # PollingSource kinds (opcua/modbus).
         if not str(source.params.get("start_param", "start")).strip() \
                 or not str(source.params.get("end_param", "end")).strip() \
                 or source.params.get("start_param", "start") == source.params.get("end_param", "end"):
@@ -274,8 +276,8 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
                    level == "#" for level in levels[:-1]
                ):
             raise ValueError("MQTT topic 中的 + 和 # 必须作为独立主题级别使用，# 只能位于末尾")
-        if source.poll_interval_s <= 0 or not math.isfinite(source.poll_interval_s):
-            raise ValueError("采集间隔必须是大于 0 的有限数值")
+        # M-3 (0.8.8): no poll_interval_s validation — MQTT buffers a live
+        # subscription and never polls; its cadence is monitor_interval_s.
         allowed_params = {
             "timeout_s", "qos", "timestamp_field", "response_path", "field_map",
         }

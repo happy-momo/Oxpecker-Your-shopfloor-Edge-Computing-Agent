@@ -288,3 +288,41 @@ def test_config_rejects_tiny_max_feedback_rows(tmp_path: Path) -> None:
     p.write_text(json.dumps(base), encoding="utf-8")
     with pytest.raises(ValueError, match="max_feedback_rows"):
         load_config(p)
+
+
+# --------------------------------------------------------------------- #
+# M-3: poll_interval_s is a dead knob for REST/MQTT — stop validating it
+# --------------------------------------------------------------------- #
+def _asset_input(source_kind: str, **source_extra) -> "object":
+    from oxpecker.server.router_configuration import AssetInput
+    return AssetInput(
+        asset_id="pump1", name="p", window_s=60, sample_freq_s=1.0,
+        metrics=[{"key": "temp", "unit": "degC", "norm_max": 68, "persist": 5}],
+        source={"kind": source_kind, "asset_id": "pump1", **source_extra},
+    )
+
+
+def test_rest_source_ignores_nonsense_poll_interval(tmp_path: Path) -> None:
+    from oxpecker.server.router_configuration import _validate_asset
+
+    # poll_interval_s=0 was rejected with "采集间隔必须是大于 0 的有限数值"
+    # even though REST pulls one window per scheduler tick and never polls
+    body = _asset_input(
+        "rest", url="http://192.0.2.10/api/data",     # TEST-NET-1, safe by RFC
+        params={"field_map": {"temp": "t"}},
+        poll_interval_s=0,
+    )
+    asset, spec = _validate_asset(body)               # must NOT raise
+    assert spec.poll_interval_s == 0                  # stored as-is, unused
+
+
+def test_mqtt_source_ignores_nonsense_poll_interval(tmp_path: Path) -> None:
+    from oxpecker.server.router_configuration import _validate_asset
+
+    body = _asset_input(
+        "mqtt", url="mqtt://192.0.2.10:1883",         # TEST-NET-1, safe by RFC
+        topic="plant/pump1/telemetry",
+        poll_interval_s=-5,
+    )
+    asset, spec = _validate_asset(body)               # must NOT raise
+    assert spec.poll_interval_s == -5                 # stored as-is, unused
