@@ -128,7 +128,8 @@
     "disc_llm_unavailable": "模型不可用：{msg}",
     "disc_llm_provider_failed": "Provider 调用失败：{msg}",
     "disc_llm_unparseable": "模型未返回可解析的建议结构",
-    "disc_llm_invalid_payload": "模型建议列表缺失或格式无效"
+    "disc_llm_invalid_payload": "模型建议列表缺失或格式无效",
+    "ackFailed": "确认失败：{msg}"
   },
   "demo": {
     "banner": "演示模式 — 模拟数据，未连接真实设备"
@@ -156,6 +157,79 @@
   },
   "alerts": {
     "fallbackSubject": "告警",
-    "openDetailHint": "点击进入设备详情"
+    "openDetailHint": "点击进入设备详情",
+    "open": "未确认",
+    "acked": "已确认",
+    "all": "全部",
+    "headline": "标题",
+    "ts": "发生时间",
+    "dur": "持续时长",
+    "noneUnacked": "当前筛选下无未确认告警",
+    "filterAsset": "筛选资产",
+    "allAssets": "全部设备",
+    "filterAcked": "筛选确认状态",
+    "bulkPage": "批量确认本页",
+    "bulkFleet": "全场确认",
+    "records": "告警记录",
+    "partialFailure": "部分资产告警读取失败",
+    "empty": "没有符合条件的告警",
+    "partialFailureHint": "部分资产的告警查询失败，当前列表可能不完整（可刷新重试）",
+    "emptyHint": "告警只对真实状态变化触发；计划停机与数据不足状态后端已豁免",
+    "actions": "操作",
+    "viewAlert": "查看告警 {headline}",
+    "unackedCount": "{n} 条未确认告警",
+    "noteDisplay": "处理备注："
+  },
+  "overview": {
+    "eyebrow": "设备运行概况",
+    "spectrumHint": "设备状态 · 选择设备查看详情",
+    "assetCount": "{n} 台设备",
+    "items": "项",
+    "units": "台",
+    "needsAttention": "需关注设备",
+    "allNominal": "全场判定正常",
+    "allNominalHint": "无告警、无数据故障 — 各设备按预期运行",
+    "openDetail": "查详情",
+    "askAi": "问 AI",
+    "acking": "确认中…",
+    "ackAlert": "确认告警",
+    "allAssets": "全部设备",
+    "ledgerTitle": "全场台账",
+    "noAssets": "暂无设备配置",
+    "noAssetsHint": "检查 config.json 的 assets 列表后重试",
+    "ackOk": "已确认 {name} 的告警",
+    "ledger": {
+      "planned": "计划停机中 · 不计告警",
+      "stale": "数据过期 · 判定已冻结",
+      "offline": "数据断连 · 判定已冻结",
+      "insufficient": "数据不足 · 待积累样本",
+      "partial": "数据部分可用 · 覆盖率待达标",
+      "unknown": "无数据 · 状态未知"
+    }
+  },
+  "ack": {
+    "fleetScope": "全场",
+    "nAssets": "{n} 台设备",
+    "noteTooLong": "备注不能超过 {max} 字",
+    "noteTooShort": "备注至少 1 个字符（留空则不记反馈）",
+    "ok": "已确认",
+    "okWithNote": "已确认并记入反馈",
+    "fleetOk": "全场已确认 {total} 条{note}",
+    "bulkOk": "已批量确认 {total} 条{note}",
+    "noteRecorded": "，备注已记入反馈",
+    "bulkTitle": "批量确认 — {name}",
+    "title": "确认告警",
+    "bulkBody": "按当前筛选批量确认；确认后不再重复提醒。",
+    "body": "确认后该告警不再重复提醒；处理备注将进入学习反馈。",
+    "level": "级别",
+    "firstSeen": "首次时间",
+    "noteLabel": "处理备注",
+    "noteHint": "（选填，≤2000 字，记入学习反馈）",
+    "notePlaceholder": "例如：振动 4.3 实为联轴器松动，已现场处理 — 不误报"
+  },
+  "dur": {
+    "sec": "{n}秒",
+    "minSec": "{m}分{s}秒",
+    "hourMin": "{h}小时{m}分"
   }
 }

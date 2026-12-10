@@ -28,6 +28,8 @@ import EmptyState from '../components/EmptyState.vue'
 import ConnStatus from '../components/ConnStatus.vue'
 import Sparkline from '../components/Sparkline.vue'
 import InfoTip from '../components/InfoTip.vue'
+import { i18n } from '../i18n'
+import { apiMsg } from '../i18n/apiMsg'
 
 const rt = useRuntime()
 const router = useRouter()
@@ -206,12 +208,12 @@ function fmtVal(v: number | null | undefined): string {
 /** fault/gated assets show the gate fact instead of metric numbers (spec 5.1) */
 function ledgerNote(c: AssetCard): string {
   const st = stateOf(c)
-  if (st === 'planned_downtime') return '计划停机中 · 不计告警'
-  if (st === 'stale') return '数据过期 · 判定已冻结'
-  if (st === 'offline') return '数据断连 · 判定已冻结'
-  if (st === 'insufficient') return '数据不足 · 待积累样本'
-  if (st === 'partial') return '数据部分可用 · 覆盖率待达标'
-  if (st === 'unknown') return '无数据 · 状态未知'
+  if (st === 'planned_downtime') return i18n.global.t('overview.ledger.planned')
+  if (st === 'stale') return i18n.global.t('overview.ledger.stale')
+  if (st === 'offline') return i18n.global.t('overview.ledger.offline')
+  if (st === 'insufficient') return i18n.global.t('overview.ledger.insufficient')
+  if (st === 'partial') return i18n.global.t('overview.ledger.partial')
+  if (st === 'unknown') return i18n.global.t('overview.ledger.unknown')
   return ''
 }
 
@@ -230,9 +232,9 @@ async function ackAsset(c: AssetCard) {
   acking.value[c.asset_id] = true
   try {
     await rt.acknowledge(c.asset_id, a.ts)
-    toast(`已确认 ${c.name} 的告警`)
+    toast(i18n.global.t('overview.ackOk', { name: c.name }))
   } catch (e) {
-    toast(e instanceof Error ? `确认失败：${e.message}` : '确认失败', 'crit')
+    toast(i18n.global.t('errors.ackFailed', { msg: apiMsg(e) }), 'crit')
   } finally {
     acking.value[c.asset_id] = false
   }
@@ -251,8 +253,8 @@ onMounted(() => {
     <!-- ─── header ─────────────────────────────────────────────────────────── -->
     <header class="head">
       <div>
-        <span class="eyebrow">设备运行概况</span>
-        <h1 class="title">设备总览</h1>
+        <span class="eyebrow">{{ $t("overview.eyebrow") }}</span>
+        <h1 class="title">{{ $t("navTitles.overview") }}</h1>
       </div>
       <ConnStatus :conn="connDisplay" :last-event-at="rt.lastEventAt" />
     </header>
@@ -260,19 +262,19 @@ onMounted(() => {
     <!-- ─── signature① 舰队光谱带 ───────────────────────────────────────────── -->
     <div v-if="rt.overviewCards.length" class="spectrum-block">
       <div class="spec-meta">
-        <span class="eyebrow">设备状态 · 选择设备查看详情</span>
-        <span class="eyebrow mono">{{ rt.overviewCards.length }} 台设备</span>
+        <span class="eyebrow">{{ $t("overview.spectrumHint") }}</span>
+        <span class="eyebrow mono">{{ $t("overview.assetCount", { n: rt.overviewCards.length }) }}</span>
       </div>
       <FleetSpectrum :cards="rt.overviewCards" @select="openAsset" />
     </div>
 
     <template v-if="rt.overviewCards.length">
       <!-- ─── ACTIVE VERDICTS ────────────────────────────────────────────────── -->
-      <ObsPanel title="需关注设备" :meta="`${verdictAssets.length} 项`">
+      <ObsPanel :title="$t('overview.needsAttention')" :meta="`${verdictAssets.length} ${$t('overview.items')}`">
         <EmptyState
           v-if="!verdictAssets.length"
-          label="全场判定正常"
-          hint="无告警、无数据故障 — 各设备按预期运行"
+          :label="$t('overview.allNominal')"
+          :hint="$t('overview.allNominalHint')"
         />
         <template v-else>
           <!-- expanded rows: warn / crit -->
@@ -302,20 +304,20 @@ onMounted(() => {
               </div>
               <div class="vrow-trust">
                 <span class="vrow-trust-label">
-                  <span class="eyebrow">可信度</span>
+                  <span class="eyebrow">{{ $t("qa.trust") }}</span>
                   <InfoTip term="trust" class="vrow-tip" />
                 </span>
                 <TrustBar :trust="trustPct(c)" :level="trustLevelOf(c)" />
               </div>
               <div class="vrow-actions">
-                <button type="button" class="act" @click.stop="openAsset(c.asset_id)">查详情</button>
-                <button type="button" class="act act-ai" @click.stop="askAi(c.asset_id)">问 AI</button>
+                <button type="button" class="act" @click.stop="openAsset(c.asset_id)">{{ $t("overview.openDetail") }}</button>
+                <button type="button" class="act act-ai" @click.stop="askAi(c.asset_id)">{{ $t("overview.askAi") }}</button>
               </div>
               <span
                 v-if="unackedOf(c.asset_id) > 0"
                 class="vrow-badge mono"
                 :style="{ color: levelMeta[levelOf(c)].color }"
-                :title="`${unackedOf(c.asset_id)} 条未确认告警`"
+                :title="$t('alerts.unackedCount', { n: unackedOf(c.asset_id) })"
               >{{ unackedOf(c.asset_id) }}</span>
             </div>
             <div class="vrow-headline">{{ localizeConditionText(c.runtime.headline || c.runtime.state_reason) }}</div>
@@ -338,7 +340,7 @@ onMounted(() => {
                 v-if="unackedOf(c.asset_id) > 0"
                 class="frow-badge mono"
                 :style="{ color: stateMeta[stateOf(c)].color }"
-                :title="`${unackedOf(c.asset_id)} 条未确认告警`"
+                :title="$t('alerts.unackedCount', { n: unackedOf(c.asset_id) })"
               >{{ unackedOf(c.asset_id) }}</span>
               <button
                 v-if="unackedOf(c.asset_id) > 0"
@@ -346,14 +348,14 @@ onMounted(() => {
                 class="act"
                 :disabled="!!acking[c.asset_id]"
                 @click.stop="ackAsset(c)"
-              >{{ acking[c.asset_id] ? '确认中…' : '确认告警' }}</button>
+              >{{ acking[c.asset_id] ? $t('overview.acking') : $t('overview.ackAlert') }}</button>
             </div>
           </template>
         </template>
       </ObsPanel>
 
       <!-- ─── 全场台账 ───────────────────────────────────────────────────────── -->
-      <ObsPanel title="全部设备" :meta="`${rt.overviewCards.length} 台`">
+      <ObsPanel :title="$t('overview.allAssets')" :meta="`${rt.overviewCards.length} ${$t('overview.units')}`">
         <div
           v-for="c in rt.overviewCards"
           :key="c.asset_id"
@@ -390,14 +392,14 @@ onMounted(() => {
           <span
             v-if="unackedOf(c.asset_id) > 0"
             class="lrow-alert mono"
-            :title="`${unackedOf(c.asset_id)} 条未确认告警`"
+            :title="$t('alerts.unackedCount', { n: unackedOf(c.asset_id) })"
           >{{ unackedOf(c.asset_id) }}</span>
         </div>
       </ObsPanel>
     </template>
 
-    <ObsPanel v-else-if="rt.ready" title="全场台账">
-      <EmptyState label="暂无设备配置" hint="检查 config.json 的 assets 列表后重试" />
+    <ObsPanel v-else-if="rt.ready" :title="$t('overview.ledgerTitle')">
+      <EmptyState :label="$t('overview.noAssets')" :hint="$t('overview.noAssetsHint')" />
     </ObsPanel>
   </div>
 </template>

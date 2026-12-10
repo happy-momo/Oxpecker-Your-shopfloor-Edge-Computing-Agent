@@ -15,6 +15,7 @@ import { useRuntime, type AlertRec } from '../stores/runtime'
 import { toast } from '../stores/toast'
 import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
 import { i18n } from '../i18n'
+import { apiMsg } from '../i18n/apiMsg'
 import { localizeConditionText } from '../copy'
 
 const props = defineProps<{
@@ -35,9 +36,9 @@ const open = computed(() => props.alert !== null || !!props.assets?.length || !!
 
 const isBulk = computed(() => !props.alert)
 const bulkName = computed(() =>
-  props.fleet ? '全场' : (props.assets?.length === 1
+  props.fleet ? i18n.global.t('ack.fleetScope') : (props.assets?.length === 1
     ? (rt.assetById(props.assets[0])?.name || props.assets[0])
-    : `${props.assets?.length || 0} 台设备`))
+    : i18n.global.t('ack.nAssets', { n: props.assets?.length || 0 })))
 
 // -------------------------------------------------------------- note input --
 const note = ref('')
@@ -46,8 +47,8 @@ const NOTE_MAX = 2000
 
 const noteError = computed(() => {
   const n = note.value.trim()
-  if (n.length > NOTE_MAX) return `备注不能超过 ${NOTE_MAX} 字`
-  if (n.length > 0 && n.length < 1) return '备注至少 1 个字符（留空则不记反馈）'
+  if (n.length > NOTE_MAX) return i18n.global.t('ack.noteTooLong', { max: NOTE_MAX })
+  if (n.length > 0 && n.length < 1) return i18n.global.t('ack.noteTooShort')
   return ''
 })
 
@@ -88,21 +89,21 @@ async function confirm(): Promise<void> {
     const n = note.value.trim()
     if (props.alert) {
       await rt.acknowledge(props.alert.asset_id, props.alert.ts, n)
-      toast(n ? '已确认并记入反馈' : '已确认')
+      toast(n ? i18n.global.t('ack.okWithNote') : i18n.global.t('ack.ok'))
     } else if (props.fleet) {
       // honor the active severity filter — a fleet sweep must never silently
       // widen beyond what the operator is looking at
       const total = await rt.acknowledgeFleet(props.subject || null, n)
-      toast(`全场已确认 ${total} 条${n ? '，备注已记入反馈' : ''}`)
+      toast(i18n.global.t('ack.fleetOk', { total, note: n ? i18n.global.t('ack.noteRecorded') : '' }))
     } else {
       // bulk-ack the filtered assets (subject filter applies at the API)
       const total = await rt.acknowledgeMany(props.assets || [], props.subject || null, n)
-      toast(`已批量确认 ${total} 条${n ? '，备注已记入反馈' : ''}`)
+      toast(i18n.global.t('ack.bulkOk', { total, note: n ? i18n.global.t('ack.noteRecorded') : '' }))
     }
     emit('confirmed')
     emit('close')
   } catch (e) {
-    toast(e instanceof Error ? `确认失败：${e.message}` : '确认失败', 'crit')
+    toast(i18n.global.t('errors.ackFailed', { msg: apiMsg(e) }), 'crit')
   } finally {
     sending.value = false
   }
@@ -115,24 +116,24 @@ async function confirm(): Promise<void> {
       <AlertDialogOverlay class="ad-ov" />
       <AlertDialogContent class="ad" :aria-describedby="undefined">
         <AlertDialogTitle class="ad-title">
-          {{ isBulk ? `批量确认 — ${bulkName}` : '确认告警' }}
+          {{ isBulk ? $t('ack.bulkTitle', { name: bulkName }) : $t('ack.title') }}
         </AlertDialogTitle>
         <AlertDialogDescription class="ad-desc">
           {{ isBulk
-            ? '按当前筛选批量确认；确认后不再重复提醒。'
-            : '确认后该告警不再重复提醒；处理备注将进入学习反馈。' }}
+            ? $t('ack.bulkBody')
+            : $t('ack.body') }}
         </AlertDialogDescription>
 
         <!-- single-ack: the alert's own details -->
         <div v-if="alert" class="ad-detail" :style="{ borderLeftColor: levelColor(alert) }">
           <div class="ad-row">
-            <span class="ad-k">级别</span>
+            <span class="ad-k">{{ $t("ack.level") }}</span>
             <span class="ad-v" :style="{ color: levelColor(alert) }">{{ levelLabel(alert) }}</span>
-            <span class="ad-k">资产</span>
+            <span class="ad-k">{{ $t("navTitles.asset") }}</span>
             <span class="ad-v mono">{{ rt.assetById(alert.asset_id)?.name || alert.asset_id }}</span>
           </div>
           <div class="ad-row">
-            <span class="ad-k">首次时间</span>
+            <span class="ad-k">{{ $t("ack.firstSeen") }}</span>
             <span class="ad-v mono">{{ fmtTs(alert.ts) }}</span>
           </div>
           <p class="ad-headline">{{ displayHeadline(alert) || '—' }}</p>
@@ -140,13 +141,13 @@ async function confirm(): Promise<void> {
         </div>
 
         <label class="ad-note-label">
-          <span class="ad-k">处理备注 <span class="ad-opt">（选填，≤2000 字，记入学习反馈）</span></span>
+          <span class="ad-k">{{ $t("ack.noteLabel") }} <span class="ad-opt">{{ $t("ack.noteHint") }}</span></span>
           <textarea
             v-model="note"
             class="ad-note"
             rows="3"
             :maxlength="NOTE_MAX + 50"
-            placeholder="例如：振动 4.3 实为联轴器松动，已现场处理 — 不误报"
+            :placeholder="$t('ack.notePlaceholder')"
           />
           <span class="ad-note-foot mono" :class="{ 'ad-note-err': noteError }">
             {{ noteError || `${note.trim().length} / ${NOTE_MAX}` }}
@@ -155,14 +156,14 @@ async function confirm(): Promise<void> {
 
         <div class="ad-actions">
           <AlertDialogCancel as-child>
-            <button type="button" class="ad-btn" :disabled="sending" @click="emit('close')">取消</button>
+            <button type="button" class="ad-btn" :disabled="sending" @click="emit('close')">{{ $t('common.cancel') }}</button>
           </AlertDialogCancel>
           <button
             type="button"
             class="ad-btn ad-btn-primary"
             :disabled="sending || !!noteError"
             @click="confirm"
-          >{{ sending ? '确认中…' : '确认' }}</button>
+          >{{ sending ? $t('overview.acking') : $t('common.confirm') }}</button>
         </div>
       </AlertDialogContent>
     </AlertDialogPortal>

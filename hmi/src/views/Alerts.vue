@@ -30,6 +30,7 @@ import ObsPanel from '../components/ObsPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AckDialog from '../components/AckDialog.vue'
 import { buildBulkAckScope } from './alertScope'
+import { i18n } from '../i18n'
 
 // column meta: mono-column flag (timestamps/durations render --font-mono).
 // TS augmentation on the module where ColumnMeta is DECLARED (table-core) —
@@ -67,16 +68,16 @@ watch(fSeverity, (v) => saveFilter('ea_alert_sev', v || ''))
 watch(fAcked, (v) => saveFilter('ea_alert_acked', v))
 
 const severities = [
-  { value: 'warn', label: '警告' },
-  { value: 'critical', label: '严重' },
-  { value: 'offline', label: '断连' },
-  { value: 'stale', label: '数据过时' },
+  { value: 'warn', label: i18n.global.t('meta.level.warn') },
+  { value: 'critical', label: i18n.global.t('meta.state.critical') },
+  { value: 'offline', label: i18n.global.t('meta.state.offline') },
+  { value: 'stale', label: i18n.global.t('meta.state.stale') },
 ]
 
 const ACKED_OPTS = [
-  { value: 'open', label: '未确认' },
-  { value: 'acked', label: '已确认' },
-  { value: 'all', label: '全部' },
+  { value: 'open', label: i18n.global.t('alerts.open') },
+  { value: 'acked', label: i18n.global.t('alerts.acked') },
+  { value: 'all', label: i18n.global.t('alerts.all') },
 ]
 
 // Reka Select forbids empty-string item values, so the "all" option carries a
@@ -110,7 +111,7 @@ function levelColor(a: AlertRec): string {
 }
 function levelLabel(a: AlertRec): string {
   const m = stateMeta as Record<string, { color: string; label: string }>
-  return m[normSubject(a)]?.label || normSubject(a) || '告警'
+  return m[normSubject(a)]?.label || normSubject(a) || i18n.global.t('alerts.fallbackSubject')
 }
 
 const filtered = computed<AlertRec[]>(() =>
@@ -144,18 +145,18 @@ onBeforeUnmount(() => { if (tickTimer !== null) window.clearInterval(tickTimer) 
 
 function duration(ts: number): string {
   const s = Math.max(0, Math.floor((nowTick.value - ts * 1000) / 1000))
-  if (s < 60) return `${s}秒`
-  if (s < 3600) return `${Math.floor(s / 60)}分${s % 60}秒`
-  return `${Math.floor(s / 3600)}小时${Math.floor((s % 3600) / 60)}分`
+  if (s < 60) return i18n.global.t('dur.sec', { n: s })
+  if (s < 3600) return i18n.global.t('dur.minSec', { m: Math.floor(s / 60), s: s % 60 })
+  return i18n.global.t('dur.hourMin', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) })
 }
 
 // ------------------------------------------------------------------ table --
 const col = createColumnHelper<AlertRec>()
 const columns = computed<ColumnDef<AlertRec, any>[]>(() => [
-  col.accessor((r) => assetName(r.asset_id), { id: 'asset', header: '资产' }),
-  col.accessor((r) => displayHeadline(r), { id: 'headline', header: '标题' }),
-  col.accessor((r) => fmtTs(r.ts), { id: 'ts', header: '发生时间', meta: { mono: true } }),
-  col.accessor((r) => duration(r.ts), { id: 'dur', header: '持续时长', meta: { mono: true } }),
+  col.accessor((r) => assetName(r.asset_id), { id: 'asset', header: i18n.global.t('navTitles.asset') }),
+  col.accessor((r) => displayHeadline(r), { id: 'headline', header: i18n.global.t('alerts.headline') }),
+  col.accessor((r) => fmtTs(r.ts), { id: 'ts', header: i18n.global.t('alerts.ts'), meta: { mono: true } }),
+  col.accessor((r) => duration(r.ts), { id: 'dur', header: i18n.global.t('alerts.dur'), meta: { mono: true } }),
 ])
 const table = useVueTable<AlertRec>({
   get data() { return filtered.value },
@@ -178,7 +179,7 @@ function askAck(a: AlertRec): void {
 }
 function askBulkAsset(): void {
   const scope = buildBulkAckScope(filtered.value, fSeverity.value)
-  if (!scope.assetIds.length) { toast('当前筛选下无未确认告警', 'warn'); return }
+  if (!scope.assetIds.length) { toast(i18n.global.t('alerts.noneUnacked'), 'warn'); return }
   ackTarget.value = null
   bulkAssets.value = scope.assetIds
   bulkFleet.value = false
@@ -186,7 +187,7 @@ function askBulkAsset(): void {
 }
 function askBulkFleet(): void {
   const scope = buildBulkAckScope(rt.unackedAlerts, fSeverity.value)
-  if (!scope.assetIds.length) { toast('当前筛选下无未确认告警', 'warn'); return }
+  if (!scope.assetIds.length) { toast(i18n.global.t('alerts.noneUnacked'), 'warn'); return }
   ackTarget.value = null
   bulkAssets.value = undefined
   bulkFleet.value = true
@@ -223,11 +224,11 @@ function closeDialog(): void {
 
       <div class="al-filters">
         <SelectRoot v-model="fAssetSel">
-          <SelectTrigger class="al-sel" aria-label="筛选资产">
-            <SelectValue :placeholder="fAsset ? assetName(fAsset) : '全部设备'" />
+          <SelectTrigger class="al-sel" :aria-label="$t('alerts.filterAsset')">
+            <SelectValue :placeholder="fAsset ? assetName(fAsset) : $t('alerts.allAssets')" />
           </SelectTrigger>
           <SelectContent class="al-pop" position="popper" :side-offset="4">
-            <SelectItem :value="ALL_ASSETS" class="al-pop-item">全部设备</SelectItem>
+            <SelectItem :value="ALL_ASSETS" class="al-pop-item">{{ $t("alerts.allAssets") }}</SelectItem>
             <SelectItem
               v-for="a in rt.assets" :key="a.asset_id"
               :value="a.asset_id" class="al-pop-item"
@@ -238,8 +239,8 @@ function closeDialog(): void {
         </SelectRoot>
 
         <SelectRoot v-model="fAcked">
-          <SelectTrigger class="al-sel" aria-label="筛选确认状态">
-            <SelectValue :placeholder="ACKED_OPTS.find((o) => o.value === fAcked)?.label || '未确认'" />
+          <SelectTrigger class="al-sel" :aria-label="$t('alerts.filterAcked')">
+            <SelectValue :placeholder="ACKED_OPTS.find((o) => o.value === fAcked)?.label || $t('alerts.open')" />
           </SelectTrigger>
           <SelectContent class="al-pop" position="popper" :side-offset="4">
             <SelectItem
@@ -257,25 +258,25 @@ function closeDialog(): void {
             class="al-bulk-btn"
             :disabled="!filtered.some((a) => !a.acked)"
             @click="askBulkAsset"
-          >批量确认本页</button>
+          >{{ $t('alerts.bulkPage') }}</button>
           <button
             type="button"
             class="al-bulk-btn al-bulk-fleet"
             :disabled="!rt.unackedAlerts.length"
             @click="askBulkFleet"
-          >全场确认</button>
+          >{{ $t('alerts.bulkFleet') }}</button>
         </div>
       </div>
     </div>
 
     <!-- ─── table ────────────────────────────────────────────────────────── -->
-    <ObsPanel title="告警记录" :meta="`${filtered.length} 条`">
+    <ObsPanel :title="$t('alerts.records')" :meta="`${filtered.length} ${$t('overview.items')}`">
       <EmptyState
         v-if="!filtered.length"
-        :label="rt.alertsPartialFailure ? '部分资产告警读取失败' : '没有符合条件的告警'"
+        :label="rt.alertsPartialFailure ? $t('alerts.partialFailure') : $t('alerts.empty')"
         :hint="rt.alertsPartialFailure
-          ? '部分资产的告警查询失败，当前列表可能不完整（可刷新重试）'
-          : '告警只对真实状态变化触发；计划停机与数据不足状态后端已豁免'"
+          ? $t('alerts.partialFailureHint')
+          : $t('alerts.emptyHint')"
       >
         <template #icon><BellRing :size="18" :stroke-width="1.5" /></template>
       </EmptyState>
@@ -290,7 +291,7 @@ function closeDialog(): void {
             >
               <FlexRender v-if="!h.isPlaceholder" :render="h.column.columnDef.header" :props="h.getContext()" />
             </th>
-            <th class="al-act-col">操作</th>
+            <th class="al-act-col">{{ $t("alerts.actions") }}</th>
           </tr>
         </thead>
         <tbody>
@@ -301,7 +302,7 @@ function closeDialog(): void {
             :class="{ 'al-row-acked': row.original.acked }"
             role="button"
             tabindex="0"
-            :aria-label="`查看告警 ${displayHeadline(row.original)}`"
+            :aria-label="$t('alerts.viewAlert', { headline: displayHeadline(row.original) })"
             @click="askAck(row.original)"
             @keydown.enter.prevent="askAck(row.original)"
           >
@@ -309,7 +310,7 @@ function closeDialog(): void {
               v-for="cell in row.getVisibleCells()"
               :key="cell.id"
               :class="[`al-col-${cell.column.id}`, { 'al-mono-col': cell.column.columnDef.meta?.mono }]"
-              :data-label="({ asset: '设备', headline: '内容', ts: '发生时间', dur: '持续时间' } as Record<string, string>)[cell.column.id]"
+              :data-label="({ asset: $t('navTitles.asset'), headline: $t('alerts.headline'), ts: $t('alerts.ts'), dur: $t('alerts.dur') } as Record<string, string>)[cell.column.id]"
             >
               <template v-if="cell.column.id === 'asset'">
                 <span class="al-asset">
@@ -322,11 +323,11 @@ function closeDialog(): void {
                   <span class="al-headline">{{ cell.getValue() || '—' }}</span>
                   <span class="al-subject" :style="{ color: levelColor(row.original) }">
                     {{ levelLabel(row.original) }}</span>
-                  <span v-if="row.original.acked" class="al-acked-tag">已确认</span>
+                  <span v-if="row.original.acked" class="al-acked-tag">{{ $t("alerts.acked") }}</span>
                 </span>
                 <!-- the operator's handling note renders as a quoted block -->
                 <span v-if="(row.original as any).ack_note" class="al-note">
-                  处理备注：{{ (row.original as any).ack_note }}
+                  {{ $t("alerts.noteDisplay") }}{{ (row.original as any).ack_note }}
                 </span>
               </template>
               <FlexRender v-else :render="cell.column.columnDef.cell" :props="cell.getContext()" />

@@ -128,7 +128,8 @@
     "disc_llm_unavailable": "Model unavailable: {msg}",
     "disc_llm_provider_failed": "Provider call failed: {msg}",
     "disc_llm_unparseable": "Model returned no parseable suggestion structure",
-    "disc_llm_invalid_payload": "Model suggestion list missing or invalid"
+    "disc_llm_invalid_payload": "Model suggestion list missing or invalid",
+    "ackFailed": "Ack failed: {msg}"
   },
   "demo": {
     "banner": "Demo mode — simulated data, not connected to real equipment"
@@ -156,6 +157,79 @@
   },
   "alerts": {
     "fallbackSubject": "Alert",
-    "openDetailHint": "click to open the asset"
+    "openDetailHint": "click to open the asset",
+    "open": "Open",
+    "acked": "Acknowledged",
+    "all": "All",
+    "headline": "Headline",
+    "ts": "Raised at",
+    "dur": "Duration",
+    "noneUnacked": "No unacknowledged alerts under the current filter",
+    "filterAsset": "Filter by asset",
+    "allAssets": "All assets",
+    "filterAcked": "Filter by ack state",
+    "bulkPage": "Ack page",
+    "bulkFleet": "Ack fleet",
+    "records": "Alert records",
+    "partialFailure": "Alert read failed for some assets",
+    "empty": "No alerts match the filter",
+    "partialFailureHint": "Alert queries failed for some assets; this list may be incomplete (refresh to retry)",
+    "emptyHint": "Alerts fire only on real state changes; planned downtime and insufficient-data states are exempt server-side",
+    "actions": "Actions",
+    "viewAlert": "View alert {headline}",
+    "unackedCount": "{n} unacknowledged alerts",
+    "noteDisplay": "Note: "
+  },
+  "overview": {
+    "eyebrow": "Fleet at a glance",
+    "spectrumHint": "Asset state · select one for details",
+    "assetCount": "{n} assets",
+    "items": "items",
+    "units": "",
+    "needsAttention": "Needs attention",
+    "allNominal": "All assets nominal",
+    "allNominalHint": "No alerts, no data faults — everything running as expected",
+    "openDetail": "Details",
+    "askAi": "Ask AI",
+    "acking": "Acknowledging…",
+    "ackAlert": "Ack alert",
+    "allAssets": "All assets",
+    "ledgerTitle": "Fleet ledger",
+    "noAssets": "No assets configured",
+    "noAssetsHint": "Check the assets list in config.json and retry",
+    "ackOk": "Acknowledged the alert for {name}",
+    "ledger": {
+      "planned": "Planned downtime · alerts muted",
+      "stale": "Stale data · verdict frozen",
+      "offline": "Disconnected · verdict frozen",
+      "insufficient": "Insufficient data · collecting samples",
+      "partial": "Partially available · coverage below threshold",
+      "unknown": "No data · state unknown"
+    }
+  },
+  "ack": {
+    "fleetScope": "the whole fleet",
+    "nAssets": "{n} assets",
+    "noteTooLong": "Note must be at most {max} characters",
+    "noteTooShort": "Note must be at least 1 character (leave empty to skip feedback)",
+    "ok": "Acknowledged",
+    "okWithNote": "Acknowledged and recorded as feedback",
+    "fleetOk": "Acknowledged {total} alerts across the fleet{note}",
+    "bulkOk": "Acknowledged {total} alerts{note}",
+    "noteRecorded": ", note recorded as feedback",
+    "bulkTitle": "Bulk acknowledge — {name}",
+    "title": "Acknowledge alert",
+    "bulkBody": "Acknowledges everything matching the current filter; acknowledged alerts stop re-notifying.",
+    "body": "Acknowledged alerts stop re-notifying; the handling note becomes learning feedback.",
+    "level": "Level",
+    "firstSeen": "First seen",
+    "noteLabel": "Handling note",
+    "noteHint": "(optional, ≤2000 chars, becomes learning feedback)",
+    "notePlaceholder": "e.g. vibration 4.3 was actually a loose coupling, handled on site — not a false alarm"
+  },
+  "dur": {
+    "sec": "{n}s",
+    "minSec": "{m}m{s}s",
+    "hourMin": "{h}h{m}m"
   }
 }
