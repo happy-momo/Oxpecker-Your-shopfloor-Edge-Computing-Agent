@@ -5,6 +5,13 @@ Report a security issue here when it affects the confidentiality, integrity, or
 availability of the product itself (the HMI, the API, the scheduler, the
 workspace, or the way it talks to the plant network).
 
+## Supported versions
+
+| Version | Supported |
+|---|---|
+| latest `0.8.x` release | ✅ fixes and advisories |
+| older releases | ❌ please upgrade first, then re-test |
+
 ## Scope
 
 Things we consider in-scope:
@@ -32,8 +39,10 @@ Things that are **out of scope** and will be closed as informational:
 
 **Do NOT open a public GitHub issue for a confirmed security bug.**
 
-- Open a private advisory instead: **GitHub → Security → Report a vulnerability**
-  (private disclosure to the maintainers).
+- Open a private advisory instead:
+  **[Report a vulnerability](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/security/advisories/new)**
+  (GitHub → Security → Report a vulnerability — private disclosure to the
+  maintainers).
 - If the issue is time-sensitive or the advisory flow is unavailable, email the
   maintainers (contact address in the repository metadata) with `[SECURITY]` in
   the subject.

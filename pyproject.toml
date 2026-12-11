@@ -2,8 +2,26 @@
 name = "oxpecker"
 version = "0.8.9"
 description = "Edge-deployed equipment intelligence agent built on nanobot."
+readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
+keywords = [
+    "edge-computing", "industrial", "iiot", "opc-ua", "modbus", "mqtt",
+    "llm-agent", "monitoring", "fastapi", "nanobot",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Manufacturing",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Framework :: FastAPI",
+    "Topic :: Scientific/Engineering :: Interface Engine/Protocol Translator",
+    "Topic :: System :: Monitoring",
+]
 dependencies = [
     "nanobot-ai>=0.4.0,<0.5",
     "numpy>=1.26",
@@ -19,6 +37,12 @@ dependencies = [
     "asyncua>=1.1,<2",
     "pymodbus>=3.11,<4",
 ]
+
+[project.urls]
+Homepage = "https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent"
+Repository = "https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent"
+Changelog = "https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/blob/main/CHANGELOG.md"
+Issues = "https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/issues"
 
 [project.scripts]
 oxpecker = "oxpecker.cli:main"

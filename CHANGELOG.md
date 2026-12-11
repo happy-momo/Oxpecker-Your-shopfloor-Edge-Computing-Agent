@@ -57,6 +57,10 @@
   路径）。`_replace_retry` 推广到其余六处原子替换：memory claims 重写、
   凭据 vault、ledger 迁移、任务台账压实、配置写回（router_assets /
   router_configuration）。单测 15 连跑 + 全量三轮全绿，flaky 消除。
+- **工程惯例补齐**：SECURITY.md 新增支持版本表与私有 advisory 直链（原有
+  Scope/响应承诺/safe-harbor 保留）；pyproject 补齐 readme/keywords/classifiers/
+  `[project.urls]`（仅备元数据，不发布 PyPI）；中英 README 贡献节挂
+  SECURITY/行为准则链接。
 
 ---
 

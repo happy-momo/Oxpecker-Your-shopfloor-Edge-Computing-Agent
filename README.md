@@ -677,6 +677,10 @@ are complete, and the following are next — not commitments or timelines:
 - **Good first issues:** issues labeled [`good first issue`](../../issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
   are scoped for new contributors.
 - **Questions and ideas:** [GitHub Discussions](../../discussions).
+- **Security issues:** report privately via [SECURITY.md](SECURITY.md) — never
+  a public issue.
+- **Community standards:** [Code of Conduct](CODE_OF_CONDUCT.md)
+  (Contributor Covenant v2.1).
 - **Find Oxpecker useful?** Submitting it to relevant Awesome lists
   (edge computing, industrial AI, LLM agents) with a one-line entry helps other
   builders discover the project — PRs welcome.

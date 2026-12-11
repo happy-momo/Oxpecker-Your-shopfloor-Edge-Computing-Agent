@@ -598,6 +598,8 @@ Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完�
 - **新手任务：** 打了 [`good first issue`](../../issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
   标签的 issue 为新贡献者准备了入门范围。
 - **提问与想法：** [GitHub Discussions](../../discussions)。
+- **安全问题：** 按 [SECURITY.md](../SECURITY.md) 私下报告——切勿开公开 issue。
+- **社区准则：** [行为准则](../CODE_OF_CONDUCT.md)（Contributor Covenant v2.1）。
 - **觉得 Oxpecker 有用？** 向相关 Awesome 列表（边缘计算、工业 AI、LLM Agent）
   投递一行条目，能帮更多构建者发现本项目——欢迎 PR。
 
