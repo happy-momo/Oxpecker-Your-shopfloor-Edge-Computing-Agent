@@ -41,6 +41,9 @@ WORKDIR /app
 # Install the package first so Docker layer caching keeps deps across code
 # edits; nanobot-ai pulls the SDK, the rest are oxpecker's direct deps.
 COPY pyproject.toml ./pyproject.toml
+# pyproject declares `readme = "README.md"` — hatchling reads it at build time,
+# so it must be present before `pip install .` or the metadata step fails.
+COPY README.md ./README.md
 COPY oxpecker ./oxpecker
 COPY nanobot.runtime.json ./nanobot.runtime.json
 RUN pip install .
