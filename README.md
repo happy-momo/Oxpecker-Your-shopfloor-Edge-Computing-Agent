@@ -1,29 +1,55 @@
 <div align="center">
 
-<img src="docs/oxpecker.svg" alt="Oxpecker mark" width="72"/>
-
-<img src="docs/readme-hero-en.svg" alt="Oxpecker engineering atlas — evidence before inference" width="100%"/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/oxpecker-dark.svg"/>
+  <img src="docs/oxpecker.svg" alt="Oxpecker mark" width="104"/>
+</picture>
 
 # Oxpecker
 
+### The industrial LLM agent that refuses to hallucinate your measurements.
+
 **Measure with code. Explain with an LLM. Refuse when the data can't be trusted.**
 
-*The shopfloor edge agent that watches your machines and explains what it sees.*
+*Your machines already produce the data. Oxpecker turns it into trustworthy,
+plain-language answers — on a fanless edge PC, with every number auditable.*
 
 **啄牛鸟：先算清楚，再解释；数据不可信时，诚实拒绝。**
 
-[中文说明](docs/README.zh-CN.md) · [Why Oxpecker](#why-oxpecker) · [Features](#features) · [Quick Start](#quick-start) · [Screenshots](#system-screenshots) · [Architecture](#architecture) · [Deployment](#deployment) · [Development](#development) · [Design notes](DESIGN.md)
+[中文说明](docs/README.zh-CN.md) · [Why Oxpecker](#why-oxpecker) · [Quick Start](#quick-start) · [Screenshots](#see-it-running) · [Architecture](#architecture) · [Deployment](#deployment) · [Design notes](DESIGN.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
-[![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
+[![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
+[![Tests](https://img.shields.io/badge/tests-494%20passing-2ea44f?style=flat-square)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](oxpecker/server/app.py)
 [![HMI](https://img.shields.io/badge/HMI-Vue%203-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](hmi/)
 [![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](deploy/README.md)
 
+**⭐ If trust-first industrial AI is worth building, star the repo — it tells us
+which direction to take next, and helps other engineers find it.**
+
 </div>
+
+## See it running
+
+One command, no model account, no plant network — the offline demo seeds a
+five-asset fleet with live charts, alerts, Q&A, and an audit trail:
+
+```bash
+docker run -p 8000:8000 ghcr.io/happy-momo/oxpecker:latest
+# open http://localhost:8000
+```
+
+| **Fleet overview** | **Alert center** |
+|---|---|
+| <img src="docs/screenshots/overview.png" alt="Oxpecker demo fleet overview" width="100%"> | <img src="docs/screenshots/alerts.png" alt="Oxpecker demo alert center" width="100%"> |
+
+<img src="docs/screenshots/asset-detail.png" alt="Oxpecker demo asset detail — live charts, deterministic verdict, separate AI interpretation" width="100%">
+
+*Captured from the seeded offline demo; values are synthetic. The UI speaks
+English and 简体中文 — [more screenshots below](#system-screenshots).*
 
 | **FACTS** | **TRUST** | **INTERPRETATION** | **OPERATIONS** |
 |---|---|---|---|
@@ -33,6 +59,8 @@
 > Oxpecker is an **advisory and observability system, not a safety controller**. Keep PLC interlocks, protective trips, and site safety procedures independent, and validate outputs with qualified personnel.
 >
 > Oxpecker 用于辅助分析与观测，**不是安全控制器**。请由专业人员验证结果，并保持 PLC 联锁、保护跳闸和现场安全规程独立有效。
+
+<img src="docs/readme-hero-en.svg" alt="Oxpecker engineering atlas — evidence before inference" width="100%"/>
 
 ## Why Oxpecker
 
@@ -56,6 +84,21 @@ Oxpecker decouples **facts** from **interpretation**:
 it watches, and when danger approaches, it is the first to call out. That is the
 contract this agent keeps with your equipment: observed facts, explicit
 data-quality signals, and alarms that operators can inspect.
+
+### How it compares
+
+| | Raw telemetry → LLM | Grafana / SCADA dashboards | **Oxpecker** |
+|---|---|---|---|
+| Where numbers come from | Model-generated (can hallucinate) | Deterministic | **Deterministic numpy — the model never touches a measurement** |
+| Stale / missing data | Answered anyway, confidently | Blank panel, no explanation | **Refuses before the model call, reason recorded** |
+| Plain-language answers | ✅ but untrustworthy | ❌ charts only | ✅ status lines, deep reports, Q&A — grounded in the snapshot |
+| Cost per answer | Every window through the model | No model cost | **Zero-token fact layer; a free local 7B model handles routine work** |
+| Auditability | Prompt logs at best | Panel history | **Snapshot JSON + append-only runlog + git-versioned knowledge** |
+| Learns each machine | ❌ | ❌ | ✅ per-asset `MEMORY.md`, operator feedback, quality-gated |
+
+Oxpecker complements your SCADA/Grafana stack — it adds the interpretation and
+knowledge layer on top of the telemetry you already collect, and never writes
+to the plant.
 
 ## Who this is for / Who this is NOT for
 
@@ -356,18 +399,8 @@ Use the language switch at the top of the navigation rail to choose
 Captured on 2026-12-10 from the seeded offline demo at 1600 × 1000. The values,
 trends, and alerts are synthetic; asset names and descriptions come from the
 demo configuration. These images show the product UI and are not evidence of
-live equipment status or a production deployment.
-
-### English interface
-
-| **01 / FLEET OVERVIEW** | **02 / ALERT CENTER** |
-|---|---|
-| <img src="docs/screenshots/overview.png" alt="Oxpecker demo fleet overview in English" width="100%"> | <img src="docs/screenshots/alerts.png" alt="Oxpecker demo alert center in English" width="100%"> |
-
-**03 / ASSET DETAIL —** Per-metric live trends and threshold bands alongside
-the current assessment, AI interpretation, and active alerts.
-
-<img src="docs/screenshots/asset-detail.png" alt="Oxpecker demo asset detail in English, with live charts and alert context" width="100%">
+live equipment status or a production deployment. English views are shown in
+[See it running](#see-it-running) above; below is the same product in 简体中文.
 
 ### 简体中文界面
 
@@ -684,6 +717,14 @@ are complete, and the following are next — not commitments or timelines:
 - **Find Oxpecker useful?** Submitting it to relevant Awesome lists
   (edge computing, industrial AI, LLM agents) with a one-line entry helps other
   builders discover the project — PRs welcome.
+
+## Show your support
+
+A ⭐ **star** is the cheapest way to say "keep going" — it shapes the roadmap
+above and surfaces the project to engineers facing the same problem. If you
+pilot Oxpecker on real equipment, we'd love to hear about it in
+[Discussions](../../discussions) — deployment stories (even anonymized ones)
+directly influence which connectors and gates get built next.
 
 ## License
 

@@ -1,27 +1,54 @@
 <div align="center">
 
-<img src="oxpecker.svg" alt="Oxpecker 标志" width="72"/>
-
-<img src="readme-hero-zh-CN.svg" alt="Oxpecker 工程图谱——证据先于推理" width="100%"/>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="oxpecker-dark.svg"/>
+  <img src="oxpecker.svg" alt="Oxpecker 标志" width="104"/>
+</picture>
 
 # Oxpecker 中文说明
 
+### 拒绝幻觉测量值的工业 LLM Agent。
+
 **先用代码测量，再让 LLM 解释；数据不可信时，诚实拒绝。**
 *Measure with code. Explain with an LLM. Refuse when the data can't be trusted.*
-*车间边缘观测 Agent：守望你的设备，并解释它看到的一切。*
 
-[English](../README.md) · [为什么是 Oxpecker](#为什么是-oxpecker) · [功能一览](#功能一览) · [快速开始](#快速开始) · [系统截图](#系统截图) · [技术架构](#技术架构) · [部署](#部署) · [开发](#开发) · [设计文档](../DESIGN.md)
+*设备本来就在产生数据。Oxpecker 把它变成可信的自然语言答案——
+在无风扇边缘 PC 上运行，每个数字都可审计。*
+
+[English](../README.md) · [为什么是 Oxpecker](#为什么是-oxpecker) · [快速开始](#快速开始) · [系统截图](#看它跑起来) · [技术架构](#技术架构) · [部署](#部署) · [设计文档](../DESIGN.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
-[![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
+[![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
+[![Tests](https://img.shields.io/badge/tests-494%20passing-2ea44f?style=flat-square)](../tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
 [![HMI](https://img.shields.io/badge/HMI-Vue%203-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](../hmi/)
 [![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](../deploy/README.zh-CN.md)
 
+**⭐ 如果你也认为“可信优先的工业 AI”值得做，点个 Star——它决定我们
+下一步的方向，也让更多工程师发现这个项目。**
+
 </div>
+
+## 看它跑起来
+
+一条命令，不需要模型账号、不需要厂内网络——离线演示自带五台设备的
+机群：实时曲线、告警、问答、审计链路一应俱全：
+
+```bash
+docker run -p 8000:8000 ghcr.io/happy-momo/oxpecker:latest
+# 浏览器打开 http://localhost:8000
+```
+
+| **设备总览** | **告警中心** |
+|---|---|
+| <img src="screenshots/overview.zh-CN.png" alt="Oxpecker 演示模式设备总览" width="100%"> | <img src="screenshots/alerts.zh-CN.png" alt="Oxpecker 演示模式告警中心" width="100%"> |
+
+<img src="screenshots/asset-detail.zh-CN.png" alt="Oxpecker 演示模式资产详情——实时曲线、确定性判定、独立的 AI 解读" width="100%">
+
+*截图来自预置数据的离线演示，数值为合成数据。界面支持简体中文与
+English——[更多截图见下文](#系统截图)。*
 
 | **事实** | **可信度** | **模型解读** | **系统运维** |
 |---|---|---|---|
@@ -29,6 +56,8 @@
 
 > [!IMPORTANT]
 > Oxpecker 用于辅助分析与观测，**不是安全控制器**。请由专业人员验证结果，并保持 PLC 联锁、保护跳闸和现场安全规程独立有效。
+
+<img src="readme-hero-zh-CN.svg" alt="Oxpecker 工程图谱——证据先于推理" width="100%"/>
 
 ## 为什么是 Oxpecker
 
@@ -48,6 +77,20 @@ Oxpecker 把**事实**与**解释**解耦：
 **啄牛鸟停在犀牛背上，替它守望。** 它不操控犀牛——它观察，危险来临时第一个
 尖叫。这正是本 Agent 对设备保持的契约：呈现观测事实、标注数据质量信号、
 发出可检查的告警。
+
+### 与常见方案对比
+
+| | 原始时序直接喂 LLM | Grafana / SCADA 看板 | **Oxpecker** |
+|---|---|---|---|
+| 数字从哪里来 | 模型生成（可能幻觉） | 确定性 | **确定性 numpy——模型永远碰不到测量值** |
+| 数据过期/缺失时 | 照样自信作答 | 面板留白，无解释 | **在模型调用前拒绝，原因入审计记录** |
+| 自然语言答案 | ✅ 但不可信 | ❌ 只有图表 | ✅ 状态行、深度报告、问答——全部以快照为据 |
+| 每次回答的成本 | 每个窗口都过模型 | 无模型成本 | **事实层零 token；例行工作交给免费本地 7B 模型** |
+| 可审计性 | 最多留下提示词日志 | 面板历史 | **快照 JSON + 追加式审计账本 + git 版本化知识** |
+| 了解每台设备 | ❌ | ❌ | ✅ 每资产 `MEMORY.md`、操作员反馈、质量门禁 |
+
+Oxpecker 与现有 SCADA/Grafana 体系互补——在已有遥测之上叠加解读与知识层，
+且永不向厂内写入。
 
 ## 适合谁 / 不适合谁
 
@@ -301,17 +344,8 @@ oxpecker web config.json --host 0.0.0.0 --port 8000
 
 截图于 2026-12-10 从预置的离线演示工作区采集，桌面视口为 1600 × 1000。
 数值、趋势和告警均为模拟数据；设备名称和描述来自演示配置。截图用于展示产品界面，
-不代表真实设备状态或生产部署。
-
-### 简体中文界面
-
-| **01 / 设备总览** | **02 / 告警中心** |
-|---|---|
-| <img src="screenshots/overview.zh-CN.png" alt="Oxpecker 演示模式中文设备总览" width="100%"> | <img src="screenshots/alerts.zh-CN.png" alt="Oxpecker 演示模式中文告警中心" width="100%"> |
-
-**03 / 资产详情 —** 指标实时趋势与阈值区间，以及设备判定、AI 解读和活跃告警。
-
-<img src="screenshots/asset-detail.zh-CN.png" alt="Oxpecker 演示模式中文资产详情，展示实时曲线和告警上下文" width="100%">
+不代表真实设备状态或生产部署。中文界面见上方[看它跑起来](#看它跑起来)，
+下面是同一产品的 English 界面。
 
 ### English interface
 
@@ -602,6 +636,13 @@ Oxpecker 是一个**理念先行的 MVP**：架构与"信任先行"契约已完�
 - **社区准则：** [行为准则](../CODE_OF_CONDUCT.md)（Contributor Covenant v2.1）。
 - **觉得 Oxpecker 有用？** 向相关 Awesome 列表（边缘计算、工业 AI、LLM Agent）
   投递一行条目，能帮更多构建者发现本项目——欢迎 PR。
+
+## 支持项目
+
+一个 ⭐ **Star** 是成本最低的“继续做下去”——它影响上面的路线图，也让
+面临同样问题的工程师更容易发现这里。如果你在真实设备上试用了
+Oxpecker，欢迎到 [Discussions](../../discussions) 聊聊——部署故事
+（哪怕匿名化的）会直接影响下一批连接器与门禁的优先级。
 
 ## 许可
 

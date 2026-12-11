@@ -1,10 +1,55 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
   <title id="title">Oxpecker mark for dark backgrounds</title>
-  <desc id="desc">A light geometric rhino with a cyan measurement horn and rising data marks, representing deterministic industrial observation.</desc>
-  <path fill="#E9F2FC" d="M17 76l8-21 26-15 24 2 17 13 18 2 11 10-15 8-7 20h-9l-3-15-39 1-4 14h-9l-1-18-17-1z"/>
-  <path fill="#3BE0D8" d="M83 47l24-11-12 24z"/>
-  <path fill="#04070D" d="M32 59l17-12 4 14-14 8-12-2z"/>
-  <circle cx="84" cy="57" r="2.8" fill="#04070D"/>
-  <path d="M29 79h67" stroke="#04070D" stroke-linecap="square" stroke-width="4"/>
-  <path d="M57 77v-9m14 9V62m14 15V54" stroke="#3BE0D8" stroke-linecap="square" stroke-width="4"/>
+  <desc id="desc">A faceted rhino with a cyan measurement horn and the oxpecker bird perched on its back, drawn without the badge plate for dark backgrounds.</desc>
+  <defs>
+    <linearGradient id="horn-d" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0E9C97"/>
+      <stop offset=".5" stop-color="#2CD4CB"/>
+      <stop offset="1" stop-color="#8CF7EF"/>
+    </linearGradient>
+    <linearGradient id="body-d" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7FAFC"/>
+      <stop offset="1" stop-color="#B9C7D6"/>
+    </linearGradient>
+    <linearGradient id="bird-d" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD98A"/>
+      <stop offset="1" stop-color="#F0A63C"/>
+    </linearGradient>
+    <filter id="soft-d" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="1.4" stdDeviation="1.6" flood-color="#000000" flood-opacity=".6"/>
+    </filter>
+  </defs>
+
+  <!-- telemetry ticks -->
+  <g stroke="#3BE0D8" stroke-linecap="round" stroke-width="3.4">
+    <path d="M25 66 V58" stroke-opacity=".4"/>
+    <path d="M33 66 V52" stroke-opacity=".55"/>
+    <path d="M41 66 V45" stroke-opacity=".75"/>
+  </g>
+
+  <!-- rhino: faceted body -->
+  <g filter="url(#soft-d)">
+    <path fill="url(#body-d)" d="M24 84 L30 66 L48 56 L72 55 L88 62 L100 66 L106 74 L96 80 L92 92 H84 L82 80 L48 81 L44 92 H36 L35 80 L26 86 Z"/>
+    <path fill="#8CA1B5" fill-opacity=".55" d="M48 56 L72 55 L88 62 L64 66 L44 64 Z"/>
+    <path fill="#7A90A5" fill-opacity=".45" d="M26 86 L35 80 L48 81 L44 92 H36 L35 80 Z"/>
+    <path fill="#7A90A5" fill-opacity=".38" d="M82 80 L92 92 H84 L80 81 Z"/>
+    <path fill="url(#horn-d)" d="M92 62 L114 48 L102 72 Z"/>
+    <path d="M97 63 L108 55" stroke="#EAFFFD" stroke-opacity=".85" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="87" cy="70" r="2.6" fill="#0A1626"/>
+    <circle cx="87.9" cy="69.2" r=".9" fill="#F7FAFC"/>
+  </g>
+
+  <!-- the oxpecker bird -->
+  <g filter="url(#soft-d)">
+    <path fill="url(#bird-d)" d="M52 52 C50 44 55 38 61 38 C66 38 69 41 69 45 L76 47 L69 49 C69 53 65 56 60 56 L54 56 Z"/>
+    <path fill="#C77F1F" d="M54 56 L48 60 L56 57 Z"/>
+    <path fill="#FFE9BD" fill-opacity=".85" d="M55 45 C56 41 60 40 62 42 C60 43 58 45 57 48 Z"/>
+    <circle cx="63.6" cy="43.4" r="1.5" fill="#0A1626"/>
+    <path d="M69 45 L76 47 L69 49 Z" fill="#E86A33"/>
+    <path d="M58 56 V60 M63 55 V60" stroke="#C77F1F" stroke-width="1.7" stroke-linecap="round"/>
+  </g>
+
+  <!-- baseline -->
+  <path d="M24 98 H104" stroke="#3BE0D8" stroke-opacity=".9" stroke-width="3" stroke-linecap="round"/>
+  <path d="M24 104 H60" stroke="#F7FAFC" stroke-opacity=".22" stroke-width="2" stroke-linecap="round"/>
 </svg>
