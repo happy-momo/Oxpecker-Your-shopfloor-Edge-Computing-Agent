@@ -11,9 +11,10 @@ writes v2 directly, so fresh demo workspaces are born clean.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
+
+from .asset_store import _replace_retry
 
 
 def normalize_claim(rec: dict[str, Any]) -> dict[str, Any]:
@@ -80,5 +81,5 @@ def migrate_file(path: Path) -> int:
                 f.write(r["_raw"] + "\n")
             else:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
+    _replace_retry(tmp, path)
     return changed

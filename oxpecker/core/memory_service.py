@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.model import AssetSpec
-from ..core.asset_store import create_asset_memory_store
+from ..core.asset_store import _replace_retry, create_asset_memory_store
 
 # --------------------------------------------------------------------------- #
 # N6: lightweight keyword (TF) index over MEMORY.md sections
@@ -313,7 +313,7 @@ class MemoryConflictLedger:
         with open(tmp, "w", encoding="utf-8") as f:
             for rec in rows:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        tmp.replace(path)
+        _replace_retry(tmp, path)
 
     def record_claims(
         self,

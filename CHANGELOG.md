@@ -47,6 +47,16 @@
 - **部署指南双语化**：`deploy/README.md` 重写为英文，中文原版保留为
   `deploy/README.zh-CN.md` 互链；删除重复粘贴的配置代码块；中文 README 的
   部署链接全部指向中文版。
+- **三篇自助教程**：`docs/troubleshooting.md`（症状→根因→处置，覆盖五连接器/
+  模型空回答/配置错位/SSE 反代/写保护/Windows）；
+  `docs/tutorials/connect-your-first-device.md`（Modbus TCP 分步 + 扫描-建议-确认
+  三段式 + 凭据 vault + OPC UA 证书）；`docs/llm-setup.md`（Ollama 与在线 API
+  双路线可抄配置，含 ${VAR} 环境变量注入与 /api/health 自检）。中英 README 挂链。
+- **Windows 原子替换重试全路径收口**：全量测试间歇性抓到
+  `memory_service._rewrite` 的 WinError 5（0.8.9 只覆盖了 asset_store 三条
+  路径）。`_replace_retry` 推广到其余六处原子替换：memory claims 重写、
+  凭据 vault、ledger 迁移、任务台账压实、配置写回（router_assets /
+  router_configuration）。单测 15 连跑 + 全量三轮全绿，flaky 消除。
 
 ---
 

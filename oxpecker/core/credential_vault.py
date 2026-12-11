@@ -10,6 +10,8 @@ from typing import Mapping
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from .asset_store import _replace_retry
+
 
 class CredentialVault:
     """Persist connector credentials encrypted with a deployment-provided key."""
@@ -74,7 +76,7 @@ class CredentialVault:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.chmod(tmp, 0o600)
-            os.replace(tmp, self.path)
+            _replace_retry(tmp, self.path)
         finally:
             if tmp.exists():
                 tmp.unlink()

@@ -14,6 +14,8 @@ import json
 import time
 from pathlib import Path
 
+from .asset_store import _replace_retry
+
 _TERMINAL = {"done", "failed", "timeout", "recovered"}
 
 
@@ -78,4 +80,4 @@ class TaskJournal:
         tmp.write_text(
             "\n".join(json.dumps(r, ensure_ascii=False) for r in kept) + "\n",
             encoding="utf-8")
-        tmp.replace(self.path)
+        _replace_retry(tmp, self.path)

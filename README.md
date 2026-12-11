@@ -321,7 +321,8 @@ by `providers` must exist in the nanobot runtime config at the path configured
 by `defaults.config_path` (normally `nanobot.runtime.json`). Keep provider
 credentials and deployment PINs out of version control. See the
 [nanobot provider docs](https://github.com/HKUDS/nanobot) for supported
-providers.
+providers. Copy-ready provider configurations (local Ollama and online API)
+are in the [LLM setup guide](docs/llm-setup.md).
 
 #### 3. Run
 
@@ -345,6 +346,10 @@ for this production-serving mode. Set a non-default `hmi_pin` and terminate
 TLS before exposing the service to a network; see [Deployment](#deployment).
 Use the language switch at the top of the navigation rail to choose
 `zh-CN` or `en-US`; the selection persists in the current browser.
+
+**Next steps:** [connect your first real device](docs/tutorials/connect-your-first-device.md)
+(Modbus TCP walkthrough + OPC UA certificates) ·
+[LLM setup](docs/llm-setup.md) · [Troubleshooting](docs/troubleshooting.md).
 
 ## System screenshots
 

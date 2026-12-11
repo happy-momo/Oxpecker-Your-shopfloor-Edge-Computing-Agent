@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from ..config.loader import asset_from_dict
 from ..config.model import AssetSpec, SourceKind, SourceSpec
+from ..core.asset_store import _replace_retry
 from ..core.runlog import log_run_event
 from ..ingest import create_source
 from ..server.deps import AppState
@@ -131,7 +132,7 @@ def _write_raw(state: AppState, raw: dict[str, Any]) -> None:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        _replace_retry(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()

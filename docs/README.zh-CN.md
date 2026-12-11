@@ -273,7 +273,8 @@ oxpecker setup config.json
 复制并修改。`providers` 引用的模型预设必须存在于 `defaults.config_path`
 指定的 nanobot 运行时配置文件（通常是 `nanobot.runtime.json`）中。不要把模型
 凭据或部署 PIN 提交到版本库。支持的 Provider 见
-[nanobot 文档](https://github.com/HKUDS/nanobot)。
+[nanobot 文档](https://github.com/HKUDS/nanobot)。可直接复制的 Provider
+配置（本地 Ollama 与在线 API）见 [LLM 接入指南](llm-setup.md)。
 
 #### 3. 运行
 
@@ -291,6 +292,10 @@ oxpecker web config.json --host 0.0.0.0 --port 8000
 网络开放前，必须配置非默认 `hmi_pin` 并在前置反向代理终止 TLS，详见
 [部署章节](#部署)。
 通过导航栏顶部的语言切换按钮选择 `zh-CN` 或 `en-US`；选择会保存在当前浏览器。
+
+**下一步：**[接入第一台真实设备](tutorials/connect-your-first-device.md)
+（Modbus TCP 分步教程 + OPC UA 证书）· [LLM 接入](llm-setup.md) ·
+[故障排查](troubleshooting.md)。
 
 ## 系统截图
 
