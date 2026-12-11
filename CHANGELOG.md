@@ -32,6 +32,22 @@
   ruff/mypy）；CI lint job 补上 mypy（此前只跑 ruff，CHANGELOG 宣称的“双零”无 CI 强制）；
   CONTRIBUTING 同步 `pip install -e ".[dev]"` 与 lint 命令。
 
+### 开源体验（同版本文档与发布批次）
+
+- **一键部署上主 README**：Quick Start 顶部新增 30 秒 `deploy/install.sh` 路径；
+  “60 秒离线体验”改为自包含命令序列（含 venv 与 HMI 构建），消除隐藏前置；
+  手工流程降级为“开发者 / 定制安装”。中英 README 同步，新增 CI 状态 badge，
+  Development 节对齐 dev extras 与 ruff/mypy 门禁。
+- **发布镜像路径**：compose 默认 `ghcr.io/happy-momo/oxpecker:0.8.9`（保留本地
+  `--build`）；主 README 新增免 clone 的 `docker run` 快速路径；升级/回滚改为
+  改 image tag 的具体操作。v0.8.9 tag 触发双架构（amd64/arm64）镜像首发。
+- **SPA 未构建引导页**：`oxpecker web` 未构建 HMI 时 `/` 从裸 JSON 提示改为
+  自包含 HTML 引导页（构建命令 / Docker 镜像替代 / API 链接 / 期望路径），
+  新增 tests/test_onboarding.py 覆盖；后端测试 494 项全绿。
+- **部署指南双语化**：`deploy/README.md` 重写为英文，中文原版保留为
+  `deploy/README.zh-CN.md` 互链；删除重复粘贴的配置代码块；中文 README 的
+  部署链接全部指向中文版。
+
 ---
 
 ## 0.8.8 — 2026-12-10（安全收口与服务图统一）

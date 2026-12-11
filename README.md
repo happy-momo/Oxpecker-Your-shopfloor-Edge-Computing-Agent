@@ -14,6 +14,7 @@
 
 [中文说明](docs/README.zh-CN.md) · [Why Oxpecker](#why-oxpecker) · [Features](#features) · [Quick Start](#quick-start) · [Screenshots](#system-screenshots) · [Architecture](#architecture) · [Deployment](#deployment) · [Development](#development) · [Design notes](DESIGN.md)
 
+[![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
@@ -219,19 +220,42 @@ model provider or [Ollama](https://ollama.com) with a local model. Collection
 and deterministic analysis work without a model account. Install Node.js/npm
 only when building or developing the HMI.
 
-### Try it offline in 60 seconds
-
-> Requires the install step below to be done once, with the venv **activated**
-> (`source .venv/bin/activate` on POSIX, `\.venv\Scripts\activate` on Windows).
+### Deploy in 30 seconds (Linux edge host)
 
 ```bash
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+bash deploy/install.sh
+```
+
+The installer auto-detects the deployment shape (Docker → Compose, otherwise
+bare-metal systemd), generates a random HMI PIN and credential-encryption key,
+starts the service with a simulator data source, health-checks it, and prints
+the URL and PIN. Re-running is idempotent. See the
+[deployment guide](deploy/README.md) for options (`--docker`, `--systemd`,
+`--demo`, `--port`) and for swapping in real devices afterwards.
+
+### Try it offline in 60 seconds (any OS, self-contained)
+
+```bash
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+python3 -m venv .venv
+source .venv/bin/activate        # POSIX (Windows: .venv\Scripts\activate)
+pip install -e .
+cd hmi && npm ci && npm run build && cd ..   # browser HMI (needs Node.js)
 oxpecker web config.demo.json --demo
 ```
 
-Demo mode seeds a workspace and uses a mock gateway — no model account, no
-plant network. Evaluate the full product surface, then swap in real config.
+Open `http://localhost:8000`. Demo mode seeds a workspace and uses a mock
+gateway — no model account, no plant network. Evaluate the full product
+surface, then swap in real config. Skip the `npm` line only if you don't need
+the browser UI (the API at `/docs` still works; the root page then shows
+build instructions).
 
-### 1. Install
+### Developer / custom install
+
+#### 1. Install
 
 ```bash
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
@@ -247,7 +271,7 @@ cd hmi && npm ci && npm run build && cd ..
 > Every `oxpecker` command below assumes this venv is **activated**. From a new
 > terminal, re-activate it first before running anything.
 
-### 2. Configure
+#### 2. Configure
 
 ```bash
 cp config.sample.json config.json
@@ -299,7 +323,7 @@ credentials and deployment PINs out of version control. See the
 [nanobot provider docs](https://github.com/HKUDS/nanobot) for supported
 providers.
 
-### 3. Run
+#### 3. Run
 
 ```bash
 # One window (collect → deterministic analysis → snapshot archive):
@@ -534,6 +558,23 @@ they are never stuck behind queued batch LLM work.
 
 ## Deployment
 
+**Single container from the published image** (multi-arch amd64/arm64, no
+checkout needed):
+
+```bash
+# config.json: copy config.sample.json from the repo (or write your own)
+docker run -d --name oxpecker --restart unless-stopped \
+  -p 8000:8000 \
+  -v ./config.json:/app/config.json \
+  -v ./data:/data \
+  ghcr.io/happy-momo/oxpecker:0.8.9
+curl -fsS http://localhost:8000/api/health
+```
+
+The image bundles the built HMI; `OXPECKER_WORKSPACE=/data` is preset, so all
+state lands on the mounted volume. Pin a version tag for production; `latest`
+tracks the newest stable release.
+
 **Docker Compose** (recommended for gateways/industrial PCs with a container
 runtime):
 
@@ -543,7 +584,8 @@ cp ../config.sample.json config.json
 $EDITOR config.json  # set hmi_pin, assets, sources, providers, trust thresholds
 # Put OXPECKER_CREDENTIAL_KEY in the deployment environment/.env if connector
 # credentials are managed through the HMI; never commit the key.
-docker compose up -d --build
+docker compose up -d          # pulls ghcr.io/happy-momo/oxpecker:<version>
+# docker compose up -d --build  # build locally from the checkout instead
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -572,9 +614,9 @@ and recovery.
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e .
-pip install pytest pytest-asyncio
+pip install -e ".[dev]"   # runtime + the same quality gates CI enforces
 pytest -q
+ruff check oxpecker/ && mypy oxpecker/   # both must be clean before pushing
 
 cd hmi
 npm ci

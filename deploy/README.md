@@ -1,6 +1,8 @@
-# Oxpecker 部署指南
+# Oxpecker Deployment Guide
 
-## 0. 一键部署
+[简体中文](README.zh-CN.md)
+
+## 0. One-command deployment
 
 ```bash
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
@@ -8,121 +10,168 @@ cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
 bash deploy/install.sh
 ```
 
-脚本自动探测部署形态（有 Docker → Compose；无 → systemd 裸机），一步完成：
-生成 `config.json`（Simulator 演示数据源，跑起来就能看到完整分析流）、
-生成随机 `hmi_pin` 与凭据加密密钥、构建/安装并启动服务、健康检查、
-打印访问地址与 PIN。
+The script auto-detects the deployment shape (Docker available → Compose;
+otherwise bare-metal systemd) and does everything in one pass: generates
+`config.json` (simulator demo source — you see the full analysis flow
+immediately), generates a random `hmi_pin` and credential-encryption key,
+builds/installs and starts the service, health-checks it, and prints the
+URL and PIN.
 
 ```bash
-bash deploy/install.sh --docker    # 强制 Docker/Compose 路径
-bash deploy/install.sh --systemd   # 强制裸机 systemd 路径
-bash deploy/install.sh --demo      # 不生成 PIN（须 loopback 或反代之后）
+bash deploy/install.sh --docker    # force the Docker/Compose path
+bash deploy/install.sh --systemd   # force the bare-metal systemd path
+bash deploy/install.sh --demo      # no PIN generated (loopback or behind a proxy only)
 bash deploy/install.sh --port 8080
 ```
 
-产物不版本化：`deploy/config.json`（含 PIN）、`deploy/.env`（含
-`OXPECKER_CREDENTIAL_KEY`）、`deploy/data/`（运行时工作区）均在
-`.gitignore` 中，重复执行脚本不会覆盖已有配置。
+Generated artifacts are never versioned: `deploy/config.json` (contains the
+PIN), `deploy/.env` (contains `OXPECKER_CREDENTIAL_KEY`), and `deploy/data/`
+(runtime workspace) are all in `.gitignore`. Re-running the script never
+overwrites existing configuration.
 
-接真实设备：改 `deploy/config.json` 的 `sources` 段（或用 HMI 的
-配置编辑器在线改），然后 `docker compose restart` / `systemctl restart oxpecker`。
+Connecting real devices: edit the `sources` section of `deploy/config.json`
+(or use the HMI's configuration editor at runtime), then
+`docker compose restart` / `systemctl restart oxpecker`.
 
 ---
 
-以下为手工部署路径（一键脚本失败时按此排查，或需要定制时参考）。
+Below are the manual deployment paths (for troubleshooting a failed
+one-command run, or for customization).
 
-## 1. 手工部署：准备配置
+## 1. Manual deployment: prepare the configuration
 
-| 形态 | 适用 | 入口 |
+| Shape | Fits | Entry point |
 |---|---|---|
-| Docker / Compose | 有容器运行时的工控机/网关 | [`docker-compose.yml`](docker-compose.yml) |
-| systemd 裸机 | 无 Docker 的老工控机（常见） | [`oxpecker.service`](oxpecker.service) |
+| Docker / Compose | Industrial PCs/gateways with a container runtime | [`docker-compose.yml`](docker-compose.yml) |
+| Bare-metal systemd | Older industrial PCs without Docker (common) | [`oxpecker.service`](oxpecker.service) |
 
 ```bash
 cp ../config.sample.json config.json
-# 编辑：assets / metrics / sources / providers（在线模型或离线 Ollama）
+# edit: assets / metrics / sources / providers (online model or offline Ollama)
 ```
 
-```bash
-cp ../config.sample.json config.json
-# 编辑：assets / metrics / sources / providers（在线模型或离线 Ollama）
-```
-
-关键项：
-- `workspace` —— 所有状态（快照/报告/知识/审计账本）落盘的目录；
-  部署时建议用 `OXPECKER_WORKSPACE` 环境变量覆盖到挂载卷。
-- `hmi_pin` —— 局域网暴露时**必须**启用 PIN（默认关闭）。
-- `data_freshness_s` / `max_empty_windows` —— 数据可信度门禁阈值。
+Key settings:
+- `workspace` — directory where all state lands (snapshots/reports/knowledge/
+  audit ledger); in deployments, override it to a mounted volume with the
+  `OXPECKER_WORKSPACE` environment variable.
+- `hmi_pin` — **required** when exposing the service on a LAN (off by default).
+- `data_freshness_s` / `max_empty_windows` — data-trust gate thresholds.
 
 ## 2. Docker / Compose
 
 ```bash
 cd deploy
 cp ../config.sample.json config.json && vi config.json
-docker compose up -d --build
+docker compose up -d            # pulls the published image (recommended; no build on the edge host)
+# docker compose up -d --build  # build locally from the checkout (development / patched builds)
 ```
 
-- 镜像多阶段构建：Node 编译 HMI 前端 → slim Python 运行时，运行层无 Node。
-- 健康检查用真实 `/api/health`（含调度器心跳）。
-- 数据卷：`./data` ↔ 容器 `/data`，升级镜像不丢数据。
-- 资源上限默认 1GB 内存，可按设备调整。
+- Compose defaults to the published image
+  `ghcr.io/happy-momo/oxpecker:<version>` (multi-arch amd64/arm64, built and
+  published by the workflow triggered on every `v*` tag); `latest` tracks the
+  newest stable release.
+- Local builds are multi-stage: Node compiles the HMI frontend → slim Python
+  runtime; no Node in the runtime layer.
+- The health check hits the real `/api/health` (includes the scheduler
+  heartbeat).
+- Data volume: `./data` ↔ container `/data`; upgrading the image never loses
+  data.
+- Memory limit defaults to 1 GB; adjust per device.
 
-## 3. systemd 裸机
+Single-container path without Compose (no repository checkout needed):
 
 ```bash
-# 将仓库安装在 /opt/oxpecker（与 oxpecker.service 的 WorkingDirectory 一致）
+docker run -d --name oxpecker --restart unless-stopped \
+  -p 8000:8000 \
+  -v ./config.json:/app/config.json \
+  -v ./data:/data \
+  ghcr.io/happy-momo/oxpecker:0.8.9
+```
+
+## 3. Bare-metal systemd
+
+```bash
+# Install the repository at /opt/oxpecker (matches oxpecker.service's WorkingDirectory)
 sudo git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git /opt/oxpecker
 sudo chown -R "$USER":"$USER" /opt/oxpecker
 
-# 一次性安装（建议专用 venv）
+# One-time install (dedicated venv recommended)
 python3.11 -m venv /opt/oxpecker/.venv
 /opt/oxpecker/.venv/bin/pip install -e /opt/oxpecker
 
-# 在部署机或构建机编译 HMI 静态文件；运行时无需 Node.js
+# Build the HMI static files on the deployment or a build machine; no Node.js at runtime
 cd /opt/oxpecker/hmi
 npm ci && npm run build
 cd /opt/oxpecker
 
-# 目录约定
+# Directory conventions
 sudo mkdir -p /etc/oxpecker /var/lib/oxpecker
 sudo cp /opt/oxpecker/config.sample.json /etc/oxpecker/config.json
-# 编辑 /etc/oxpecker/config.json，设置资产、数据源、Provider 和 hmi_pin
+# Edit /etc/oxpecker/config.json: assets, sources, providers, and hmi_pin
 sudo useradd -r -s /usr/sbin/nologin oxpecker
 sudo chown -R oxpecker /var/lib/oxpecker
 
 sudo cp /opt/oxpecker/deploy/oxpecker.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now oxpecker
-journalctl -u oxpecker -f          # 跟日志
+journalctl -u oxpecker -f          # follow the logs
 ```
 
-## 4. 升级 / 回滚
+## 4. Upgrade / rollback
 
-- Docker：`docker compose build && docker compose up -d`；数据在卷里，回滚即切回旧 tag。
-- systemd：`git pull && pip install -e . && systemctl restart oxpecker`。
-- 配置回滚：阈值在线编辑（PATCH）会写回 config.json 并留 runlog 审计行，
-  出问题按 runlog 的 `threshold_edit` 记录手工还原。
+- Docker: change the `image:` tag in `docker-compose.yml` to the target
+  version, then `docker compose pull && docker compose up -d`. Data lives on
+  the volume; rolling back means pointing the tag back to the old version and
+  `up -d` again. For local builds use
+  `docker compose build && docker compose up -d`.
+- systemd: `git pull && pip install -e . && systemctl restart oxpecker`.
+- Configuration rollback: online threshold edits (PATCH) write back to
+  config.json and leave a runlog audit line; if something goes wrong, restore
+  manually following the runlog's `threshold_edit` records.
 
-## 5. 验证清单（上线前 5 分钟）
+## 5. Verification checklist (5 minutes before go-live)
 
-1. `curl http://<host>:8000/api/health` → `status` 不是 `error`，调度器心跳在跳。
-2. 浏览器打开 HMI → 总览有卡片、实时监控曲线在动（SSE 连接灯绿色）。
-3. 制造一次断数据（停数据源）→ 连续空窗后资产转 OFFLINE 并出告警 →
-   确认告警、填写处理说明 → 反馈台账出现该条记录。
-4. 触发一次问答 → 门禁拒绝或正常回答，审计页能看到 `qa` 行。
-5. 设置页 → 运行观测卡片显示模型成功率 / MTTA / 磁盘占用。
+1. `curl http://<host>:8000/api/health` → `status` is not `error`, the
+   scheduler heartbeat is ticking.
+2. Open the HMI in a browser → the overview shows cards, live charts are
+   moving (SSE connection indicator green).
+3. Force a data outage (stop the source) → after consecutive empty windows
+   the asset turns OFFLINE and raises an alert → acknowledge the alert with a
+   handling note → the feedback ledger shows the record.
+4. Ask one question → the gate refuses or answers normally; the audit page
+   shows a `qa` row.
+5. Settings page → the runtime-observability card shows model success rate /
+   MTTA / disk usage.
 
-## 6. 真实数据源联调（按部署使用的协议执行）
+## 6. Real-source commissioning (per protocol used in the deployment)
 
-- REST：用只读测试接口验证开始/结束时间参数、响应路径、时间戳和指标字段映射；测试连接通过后，等待至少一个采集周期，确认新快照的数值和时间范围符合设备端响应。
-- MQTT：从目标 Broker 发布一条带有效时间戳和配置指标字段的 JSON 消息，确认实时连接测试收到该消息，保存配置后确认调度产生新快照；重启服务后确认重新订阅。当前不保证断线期间的消息补采。
-- OPC UA：用部署证书和实际账号验证安全模式、服务端信任链、客户端证书/私钥、NodeId、节点状态码及源时间戳；保存后确认周期读取，重启后再次验证连接。
-- Modbus TCP：在目标隔离网络验证 Unit ID、功能区、零基地址、数据类型、字序、缩放和偏移；将读数与设备工程值对照，并确认连续采集和超时/断线后的状态变化。
-- 对所有启用凭据的连接器，验证凭据在服务重启后仍可使用，并确认配置 API 响应、日志和删除备份不包含凭据值；确认部署密钥可用且已通过运维密钥管理方式备份。
+- REST: verify start/end time parameters, response path, timestamp and metric
+  field mapping against a read-only test endpoint; after the connection test
+  passes, wait at least one collection cycle and confirm the new snapshot's
+  values and time range match the device-side response.
+- MQTT: publish one JSON message with a valid timestamp and the configured
+  metric fields to the target broker; confirm the live connection test
+  receives it, and after saving the configuration confirm the scheduler
+  produces new snapshots; after a service restart confirm re-subscription.
+  Message backfill during disconnects is currently not guaranteed.
+- OPC UA: verify security mode, server trust chain, client certificate/private
+  key, NodeIds, node status codes, and source timestamps with the deployment
+  certificate and real account; after saving, confirm periodic reads, and
+  re-verify the connection after a restart.
+- Modbus TCP: on the target isolated network verify Unit ID, function area,
+  zero-based addressing, data type, word order, scaling, and offset; compare
+  readings against the device's engineering values, and confirm continuous
+  collection plus state transitions after timeouts/disconnects.
+- For every connector with credentials enabled, verify credentials still work
+  after a service restart, and confirm configuration API responses, logs, and
+  deletion backups contain no credential values; confirm the deployment key
+  is available and backed up through your operational key-management process.
 
-## 7. TLS 终止（生产必须）
+## 7. TLS termination (required in production)
 
-oxpecker 服务明文 HTTP，安全模型默认"局域网可信 + PIN bearer"。跨网段或
-任何不受控链路访问时，必须在前面加 TLS 终止。最小 Caddy 示例（自动证书）：
+The oxpecker service speaks plain HTTP; the security model defaults to
+"trusted LAN + PIN bearer". Across network segments or over any uncontrolled
+link, put TLS termination in front. Minimal Caddy example (automatic
+certificates):
 
 ```caddyfile
 adviser.plant.local {
@@ -130,7 +179,7 @@ adviser.plant.local {
 }
 ```
 
-nginx 等价物：
+nginx equivalent:
 
 ```nginx
 server {
@@ -142,21 +191,25 @@ server {
         proxy_pass http://127.0.0.1:8000;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_read_timeout 3600s;   # SSE 长连接：/stream/* 不能被默认 60s 截断
-        proxy_buffering off;        # SSE 逐事件下发，缓冲会攒批
+        proxy_read_timeout 3600s;   # SSE long connections: /stream/* must not be cut at the 60s default
+        proxy_buffering off;        # SSE delivers event by event; buffering batches them up
     }
 }
 ```
 
-两个必须项：`proxy_read_timeout`（SSE 心跳 25s 一次，但 EventSource 重连前的
-读超时要大于任务 600s 上限才有意义）与 `proxy_buffering off`（否则告警/任务
-事件被攒成一大块下发，HMI 的"实时"变"延时回放"）。如需按主机名收敛访问面，
-可在配置中设置 `trusted_hosts`（裸主机名匹配，如 `"plant.local"`，不含端口）。
+Two must-haves: `proxy_read_timeout` (the SSE heartbeat fires every 25 s, but
+the read timeout before an EventSource reconnect should exceed the 600 s task
+ceiling to be meaningful) and `proxy_buffering off` (otherwise alert/task
+events arrive in one big batch and the HMI's "live" view becomes "delayed
+replay"). To narrow the access surface by hostname, set `trusted_hosts` in
+the configuration (bare hostname match, e.g. `"plant.local"`, no port).
 
-## 访问令牌的日志取舍
+## Access-token logging trade-off
 
-PIN 模式下 EventSource 无法携带 Authorization 头，`/stream/*` 订阅走
-`?token=<hmac>` 查询参数。查询参数会进入反代访问日志——这是已知的取舍：
-令牌 12h 过期、HMAC 签名不可伪造、且只应出现在受控的运维日志里。若日志
-外发第三方聚合，请在反代层剥离 query（nginx: `log_format` 里用
-`$request_method $uri` 替代 `$request`）。
+In PIN mode, EventSource cannot carry an Authorization header, so `/stream/*`
+subscriptions use a `?token=<hmac>` query parameter. Query parameters end up
+in reverse-proxy access logs — a known trade-off: tokens expire after 12 h,
+the HMAC signature is unforgeable, and they should only appear in controlled
+operational logs. If logs are shipped to third-party aggregation, strip the
+query at the proxy layer (nginx: use `$request_method $uri` instead of
+`$request` in `log_format`).

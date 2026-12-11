@@ -23,7 +23,7 @@ from typing import Any
 import mimetypes
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from ..errors import _MSG
@@ -410,22 +410,43 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                             status=404, code="http_not_found")
 
         @app.get("/")
-        async def root() -> FileResponse:
+        async def root() -> Response:
             # Never cache index.html: its chunk hashes change on every rebuild, and
             # a stale cache referencing deleted chunks cascades into 404s for every
             # lazy-loaded route. The hashed assets themselves keep long caching.
             return FileResponse(dist / "index.html",
                                 headers={"Cache-Control": "no-cache"})
     else:
-        @app.get("/")
-        async def root():
-            return JSONResponse({
-                "ok": True,
-                "data": {
-                    "hint": "frontend not built; run `cd hmi && npm install && npm run build`",
-                    "dist_expected": str(dist),
-                },
-            })
+        @app.get("/", response_class=HTMLResponse)
+        async def root() -> Response:
+            # Frontend not built: serve a self-contained guidance page instead
+            # of a bare JSON hint — a first-time user opening :8000 in a browser
+            # should see what to do next, not a payload. The API is fully
+            # usable either way (/docs).
+            return HTMLResponse(
+                "<!doctype html><html><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>Oxpecker — HMI not built</title><style>"
+                "body{font-family:system-ui,sans-serif;max-width:44rem;margin:4rem auto;"
+                "padding:0 1rem;line-height:1.6;color:#1a2332}"
+                "code,pre{background:#f2f4f8;border-radius:6px}"
+                "code{padding:.1rem .35rem}pre{padding:.8rem 1rem;overflow-x:auto}"
+                "h1{font-size:1.4rem}a{color:#0b6bcb}"
+                "</style></head><body>"
+                "<h1>Oxpecker backend is running — the browser HMI is not built yet</h1>"
+                "<p>The REST API and interactive docs are available now: "
+                "<a href='/docs'>/docs</a> · <a href='/api/health'>/api/health</a></p>"
+                "<p>To get the browser UI, either build it once (needs Node.js):</p>"
+                "<pre>cd hmi &amp;&amp; npm ci &amp;&amp; npm run build</pre>"
+                "<p>then restart this server — or use the published Docker image, "
+                "which bundles the built HMI:</p>"
+                "<pre>docker run -d -p 8000:8000 "
+                "-v ./config.json:/app/config.json -v ./data:/data "
+                "ghcr.io/happy-momo/oxpecker:latest</pre>"
+                f"<p>Expected bundle location: <code>{dist}</code></p>"
+                "</body></html>",
+                headers={"Cache-Control": "no-cache"},
+            )
 
     return app
 

@@ -12,13 +12,14 @@
 
 [English](../README.md) · [为什么是 Oxpecker](#为什么是-oxpecker) · [功能一览](#功能一览) · [快速开始](#快速开始) · [系统截图](#系统截图) · [技术架构](#技术架构) · [部署](#部署) · [开发](#开发) · [设计文档](../DESIGN.md)
 
+[![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/network/members)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
 [![HMI](https://img.shields.io/badge/HMI-Vue%203-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](../hmi/)
-[![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](../deploy/README.md)
+[![Deploy](https://img.shields.io/badge/Deploy-Docker%20%7C%20systemd-2496ED?style=flat-square&logo=docker&logoColor=white)](../deploy/README.zh-CN.md)
 
 </div>
 
@@ -182,16 +183,39 @@ Oxpecker 在边缘主机上按资产运行一个闭环：
 [Ollama](https://ollama.com)。采集、确定性分析和离线演示不需要模型账号。
 只有构建或开发 HMI 时才需要 Node.js/npm。
 
-### 60 秒离线体验
+### 30 秒一键部署（Linux 边缘主机）
 
 ```bash
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+bash deploy/install.sh
+```
+
+脚本自动探测部署形态（有 Docker → Compose，否则裸机 systemd），生成随机
+HMI PIN 与凭据加密密钥，以模拟器数据源启动服务、健康检查并打印访问地址与
+PIN。重复执行幂等。选项（`--docker`、`--systemd`、`--demo`、`--port`）与
+后续接真实设备见[部署指南](../deploy/README.zh-CN.md)。
+
+### 60 秒离线体验（任意系统，自包含）
+
+```bash
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+python3 -m venv .venv
+source .venv/bin/activate        # POSIX（Windows：.venv\Scripts\activate）
+pip install -e .
+cd hmi && npm ci && npm run build && cd ..   # 浏览器 HMI（需 Node.js）
 oxpecker web config.demo.json --demo
 ```
 
-演示模式预置工作区并使用模拟网关——不需要模型账号，也不需要厂内网络。
-先评估完整产品面，再换入真实配置。
+浏览器打开 `http://localhost:8000`。演示模式预置工作区并使用模拟网关——
+不需要模型账号，也不需要厂内网络。先评估完整产品面，再换入真实配置。
+不需要浏览器界面时可跳过 `npm` 那行（`/docs` 的 API 仍可用；根页面会显示
+构建指引）。
 
-### 1. 安装
+### 开发者 / 定制安装
+
+#### 1. 安装
 
 ```bash
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
@@ -202,7 +226,7 @@ pip install -e .
 cd hmi && npm ci && npm run build && cd ..
 ```
 
-### 2. 配置
+#### 2. 配置
 
 ```bash
 cp config.sample.json config.json
@@ -251,7 +275,7 @@ oxpecker setup config.json
 凭据或部署 PIN 提交到版本库。支持的 Provider 见
 [nanobot 文档](https://github.com/HKUDS/nanobot)。
 
-### 3. 运行
+#### 3. 运行
 
 ```bash
 # 单窗口采集、确定性分析并归档快照：
@@ -468,6 +492,21 @@ sequenceDiagram
 
 ## 部署
 
+**发布镜像单容器**（amd64/arm64 双架构，无需 clone 仓库）：
+
+```bash
+# config.json：从仓库复制 config.sample.json（或自行编写）
+docker run -d --name oxpecker --restart unless-stopped \
+  -p 8000:8000 \
+  -v ./config.json:/app/config.json \
+  -v ./data:/data \
+  ghcr.io/happy-momo/oxpecker:0.8.9
+curl -fsS http://localhost:8000/api/health
+```
+
+镜像已内置构建好的 HMI；`OXPECKER_WORKSPACE=/data` 已预设，所有状态落在
+挂载卷上。生产环境请固定版本号 tag；`latest` 跟随最新稳定版。
+
 **Docker Compose**（有容器运行时的网关/工控机推荐）：
 
 ```bash
@@ -476,12 +515,13 @@ cp ../config.sample.json config.json
 $EDITOR config.json  # 配置 hmi_pin、资产、数据源、Provider 和门禁阈值
 # 如通过 HMI 管理连接器凭据，在部署环境/.env 注入 OXPECKER_CREDENTIAL_KEY；
 # 不要提交该密钥。
-docker compose up -d --build
+docker compose up -d          # 直接拉取 ghcr.io/happy-momo/oxpecker:<版本>
+# docker compose up -d --build  # 改为从本地代码构建
 curl -fsS http://localhost:8000/api/health
 ```
 
 **裸机 systemd**（无 Docker 的老工控机）：见
-[`deploy/README.md`](../deploy/README.md)，附加固过的
+[`deploy/README.zh-CN.md`](../deploy/README.zh-CN.md)，附加固过的
 `deploy/oxpecker.service`，工作区落在 `/var/lib/oxpecker`。
 
 Compose 将 `deploy/data` 挂载到容器 `/data`，并把 `OXPECKER_WORKSPACE` 指向该
@@ -492,16 +532,16 @@ Compose 将 `deploy/data` 挂载到容器 `/data`，并把 `OXPECKER_WORKSPACE` 
 任何网络暴露的部署（包括同机反向代理）都必须设置 `hmi_pin`。内置 demo 配置
 豁免（模拟器 + mock 网关，无真实暴露面），`OXPECKER_ALLOW_OPEN_HMI=1` 是
 文档化的显式逃生口。完整的
-[部署与联调指南](../deploy/README.md)包含健康检查、连接器联调、TLS/SSE 代理、
+[部署与联调指南](../deploy/README.zh-CN.md)包含健康检查、连接器联调、TLS/SSE 代理、
 升级和恢复步骤。
 
 ## 开发
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e .
-pip install pytest pytest-asyncio
+pip install -e ".[dev]"   # 运行时 + 与 CI 一致的质量门禁工具
 pytest -q
+ruff check oxpecker/ && mypy oxpecker/   # 推送前两项必须零告警
 
 cd hmi
 npm ci

@@ -12,10 +12,14 @@
 
 services:
   oxpecker:
+    # Published multi-arch image (amd64/arm64), built by .github/workflows/
+    # edge-image.yml on every v* tag. `docker compose up -d` pulls it directly;
+    # `docker compose up -d --build` builds locally from the checkout instead
+    # (development / custom patches).
+    image: ghcr.io/happy-momo/oxpecker:0.8.9
     build:
       context: ..
       dockerfile: Dockerfile
-    image: oxpecker:latest
     container_name: oxpecker
     restart: unless-stopped
     ports:
