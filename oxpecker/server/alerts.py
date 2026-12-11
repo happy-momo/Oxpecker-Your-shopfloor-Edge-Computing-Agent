@@ -15,7 +15,6 @@ Rules:
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from pathlib import Path
 from typing import Any
@@ -78,8 +77,7 @@ def derive_alert(asset_id: str, snapshot: dict[str, Any]) -> dict[str, Any] | No
 
 def last_alert_key(store, asset_id: str) -> dict[str, Any]:
     """The most recent stored alert per asset (used for dedup against a new one)."""
-    p = _alerts_path(store, asset_id)
-    recs = _read(p)
+    recs = _read(store, asset_id)
     return recs[-1] if recs else {}
 
 
@@ -97,7 +95,7 @@ def ingest_alert(state: Any, asset_id: str, snapshot: dict[str, Any]) -> dict[st
     alert = derive_alert(asset_id, snapshot)
     if alert is None:
         return None
-    for existing in _read(_alerts_path(state.store, asset_id)):
+    for existing in _read(state.store, asset_id):
         if existing.get("dedup_key") == alert["dedup_key"] and not existing.get("acked"):
             return None  # already fireing + unacked → dedup
     _append(state.store, asset_id, alert)
@@ -118,7 +116,7 @@ async def ingest_alert_async(state: AppState, asset_id: str,
 
 
 def list_alerts(state: AppState, asset_id: str, *, include_acked: bool = False) -> list[dict[str, Any]]:
-    all_alerts = _read(_alerts_path(state.store, asset_id))
+    all_alerts = _read(state.store, asset_id)
     if include_acked:
         return all_alerts
     return [a for a in all_alerts if not a.get("acked")]
@@ -134,7 +132,7 @@ async def acknowledge(state: AppState, asset_id: str, ts: float, note: str = "")
     """
     async with _lock_for(asset_id):
         p = _alerts_path(state.store, asset_id)
-        recs = _read(p)
+        recs = _read(state.store, asset_id)
         changed = False
         for r in recs:
             if abs(r.get("ts", 0) - ts) < 1e-6 and not r.get("acked"):
@@ -158,7 +156,7 @@ async def acknowledge_many(state: AppState, asset_id: str, subject: str | None =
     """
     async with _lock_for(asset_id):
         p = _alerts_path(state.store, asset_id)
-        recs = _read(p)
+        recs = _read(state.store, asset_id)
         n = 0
         for r in recs:
             if r.get("acked"):
@@ -179,21 +177,16 @@ def _alerts_path(store, asset_id: str) -> Path:
     return store.asset_dir(asset_id) / "alerts.jsonl"
 
 
-def _read(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    out: list[dict[str, Any]] = []
-    try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line:
-                try:
-                    out.append(json.loads(line))
-                except json.JSONDecodeError:
-                    continue
-    except OSError:
-        return []
-    return out
+def _read(store, asset_id: str) -> list[dict[str, Any]]:
+    """Alert rows via the store's (mtime, size)-keyed read cache (v0.8.9).
+
+    ingest_alert runs on EVERY scheduler tick and the HMI polls the alert
+    list — re-reading + re-parsing the whole ledger each time was the last
+    hot path still bypassing the 0.8.6 cache discipline. read_alerts returns
+    a shallow copy: the ack paths may mutate row dicts in place and persist
+    via rewrite_rows (which invalidates the cache through mtime/size).
+    """
+    return store.read_alerts(asset_id)
 
 
 def _append(store, asset_id: str, rec: dict[str, Any]) -> None:

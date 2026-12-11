@@ -22,9 +22,16 @@ Open an issue with:
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
 cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
-pip install pytest pytest-asyncio
+pip install -e ".[dev]"
 pytest tests/ -v
+```
+
+The `[dev]` extra installs the same quality gate CI enforces — run it before
+pushing:
+
+```bash
+ruff check oxpecker/
+mypy oxpecker/
 ```
 
 The full suite runs without plant hardware or model accounts (simulator

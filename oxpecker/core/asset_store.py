@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
+import time
 from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
@@ -35,7 +37,28 @@ def _atomic_write(path: Path, data: str) -> None:
     """
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(data, encoding="utf-8")
-    os.replace(tmp, path)
+    _replace_retry(tmp, path)
+
+
+def _replace_retry(tmp: Path, target: Path, *, attempts: int = 10,
+                   delay_s: float = 0.02) -> None:
+    """os.replace with a bounded retry for Windows sharing violations.
+
+    On Windows, replacing a file another thread has OPEN for reading fails
+    with PermissionError (WinError 5/32) — POSIX allows it, Windows does not.
+    The store lock serializes writers, but a reader may hold the target open
+    inside its own critical section; the violation window is milliseconds, so
+    a short backoff retries instead of dropping the write (a lost ack rewrite
+    or a silently un-truncated ledger). POSIX never raises here — zero cost.
+    """
+    for i in range(attempts):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay_s * (i + 1))
 
 
 class AssetStore:
@@ -71,6 +94,14 @@ class AssetStore:
         # M-1 (0.8.8): feedback.jsonl was append-forever; capped like the
         # other ledgers. Overridden from config by the service graph.
         self.max_feedback_rows = 2000
+        # v0.8.9: cross-thread guard. Since the scheduler offloads blocking
+        # work via asyncio.to_thread (analyze / _save_and_prune), the three
+        # caches above AND the ledger read-modify-write sequences are touched
+        # by worker threads and the event loop concurrently. This RLock is
+        # the structural guarantee behind the single-writer discipline —
+        # per-asset asyncio locks (alerts ack vs ingest) still serialize the
+        # business sequences on the loop; this lock guards the store itself.
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ #
     # layout helpers
@@ -218,40 +249,45 @@ class AssetStore:
         bypass the store are NOT detected: a ledger must be either routed
         through the store entirely or rewritten via rewrite_rows to reset the
         counter (see the single-writer discipline note in __init__).
+
+        v0.8.9: the whole count→read→rewrite→counter sequence holds the
+        store lock — a worker-thread prune must not interleave with a loop
+        append on the same ledger (lost row / desynced counter).
         """
-        if keep <= 0 or not path.exists():
-            return 0
-        cached = self._jsonl_rows.get(path)
-        if cached is None:
-            # first touch this process (or the drift check fired): count once
+        with self._lock:
+            if keep <= 0 or not path.exists():
+                return 0
+            cached = self._jsonl_rows.get(path)
+            if cached is None:
+                # first touch this process (or the drift check fired): count once
+                try:
+                    cached = sum(1 for ln in path.read_text(
+                        encoding="utf-8").splitlines() if ln.strip())
+                except OSError:
+                    return 0
+                self._jsonl_rows[path] = cached
+            if cached <= keep:
+                return 0
             try:
-                cached = sum(1 for ln in path.read_text(
-                    encoding="utf-8").splitlines() if ln.strip())
+                lines = path.read_text(encoding="utf-8").splitlines()
             except OSError:
                 return 0
-            self._jsonl_rows[path] = cached
-        if cached <= keep:
-            return 0
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return 0
-        data = [ln for ln in lines if ln.strip()]
-        dropped = len(data) - keep
-        tmp = path.with_suffix(".jsonl.tmp")
-        try:
-            tmp.write_text("\n".join(data[-keep:]) + "\n", encoding="utf-8")
-            tmp.replace(path)
-        except OSError:
-            # best-effort: a failed truncation must not break the caller
+            data = [ln for ln in lines if ln.strip()]
+            dropped = len(data) - keep
+            tmp = path.with_suffix(".jsonl.tmp")
             try:
-                tmp.unlink()
+                tmp.write_text("\n".join(data[-keep:]) + "\n", encoding="utf-8")
+                _replace_retry(tmp, path)
             except OSError:
-                pass
+                # best-effort: a failed truncation must not break the caller
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+                return dropped
+            # success: the ledger now holds exactly ``keep`` rows
+            self._jsonl_rows[path] = keep
             return dropped
-        # success: the ledger now holds exactly ``keep`` rows
-        self._jsonl_rows[path] = keep
-        return dropped
 
     def append_row(self, path: Path, row: dict[str, Any]) -> None:
         """Append ONE row to a .jsonl ledger (mkdir + counter maintenance).
@@ -261,9 +297,10 @@ class AssetStore:
         the file. Bypassing it (raw open("a")) silently desyncs the counter.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        self._jsonl_rows[path] = self._jsonl_rows.get(path, 0) + 1
+        with self._lock:
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            self._jsonl_rows[path] = self._jsonl_rows.get(path, 0) + 1
 
     def rewrite_rows(self, path: Path, rows: list[dict[str, Any]]) -> None:
         """Atomically replace a .jsonl ledger's full content with ``rows``.
@@ -278,9 +315,10 @@ class AssetStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         data = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
         tmp = path.with_suffix(".jsonl.tmp")
-        tmp.write_text(data, encoding="utf-8")
-        os.replace(tmp, path)
-        self._jsonl_rows[path] = len(rows)
+        with self._lock:
+            tmp.write_text(data, encoding="utf-8")
+            _replace_retry(tmp, path)
+            self._jsonl_rows[path] = len(rows)
 
     # ------------------------------------------------------------------ #
     # hot-path read cache (mtime-keyed, immutable-after-write files)
@@ -290,27 +328,30 @@ class AssetStore:
 
         Valid for immutable-after-write artifacts (snapshots, ASSET.md,
         MEMORY.md). A rewritten file gets a new mtime or size and reparses.
+        Lock-guarded (v0.8.9): worker threads and the event loop share the
+        cache; the check→parse→store sequence must be atomic.
         """
-        try:
-            st = path.stat()
-        except OSError:
-            return None
-        key = (st.st_mtime, st.st_size)
-        cached = self._file_cache.get(path)
-        if cached is not None and (cached[0], cached[1]) == key:
-            return cached[2]
-        if path.suffix == ".json":
+        with self._lock:
             try:
-                value = json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                return None
-        else:
-            try:
-                value = path.read_text(encoding="utf-8")
+                st = path.stat()
             except OSError:
                 return None
-        self._file_cache[path] = (key[0], key[1], value)
-        return value
+            key = (st.st_mtime, st.st_size)
+            cached = self._file_cache.get(path)
+            if cached is not None and (cached[0], cached[1]) == key:
+                return cached[2]
+            if path.suffix == ".json":
+                try:
+                    value = json.loads(path.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
+                    return None
+            else:
+                try:
+                    value = path.read_text(encoding="utf-8")
+                except OSError:
+                    return None
+            self._file_cache[path] = (key[0], key[1], value)
+            return value
 
     def _cached_jsonl(self, path: Path) -> list[dict[str, Any]]:
         """Parse-once list cache for append-only .jsonl ledgers (v0.8.6).
@@ -324,30 +365,31 @@ class AssetStore:
 
         Returns a SHARED list — callers must not mutate it in place (they
         read/aggregate; the existing read_runlog callers already treat the
-        returned rows as read-only).
+        returned rows as read-only). Lock-guarded (v0.8.9) like _cached_read.
         """
-        try:
-            st = path.stat()
-        except OSError:
-            return []
-        key = (st.st_mtime, st.st_size)
-        cached = self._file_cache.get(path)
-        if cached is not None and (cached[0], cached[1]) == key \
-                and isinstance(cached[2], list):
-            return cached[2]
-        out: list[dict[str, Any]] = []
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                line = line.strip()
-                if line:
-                    try:
-                        out.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        continue
-        except OSError:
-            return []
-        self._file_cache[path] = (key[0], key[1], out)
-        return out
+        with self._lock:
+            try:
+                st = path.stat()
+            except OSError:
+                return []
+            key = (st.st_mtime, st.st_size)
+            cached = self._file_cache.get(path)
+            if cached is not None and (cached[0], cached[1]) == key \
+                    and isinstance(cached[2], list):
+                return cached[2]
+            out: list[dict[str, Any]] = []
+            try:
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line:
+                        try:
+                            out.append(json.loads(line))
+                        except json.JSONDecodeError:
+                            continue
+            except OSError:
+                return []
+            self._file_cache[path] = (key[0], key[1], out)
+            return out
 
     def dir_size(self, path: Path, *, ttl_s: float = 5.0) -> int:
         """Total size of files under ``path`` (throttled cache, v0.8.6).
@@ -357,19 +399,20 @@ class AssetStore:
         without a background thread.
         """
         import time as _t
-        clock = _t.monotonic()
-        cached = self._dir_sizes.get(path)
-        if cached is not None and clock - cached[0] < ttl_s:
-            return cached[1]
-        total = 0
-        try:
-            for p in path.rglob("*"):
-                if p.is_file():
-                    total += p.stat().st_size
-        except OSError:
-            pass
-        self._dir_sizes[path] = (clock, total)
-        return total
+        with self._lock:
+            clock = _t.monotonic()
+            cached = self._dir_sizes.get(path)
+            if cached is not None and clock - cached[0] < ttl_s:
+                return cached[1]
+            total = 0
+            try:
+                for p in path.rglob("*"):
+                    if p.is_file():
+                        total += p.stat().st_size
+            except OSError:
+                pass
+            self._dir_sizes[path] = (clock, total)
+            return total
 
     def latest_snapshot(self, asset_id: str) -> dict[str, Any] | None:
         """The newest archived snapshot, parsed (read-through cache).

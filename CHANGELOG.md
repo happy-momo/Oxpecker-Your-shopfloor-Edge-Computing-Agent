@@ -4,6 +4,36 @@
 
 ---
 
+## 0.8.9 — 2026-12-11（P1 收口：版本事实源、门禁闭环、告警缓存、store 线程安全）
+
+全量分析后的四项 P1 修复批次。后端测试 493 项全绿（新增 7 项），ruff/mypy 双零告警。
+
+### 正确性（P1）
+
+- **`/api/version` 单一事实源**：此前读 `importlib.metadata`——editable 安装升版本后未重跑
+  `pip install -e .` 时 dist-info 停在旧版，API 报的版本比实际运行的代码旧（本地测试因此红）。
+  改为直接取运行代码的 `__version__`，元数据漂移不再影响 API。
+- **告警热路径接入读缓存**：`server/alerts.py::_read` 每个调度 tick / HMI 轮询都全量重读重解析
+  alerts.jsonl——是 0.8.6 缓存纪律唯一漏掉的热路径。改走 `store.read_alerts`（(mtime,size) 键）；
+  append 变 size、ack 重写变 mtime/size，缓存必失效，dedup/ack 语义不变。
+
+### 健壮性（P1）
+
+- **AssetStore 跨线程锁**：`asyncio.to_thread`（analyze / _save_and_prune）的 worker 线程与事件循环
+  并发读写 `_jsonl_rows`/`_file_cache`/`_dir_sizes` 及 ledger 读-改-写序列，此前仅靠路径隔离维持。
+  新增 `threading.RLock` 结构性保证：append/rewrite/truncate 与三个缓存的检查-解析-回填全部持锁。
+- **Windows 原子替换重试**：`os.replace` 目标文件被其他线程打开读取时 Windows 报 WinError 5
+  （POSIX 无此问题）——新增 `_replace_retry` 有界退避重试，快照写入/ack 重写/截断不再因毫秒级
+  共享冲突丢写。并发测试（多线程 append+truncate+缓存读）三轮连跑稳定。
+
+### 工程化（P1）
+
+- **质量门禁闭环**：pyproject 新增 `[project.optional-dependencies] dev`（pytest/pytest-asyncio/
+  ruff/mypy）；CI lint job 补上 mypy（此前只跑 ruff，CHANGELOG 宣称的“双零”无 CI 强制）；
+  CONTRIBUTING 同步 `pip install -e ".[dev]"` 与 lint 命令。
+
+---
+
 ## 0.8.8 — 2026-12-10（安全收口与服务图统一）
 
 全面体检（代码质量、功能完整性、安全健壮性、测试覆盖四维并行审计）后的修复批次：3 项高危、3 项承诺缺口。后端测试 477 项全绿（新增 24 项），ruff/mypy 双零告警。

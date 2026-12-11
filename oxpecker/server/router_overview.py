@@ -147,11 +147,11 @@ async def config_view(request: Request) -> Any:
 
 @router.get("/version")
 async def version(request: Request) -> Any:
-    from importlib.metadata import PackageNotFoundError, version as _pkg_version
-    try:
-        ver = _pkg_version("oxpecker")
-    except PackageNotFoundError:
-        from .. import __version__ as ver  # fallback: repo checkout
+    # Single source of truth: the RUNNING code's version. importlib.metadata
+    # reads the installed dist-info, which drifts stale on editable installs
+    # after a version bump (pip install -e . not re-run) — the API then
+    # reported an older version than the code actually serving the request.
+    from .. import __version__ as ver
     state: AppState = await _state(request)
     # PIN brute-force observability: cumulative wrong attempts + current
     # lockout. PinRateLimiter is set by create_app; getattr keeps tests that

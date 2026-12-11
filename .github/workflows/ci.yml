@@ -7,7 +7,7 @@ on:
   pull_request:
 
 jobs:
-  # ── lint: ruff over the backend source (high-signal rule families) ─────────
+  # ── lint: ruff + mypy over the backend source (the enforced quality gate) ──
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -15,10 +15,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install ruff
-        run: pip install ruff
+      - name: Install lint tools
+        run: pip install ruff mypy
       - name: Ruff check
         run: ruff check oxpecker/
+      # mypy config lives in pyproject.toml (ignore_missing_imports — the
+      # untyped SDKs need not be installed for the check to run).
+      - name: Mypy check
+        run: mypy oxpecker/
 
   # ── backend: install editable + test deps, run the offline suite ───────────
   backend:
