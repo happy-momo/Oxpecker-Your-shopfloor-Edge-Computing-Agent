@@ -91,6 +91,12 @@ class Supervisor:
     # drained on stop().
     _job_sema: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(2))
     _bg_tasks: set[asyncio.Task] = field(default_factory=set)
+    # one queued job per (asset, kind): a slow local model can take longer
+    # than the cron interval, and without this every due slot would stack
+    # another learn/report for the same asset — an unbounded backlog that
+    # saturates _job_sema for hours. Slot bookkeeping still advances so the
+    # NEXT due slot dispatches normally once the in-flight job finishes.
+    _bg_inflight: set[tuple[str, str]] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         # P0: size the job semaphore from the loaded config right at
@@ -313,9 +319,25 @@ class Supervisor:
         counter drives the offline verdict, and a runlog entry records the outcome.
         Serialized per asset against run_deep_report/run_learn so a manual
         trigger cannot interleave with a scheduler tick on the same asset.
+
+        The lock wait is BOUNDED: a minutes-long background LLM job holding the
+        per-asset lock must not stall the whole sharded tick (every asset's
+        snapshot goes stale and the scheduler reads as dead). A contended asset
+        is skipped for this round — audited, never silent — and picked up by
+        the next tick once the job releases the lock.
         """
-        async with self._lock_for(asset.asset_id):
+        lock = self._lock_for(asset.asset_id)
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=5.0)
+        except TimeoutError:
+            log_run_event(self.store, asset.asset_id, "run_once", "skipped",
+                          reason="asset lock busy (background job in flight)")
+            return {"asset_id": asset.asset_id,
+                    "error": "asset lock busy — tick skipped"}
+        try:
             return await self._run_once_locked(asset, src)
+        finally:
+            lock.release()
 
     async def _run_once_locked(self, asset: AssetSpec,
                                src: DataSource | None = None) -> dict[str, Any]:
@@ -466,6 +488,11 @@ class Supervisor:
                 "error": "numbers_unverified",
                 "state": gate.state.value,
             }
+        # The scheduler lane audits its own success — the HMI path writes its
+        # own actor="hmi" row, so cron runs must not stay invisible here.
+        log_run_event(self.store, asset.asset_id, "deep_report", "ok",
+                      reason=f"provider={result.used_provider or ''}",
+                      detail=str(outdir)[:200], usage=result.usage)
         return {"asset_id": asset.asset_id, "report_dir": str(outdir),
                 "degraded": result.degraded, "error": result.error,
                 # v0.8.7: usage rides along so every runlog writer can audit
@@ -546,9 +573,24 @@ class Supervisor:
         ``seed_key`` preserves the eval loop's slot-derived determinism (the
         tick's ``now``, not the wall clock at execution time).
         """
+        key = (asset.asset_id, kind)
+        if key in self._bg_inflight:
+            # previous pass still running (slow local model): drop this slot
+            # instead of queueing a duplicate — see _bg_inflight.
+            logger.info("{k} still in flight for {a}; skipping this cron slot",
+                        k=kind, a=asset.asset_id)
+            log_run_event(self.store, asset.asset_id, kind, "skipped",
+                          reason="previous job still in flight")
+            return
+        self._bg_inflight.add(key)
         task = asyncio.create_task(self._run_bg_job(kind, asset, seed_key))
         self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+
+        def _done(t: asyncio.Task) -> None:
+            self._bg_tasks.discard(t)
+            self._bg_inflight.discard(key)
+
+        task.add_done_callback(_done)
 
     async def _run_bg_job(self, kind: str, asset: AssetSpec,
                           seed_key: str | None = None) -> None:

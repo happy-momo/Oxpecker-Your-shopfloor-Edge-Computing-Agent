@@ -404,10 +404,16 @@ class LLMGateway:
             if parsed is None and content.strip():
                 # non-JSON but had response: degrade would fail; treat as content
                 pass
+        # nanobot reports usage as an LLMUsage dataclass (no .get) — normalize
+        # at the boundary so LLMResult.usage stays a plain dict for the runlog
+        # writers and JSON serializers downstream.
+        raw_usage = result.usage
+        to_dict = getattr(raw_usage, "to_dict", None)
+        usage = to_dict() if callable(to_dict) else (raw_usage or {})
         return LLMResult(
             content=content,
             used_provider=spec.model_preset or spec.model or "",
-            usage=result.usage or {},
+            usage=usage,
             parsed_json=parsed,
             truncated=truncated,
         )

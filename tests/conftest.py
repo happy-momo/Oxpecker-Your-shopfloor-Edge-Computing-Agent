@@ -12,3 +12,10 @@ import sys
 _SUBPROJECT = Path(__file__).resolve().parent.parent   # oxpecker/
 if str(_SUBPROJECT) not in sys.path:
     sys.path.insert(0, str(_SUBPROJECT))
+
+# Mirror oxpecker.cli's win32 policy: asyncua/pymodbus drive sockets via
+# loop.add_reader/add_writer, which the Windows Proactor loop lacks. Tests
+# that spin up in-process OPC UA / Modbus servers hang without this.
+if sys.platform == "win32":
+    import asyncio
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

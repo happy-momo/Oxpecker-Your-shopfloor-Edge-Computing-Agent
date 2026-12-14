@@ -338,22 +338,35 @@ def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
         t = datetime(2026, 11, 19, 6, 0, tzinfo=timezone.utc)
         await sup.run_due_jobs(asset_cfg, t)
         await sup.run_due_jobs(asset_cfg, t.replace(second=30))
+
+        async def drain():
+            # P0: jobs are fire-and-forget background tasks — drain before the
+            # next slot, or the in-flight dedup (correctly) skips the dispatch
+            for _ in range(200):
+                if not sup._bg_tasks:
+                    break
+                await asyncio.sleep(0.01)
+
+        await drain()
         # 06:01 → not matching; 06:00 next day → fires again
         await sup.run_due_jobs(asset_cfg, t.replace(minute=1))
         await sup.run_due_jobs(asset_cfg, t.replace(day=20))
         # learn cron (03:00) never hit in this timeline
         await sup.run_due_jobs(asset_cfg, datetime(2026, 11, 19, 3, 0,
                                                    tzinfo=timezone.utc))
-        # P0: jobs are fire-and-forget background tasks now — drain them before
-        # the loop (and assertions) end, or asyncio.run would cancel them mid-flight
-        for _ in range(200):
-            if not sup._bg_tasks:
-                break
-            await asyncio.sleep(0.01)
+        await drain()
 
     asyncio.run(scenario())
     assert deep_calls["n"] == 2
     assert learn.calls == 1
+    # the scheduler lane must audit its own successes (HMI writes actor="hmi"
+    # rows itself; cron rows would otherwise be invisible in the runlog)
+    rows = [json.loads(line) for line in
+            (tmp_path / "assets" / "pump1" / "runlog.jsonl").read_text(
+                encoding="utf-8").splitlines() if line.strip()]
+    ok_rows = [r for r in rows
+               if r["kind"] == "deep_report" and r["outcome"] == "ok"]
+    assert len(ok_rows) == 2
 
 
 # --------------------------------------------------------------------------- #

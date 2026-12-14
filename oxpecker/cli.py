@@ -33,6 +33,14 @@ from .core import AssetStore
 from .core.scheduler import Supervisor
 from .ingest import create_source
 
+if sys.platform == "win32":
+    # paho-mqtt (aiomqtt) drives its socket via loop.add_reader/add_writer,
+    # which the Windows Proactor loop does not implement. Without this the
+    # MQTT connector can never receive a message on Windows (serve and web
+    # both run inside this loop — uvicorn's "auto" only skips its asyncio.run
+    # wrapper when a loop is already running).
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 
 def _build(config_path: str | Path) -> "_Context":  # noqa: UP037 — forward ref
     config = load_config(config_path)

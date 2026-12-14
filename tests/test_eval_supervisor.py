@@ -78,15 +78,20 @@ def test_eval_fires_once_per_slot(tmp_path: Path) -> None:
     import asyncio
 
     async def scenario():
+        async def drain():
+            # P0: jobs are fire-and-forget — drain between slots, or the
+            # in-flight dedup (correctly) skips the second dispatch
+            for _ in range(200):
+                if not sup._bg_tasks:
+                    break
+                await asyncio.sleep(0.01)
+
         await sup.run_due_jobs(asset, t)
         await sup.run_due_jobs(asset, t.replace(second=30))  # same slot
+        await drain()
         await sup.run_due_jobs(asset, t.replace(minute=1))   # not matching
         await sup.run_due_jobs(asset, t.replace(day=27))     # next day fires
-        # P0: jobs run as background tasks — drain before assertions
-        for _ in range(200):
-            if not sup._bg_tasks:
-                break
-            await asyncio.sleep(0.01)
+        await drain()
 
     asyncio.run(scenario())
     assert len(engine.calls) == 2
