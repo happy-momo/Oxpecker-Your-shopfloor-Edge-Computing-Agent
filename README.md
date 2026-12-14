@@ -1,8 +1,7 @@
 <div align="center">
 
 <picture>
-  <img width="1536" height="1024" alt="cover-oxpecker" src="https://github.com/user-attachments/assets/9b3ffdf9-aa03-41ed-9560-f452dd70e7fd" />
-
+  <img width="512" height="360" alt="cover-oxpecker" src="https://github.com/user-attachments/assets/9b3ffdf9-aa03-41ed-9560-f452dd70e7fd" />
 </picture>
 
 # Oxpecker
