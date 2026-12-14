@@ -1,8 +1,7 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="oxpecker-dark.svg"/>
-  <img src="oxpecker.svg" alt="Oxpecker 标志" width="104"/>
+  <img width="512" height="360" alt="cover-oxpecker" src="https://github.com/user-attachments/assets/9b3ffdf9-aa03-41ed-9560-f452dd70e7fd" />
 </picture>
 
 # Oxpecker 中文说明
