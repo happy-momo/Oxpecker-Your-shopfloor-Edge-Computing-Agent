@@ -58,22 +58,22 @@ function togglePin(): void {
   <aside
     v-if="props.pinned && rendered"
     class="qd-panel qd-dock"
-    aria-label="设备问答（已固定）"
+    :aria-label="$t('qa.deviceQaPinned')"
   >
     <header class="qd-head">
       <div class="qd-titles">
-        <span class="eyebrow">设备问答</span>
-        <span class="qd-title">{{ props.assetId || '选择资产' }}</span>
-        <span class="qd-desc">回答依据所选设备的数据；数据较旧时会提示你确认后再继续。</span>
+        <span class="eyebrow">{{ $t('qa.deviceQa') }}</span>
+        <span class="qd-title">{{ props.assetId || $t('qa.selectAsset') }}</span>
+        <span class="qd-desc">{{ $t('qa.drawerDesc') }}</span>
       </div>
       <div class="qd-actions">
         <button
-          type="button" class="qd-pin is-on" aria-label="取消固定，恢复为抽屉"
-          title="取消固定" @click="togglePin"
+          type="button" class="qd-pin is-on" :aria-label="$t('qa.unpinAria')"
+          :title="$t('qa.unpin')" @click="togglePin"
         >
           <PinOff :size="15" :stroke-width="1.5" />
         </button>
-        <button type="button" class="qd-x" aria-label="关闭问答面板" @click="emit('close')">
+        <button type="button" class="qd-x" :aria-label="$t('qa.closePanel')" @click="emit('close')">
           <X :size="16" :stroke-width="1.5" />
         </button>
       </div>
@@ -95,22 +95,22 @@ function togglePin(): void {
       >
         <header class="qd-head">
           <div class="qd-titles">
-            <span class="eyebrow">设备问答</span>
+            <span class="eyebrow">{{ $t('qa.deviceQa') }}</span>
             <DialogTitle class="qd-title">
-              {{ props.assetId || '选择资产' }}
+              {{ props.assetId || $t('qa.selectAsset') }}
             </DialogTitle>
             <DialogDescription class="qd-desc">
-              回答依据所选设备的数据；数据较旧时会提示你确认后再继续。
+              {{ $t('qa.drawerDesc') }}
             </DialogDescription>
           </div>
           <div class="qd-actions">
             <button
-              type="button" class="qd-pin" aria-label="固定问答面板"
-              title="固定到侧边（一边看图一边问）" @click="togglePin"
+              type="button" class="qd-pin" :aria-label="$t('qa.pinAria')"
+              :title="$t('qa.pinTitle')" @click="togglePin"
             >
               <Pin :size="15" :stroke-width="1.5" />
             </button>
-            <DialogClose class="qd-x" aria-label="关闭问答抽屉">
+            <DialogClose class="qd-x" :aria-label="$t('qa.closeDrawer')">
               <X :size="16" :stroke-width="1.5" />
             </DialogClose>
           </div>

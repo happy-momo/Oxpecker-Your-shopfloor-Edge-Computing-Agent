@@ -16,6 +16,7 @@
 // The store (stores/qa.ts) classifies kinds from the backend error codes;
 // this component only renders them. Threads persist per asset (localStorage).
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Lock, RefreshCw, SendHorizonal } from '@lucide/vue'
 import {
   SelectContent, SelectItem, SelectItemText, SelectRoot, SelectTrigger,
@@ -34,6 +35,7 @@ const props = defineProps<{
 
 const rt = useRuntime()
 const qa = useQaStore()
+const { t } = useI18n()
 
 // ----------------------------------------------------------- asset context --
 // The drawer passes the current asset (fixed context); an unpinned drawer with
@@ -121,9 +123,9 @@ function ago(ts?: number): string {
   // freeze until some other reactive dep happens to re-render this row)
   void rt.nowSec
   const s = Math.max(0, Math.round((rt.nowSec * 1000 - ts) / 1000))
-  if (s < 60) return '刚刚'
-  if (s < 3600) return `${Math.round(s / 60)} 分钟前`
-  return `${Math.round(s / 3600)} 小时前`
+  if (s < 60) return t('common.justNow')
+  if (s < 3600) return t('common.minutesAgo', { n: Math.round(s / 60) })
+  return t('common.hoursAgo', { n: Math.round(s / 3600) })
 }
 
 function kindOf(m: QaMsg): string {
@@ -135,12 +137,12 @@ function kindOf(m: QaMsg): string {
   <div class="qp">
     <!-- ─── asset context bar ────────────────────────────────────────────── -->
     <div class="qp-ctx">
-      <span class="qp-ctx-k">资产</span>
+      <span class="qp-ctx-k">{{ $t('navTitles.asset') }}</span>
       <!-- fixed asset passed by the shell; otherwise selectable -->
       <span v-if="props.assetId" class="qp-ctx-name mono">{{ assetName }}</span>
       <SelectRoot v-else v-model="internalAssetId">
-        <SelectTrigger class="qp-select" aria-label="选择资产">
-          <SelectValue :placeholder="assetId || '选择资产'" />
+        <SelectTrigger class="qp-select" :aria-label="$t('qa.selectAsset')">
+          <SelectValue :placeholder="assetId || $t('qa.selectAsset')" />
         </SelectTrigger>
         <SelectContent class="qp-select-pop" position="popper" :side-offset="4">
           <SelectItem
@@ -156,17 +158,17 @@ function kindOf(m: QaMsg): string {
         v-if="messages.length"
         type="button"
         class="qp-clear"
-        aria-label="清空当前会话"
+        :aria-label="$t('qa.clearAria')"
         @click="clearThread"
-      >清空</button>
+      >{{ $t('qa.clear') }}</button>
     </div>
 
     <!-- ─── thread ───────────────────────────────────────────────────────── -->
     <div ref="listEl" class="qp-thread">
       <div v-if="!messages.length" class="qp-empty">
         <EmptyState
-          label="设备问答"
-          hint="回答依据设备数据；数据过旧时会提示你确认后再继续"
+          :label="$t('qa.deviceQa')"
+          :hint="$t('qa.emptyHint')"
         />
       </div>
 
@@ -227,7 +229,7 @@ function kindOf(m: QaMsg): string {
       <div v-if="busy" class="qp-msg qp-msg-ai">
         <div class="qp-ai qp-ai-thinking">
           <span class="qp-eyebrow">{{ $t('qa.modelAnswer') }}</span>
-          <span class="qp-thinking-text">正在生成回答…</span>
+          <span class="qp-thinking-text">{{ $t('qa.thinking') }}</span>
         </div>
       </div>
     </div>
@@ -239,8 +241,8 @@ function kindOf(m: QaMsg): string {
         class="qp-input"
         rows="2"
         :placeholder="allowStale
-          ? '将使用较旧数据回答，结果可能不准确'
-          : '输入问题，Enter 发送 / Shift+Enter 换行'"
+          ? $t('qa.stalePlaceholder')
+          : $t('qa.inputPlaceholder')"
         :disabled="busy || !assetId"
         @keydown.enter="onEnter"
       />
@@ -248,7 +250,7 @@ function kindOf(m: QaMsg): string {
         type="button"
         class="qp-send"
         :disabled="busy || !input.trim() || !assetId"
-        aria-label="发送问题"
+        :aria-label="$t('qa.sendAria')"
         @click="send()"
       >
         <SendHorizonal :size="15" :stroke-width="1.5" />
@@ -258,9 +260,9 @@ function kindOf(m: QaMsg): string {
     <div class="qp-opts">
       <label class="qp-stale">
         <input v-model="allowStale" type="checkbox" class="qp-check">
-        <span>允许使用较旧数据回答</span>
+        <span>{{ $t('qa.allowStale') }}</span>
       </label>
-      <span v-if="gateRefusal" class="qp-gate-hint">上次问题被门禁拒绝</span>
+      <span v-if="gateRefusal" class="qp-gate-hint">{{ $t('qa.gateHint') }}</span>
     </div>
   </div>
 </template>

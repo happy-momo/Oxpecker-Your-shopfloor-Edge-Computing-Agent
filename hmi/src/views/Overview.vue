@@ -128,7 +128,7 @@ function slopeText(t: Trend, unit: string): string {
   // instead of a bare arrow with no number
   const r = Math.round(t.slope * 10) / 10
   const arrow = r > 0 ? '↗' : r < 0 ? '↘' : '→'
-  return `${arrow} ${Math.abs(t.slope).toFixed(1)}${unit}/窗口`
+  return `${arrow} ${i18n.global.t('common.perWindow', { v: `${Math.abs(t.slope).toFixed(1)}${unit}` })}`
 }
 
 /** rising series on a warn verdict gets the warm tone (visual "↗" cue) */

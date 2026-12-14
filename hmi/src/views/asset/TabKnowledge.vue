@@ -10,8 +10,10 @@
 // (the old page's danger tag carried the same rule). Content is AI-derived →
 // the MEMORY body frame is violet; the ledger and gate panel stay factual.
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { RefreshCw } from '@lucide/vue'
 import { fetchKnowledge, triggerLearn } from '../../api'
+import { apiMsg } from '../../i18n/apiMsg'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
@@ -19,6 +21,8 @@ import MarkdownView from '../../components/MarkdownView.vue'
 import TaskProgress from '../../components/TaskProgress.vue'
 
 const props = defineProps<{ assetId: string }>()
+
+const { t } = useI18n()
 
 // ------------------------------------------------------------------ shapes --
 // Ledger records come from ONE producer spelling (v2, memory_service.py):
@@ -82,10 +86,10 @@ const chapterBody = computed(() =>
 // ---------------------------------------------------------------- ledger --
 /** claim status → (label, tone). active=生效中 / stale=已过时 / superseded=已被取代 */
 function claimStatus(s?: string): { label: string; tone: 'ok' | 'warn' | 'crit' | 'dim' } {
-  if (s === 'active') return { label: '生效中', tone: 'ok' }
-  if (s === 'stale') return { label: '已过时', tone: 'warn' }
-  if (s === 'superseded') return { label: '已被取代', tone: 'crit' }
-  return { label: s || '未知', tone: 'dim' }
+  if (s === 'active') return { label: t('knowledge.statusActive'), tone: 'ok' }
+  if (s === 'stale') return { label: t('knowledge.statusStale'), tone: 'warn' }
+  if (s === 'superseded') return { label: t('knowledge.statusSuperseded'), tone: 'crit' }
+  return { label: s || t('knowledge.statusUnknown'), tone: 'dim' }
 }
 
 const claimText = (c: ClaimRec): string => {
@@ -97,7 +101,7 @@ const claimText = (c: ClaimRec): string => {
       ? c.text.slice(c.heading.length + 1) : c.text
     if (body.trim()) return body
   }
-  return c.heading || '(无正文)'
+  return c.heading || t('knowledge.noBody')
 }
 const claimWhen = (c: ClaimRec): string =>
   (c.created_at || '').slice(0, 19).replace('T', ' ')
@@ -105,10 +109,10 @@ const claimWhen = (c: ClaimRec): string =>
 /** learn gate: the config's gate mode + what it means for this asset */
 const gate = computed(() => {
   const g = data.value?.learn_gate || ''
-  if (g === 'off') return { label: 'OFF — 学习不做数据门禁', tone: 'warn' as const }
-  if (g === 'strict') return { label: 'STRICT — 数据不足时拒绝学习', tone: 'crit' as const }
-  if (g === 'soft') return { label: 'SOFT — 数据不足时降置信学习', tone: 'ok' as const }
-  return { label: g ? `GATE ${g.toUpperCase()}` : '未配置', tone: 'dim' as const }
+  if (g === 'off') return { label: t('knowledge.gateOff'), tone: 'warn' as const }
+  if (g === 'strict') return { label: t('knowledge.gateStrict'), tone: 'crit' as const }
+  if (g === 'soft') return { label: t('knowledge.gateSoft'), tone: 'ok' as const }
+  return { label: g ? `GATE ${g.toUpperCase()}` : t('knowledge.gateUnset'), tone: 'dim' as const }
 })
 
 const conflicts = computed<ConflictRec[]>(() => data.value?.conflicts || [])
@@ -129,7 +133,7 @@ async function load(): Promise<void> {
     if (mySeq !== seq) return
     // failed read ≠ empty knowledge: show the error with a retry, not the
     // "run learning" CTA (which would waste a model call) — carried over
-    loadError.value = e instanceof Error ? e.message : '知识库加载失败'
+    loadError.value = apiMsg(e)
     data.value = null
   } finally {
     if (mySeq === seq) loading.value = false
@@ -157,21 +161,21 @@ watch(() => props.assetId, (v, o) => {
     <!-- ─── left: MEMORY.md chapters ─────────────────────────────────────── -->
     <div class="tk-main">
       <!-- load failure: retry, NOT the learn CTA (a model call can't fix a 500) -->
-      <ObsPanel v-if="loadError" title="知识记录">
-        <EmptyState label="知识库加载失败" :hint="loadError" />
+      <ObsPanel v-if="loadError" :title="$t('knowledge.title')">
+        <EmptyState :label="$t('knowledge.loadFailed')" :hint="loadError" />
         <div class="tk-retry-row">
-          <button type="button" class="tk-btn" @click="load">重试</button>
+          <button type="button" class="tk-btn" @click="load">{{ $t('common.retry') }}</button>
         </div>
       </ObsPanel>
 
       <!-- empty: learn CTA is legitimate here (nothing learned yet) -->
-      <ObsPanel v-else-if="!loading && !(data?.memory_md || '').trim()" title="知识记录">
+      <ObsPanel v-else-if="!loading && !(data?.memory_md || '').trim()" :title="$t('knowledge.title')">
         <EmptyState
-          label="该设备还没有学习知识"
-          hint="运行学习后，模型会从历史快照中沉淀运行洞察、阈值校准与维护动作"
+          :label="$t('knowledge.empty')"
+          :hint="$t('knowledge.emptyHint')"
         />
         <div class="tk-learn-row">
-          <TaskProgress label="运行学习" :run="() => triggerLearn(props.assetId)" @done="onLearnDone" />
+          <TaskProgress :label="$t('knowledge.runLearn')" :run="() => triggerLearn(props.assetId)" @done="onLearnDone" />
         </div>
       </ObsPanel>
 
@@ -185,7 +189,7 @@ watch(() => props.assetId, (v, o) => {
                 type="button"
                 class="tk-reload"
                 :disabled="loading"
-                aria-label="刷新知识库"
+                :aria-label="$t('knowledge.refresh')"
                 @click="load"
               >
                 <RefreshCw :size="13" :stroke-width="1.5" :class="{ 'tk-spin': loading }" />
@@ -207,7 +211,7 @@ watch(() => props.assetId, (v, o) => {
           <!-- AI content (violet frame): the memory markdown itself -->
           <ObsPanel
             class="tk-mem-panel"
-            title="章节正文"
+            :title="$t('knowledge.chapterBody')"
             :meta="`${activeChapter + 1}/${chapters.length}`"
           >
             <template #actions>
@@ -222,7 +226,7 @@ watch(() => props.assetId, (v, o) => {
 
         <!-- learn action under the memory panel -->
         <div class="tk-learn-bar">
-          <TaskProgress label="运行学习" :run="() => triggerLearn(props.assetId)" @done="onLearnDone" />
+          <TaskProgress :label="$t('knowledge.runLearn')" :run="() => triggerLearn(props.assetId)" @done="onLearnDone" />
         </div>
       </template>
     </div>
@@ -230,26 +234,26 @@ watch(() => props.assetId, (v, o) => {
     <!-- ─── right: ledger + gate ─────────────────────────────────────────── -->
     <aside class="tk-side">
       <!-- conflicts ledger — warn tones, honest 已被取代 marks -->
-      <ObsPanel title="冲突账本" :meta="conflicts.length ? `${conflicts.length} 条` : undefined">
+      <ObsPanel :title="$t('knowledge.conflicts')" :meta="conflicts.length ? $t('asset.rowsCount', { n: conflicts.length }) : undefined">
         <div v-if="conflicts.length">
           <div v-for="(c, i) in conflicts" :key="`${c.id || ''}-${i}`" class="tk-conflict">
             <div class="tk-conflict-head">
-              <span class="tk-tag tk-tag-superseded">已被取代</span>
+              <span class="tk-tag tk-tag-superseded">{{ $t('knowledge.superseded') }}</span>
               <span class="tk-conflict-when mono">
                 {{ (c.created_at || '').slice(0, 19).replace('T', ' ') }}</span>
             </div>
             <p v-if="c.new && c.old" class="tk-conflict-text">
-              旧: {{ c.old }} → 新: {{ c.new }}</p>
+              {{ $t('knowledge.oldNew', { old: c.old, new: c.new }) }}</p>
             <p v-else-if="c.new" class="tk-conflict-text">{{ c.new }}</p>
-            <p v-else-if="c.old" class="tk-conflict-old">旧: {{ c.old }}</p>
-            <p v-else class="tk-conflict-text">该声明与当前数据冲突</p>
+            <p v-else-if="c.old" class="tk-conflict-old">{{ $t('knowledge.oldOnly', { old: c.old }) }}</p>
+            <p v-else class="tk-conflict-text">{{ $t('knowledge.conflictFallback') }}</p>
           </div>
         </div>
-        <EmptyState v-else label="无冲突记录" hint="学习过程未发现互相矛盾的声明" />
+        <EmptyState v-else :label="$t('knowledge.noConflicts')" :hint="$t('knowledge.noConflictsHint')" />
       </ObsPanel>
 
       <!-- claims ledger -->
-      <ObsPanel title="知识声明" :meta="claims.length ? `${claims.length} 条` : undefined">
+      <ObsPanel :title="$t('knowledge.claims')" :meta="claims.length ? $t('asset.rowsCount', { n: claims.length }) : undefined">
         <div v-if="claims.length" class="tk-claims">
           <div v-for="(c, i) in claims" :key="`${c.id || ''}-${i}`" class="tk-claim">
             <div class="tk-claim-head">
@@ -261,20 +265,20 @@ watch(() => props.assetId, (v, o) => {
                   'tk-tag-superseded': claimStatus(c.status).tone === 'crit',
                 }"
               >{{ claimStatus(c.status).label }}</span>
-              <span v-if="c.source_window" class="tk-claim-title">{{ c.source_window === 'feedback' ? '来自反馈' : '来自学习' }}</span>
+              <span v-if="c.source_window" class="tk-claim-title">{{ c.source_window === 'feedback' ? $t('knowledge.fromFeedback') : $t('knowledge.fromLearn') }}</span>
               <span v-else-if="c.heading" class="tk-claim-title">{{ c.heading }}</span>
             </div>
             <p class="tk-claim-text">{{ claimText(c) }}</p>
             <p v-if="claimWhen(c)" class="tk-claim-when mono">{{ claimWhen(c) }}</p>
           </div>
         </div>
-        <EmptyState v-else label="暂无声明记录" hint="运行学习后会按章节登记声明" />
+        <EmptyState v-else :label="$t('knowledge.noClaims')" :hint="$t('knowledge.noClaimsHint')" />
       </ObsPanel>
 
       <!-- learn gate status -->
-      <ObsPanel title="学习门禁">
+      <ObsPanel :title="$t('knowledge.gateTitle')">
         <p class="tk-gate" :class="{ 'tk-gate-dim': gate.tone === 'dim' }">{{ gate.label }}</p>
-        <p class="tk-gate-note">门禁决定学习是否采信当前快照：数据不足时 SOFT 降置信、STRICT 拒绝。</p>
+        <p class="tk-gate-note">{{ $t('knowledge.gateNote') }}</p>
       </ObsPanel>
     </aside>
   </div>

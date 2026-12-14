@@ -10,8 +10,10 @@
 // and the action row stay cyan (facts + actions). Asset switch mid-flight is
 // guarded by a request sequence so A's slower response never paints B's view.
 import { onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Download, FileText, RefreshCw } from '@lucide/vue'
 import { downloadReport, fetchReport, fetchReports, triggerReport } from '../../api'
+import { apiMsg } from '../../i18n/apiMsg'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
@@ -20,6 +22,8 @@ import MarkdownView from '../../components/MarkdownView.vue'
 import TaskProgress from '../../components/TaskProgress.vue'
 
 const props = defineProps<{ assetId: string }>()
+
+const { t } = useI18n()
 
 // --------------------------------------------------------------- data state --
 interface ReportListRow {
@@ -73,7 +77,7 @@ async function loadList(): Promise<void> {
     if (mySeq !== seq) return
     // failed READ ≠ "no reports": showing 暂无报告 here invites the engineer
     // to regenerate instead of retrying (carried over from the old Reports.vue)
-    listError.value = e instanceof Error ? e.message : '报告列表加载失败'
+    listError.value = apiMsg(e)
     list.value = []
     current.value = null
   } finally {
@@ -92,7 +96,7 @@ async function open(date: string): Promise<void> {
     current.value = doc
   } catch (e) {
     if (mySeq !== seq) return
-    toast(e instanceof Error ? `报告详情加载失败：${e.message}` : '报告详情加载失败', 'crit')
+    toast(e instanceof Error ? t('reports.detailFailed', { msg: apiMsg(e) }) : t('reports.detailFailedPlain'), 'crit')
     current.value = null
   } finally {
     if (mySeq === seq) loadingDetail.value = false
@@ -107,9 +111,9 @@ async function download(kind: 'md' | 'json' | 'html'): Promise<void> {
   downloading.value = kind
   try {
     await downloadReport(props.assetId, selectedDate.value, kind)
-    toast(`已开始下载 ${selectedDate.value}.${kind}`)
+    toast(t('reports.downloadStarted', { file: `${selectedDate.value}.${kind}` }))
   } catch (e) {
-    toast(e instanceof Error ? `下载失败：${e.message}` : '下载失败', 'crit')
+    toast(e instanceof Error ? t('reports.downloadFailed', { msg: apiMsg(e) }) : t('reports.downloadFailedPlain'), 'crit')
   } finally {
     downloading.value = null
   }
@@ -139,12 +143,12 @@ watch(() => props.assetId, (v, o) => {
     <!-- ─── left: date list ──────────────────────────────────────────────── -->
     <aside class="tr-list">
       <div class="tr-list-head">
-        <span class="eyebrow">归档报告</span>
+        <span class="eyebrow">{{ $t('reports.archive') }}</span>
         <button
           type="button"
           class="tr-reload"
           :disabled="loadingList"
-          aria-label="刷新报告列表"
+          :aria-label="$t('reports.refresh')"
           @click="loadList"
         >
           <RefreshCw :size="13" :stroke-width="1.5" :class="{ 'tr-spin': loadingList }" />
@@ -153,13 +157,13 @@ watch(() => props.assetId, (v, o) => {
 
       <div v-if="listError" class="tr-list-err">
         <p class="tr-err-msg">{{ listError }}</p>
-        <button type="button" class="tr-retry" @click="loadList">重试</button>
+        <button type="button" class="tr-retry" @click="loadList">{{ $t('common.retry') }}</button>
       </div>
 
       <EmptyState
         v-else-if="!loadingList && !list.length"
-        label="暂无归档报告"
-        hint="点击「生成报告」或等待每日调度"
+        :label="$t('reports.empty')"
+        :hint="$t('reports.emptyHint')"
       />
 
       <div v-else class="tr-items">
@@ -174,7 +178,7 @@ watch(() => props.assetId, (v, o) => {
           <span class="tr-dot" :class="r.degraded ? 'tr-dot-warn' : 'tr-dot-ok'" aria-hidden="true" />
           <span class="tr-item-body">
             <span class="tr-date mono">{{ r.date }}</span>
-            <span class="tr-prov">{{ displayName(r) }}{{ r.degraded ? ' · 已降级' : '' }}</span>
+            <span class="tr-prov">{{ displayName(r) }}{{ r.degraded ? $t('reports.degradedSuffix') : '' }}</span>
           </span>
         </button>
       </div>
@@ -189,7 +193,7 @@ watch(() => props.assetId, (v, o) => {
            after a report already existed). Downloads stay disabled without a
            selected day; generation is always reachable. -->
       <div v-if="!listError" class="tr-actions">
-        <TaskProgress label="生成报告" :run="() => triggerReport(props.assetId)" @done="onReportDone" />
+        <TaskProgress :label="$t('reports.generate')" :run="() => triggerReport(props.assetId)" @done="onReportDone" />
         <div class="tr-dl">
           <button
             type="button"
@@ -198,7 +202,7 @@ watch(() => props.assetId, (v, o) => {
             @click="download('md')"
           >
             <Download :size="13" :stroke-width="1.5" />
-            <span>{{ downloading === 'md' ? '下载中…' : '下载 .md' }}</span>
+            <span>{{ downloading === 'md' ? $t('reports.downloading') : $t('reports.downloadMd') }}</span>
           </button>
           <button
             type="button"
@@ -207,7 +211,7 @@ watch(() => props.assetId, (v, o) => {
             @click="download('json')"
           >
             <Download :size="13" :stroke-width="1.5" />
-            <span>{{ downloading === 'json' ? '下载中…' : '下载 .json' }}</span>
+            <span>{{ downloading === 'json' ? $t('reports.downloading') : $t('reports.downloadJson') }}</span>
           </button>
           <button
             type="button"
@@ -216,15 +220,15 @@ watch(() => props.assetId, (v, o) => {
             @click="download('html')"
           >
             <Download :size="13" :stroke-width="1.5" />
-            <span>{{ downloading === 'html' ? '下载中…' : '下载 .html' }}</span>
+            <span>{{ downloading === 'html' ? $t('reports.downloading') : $t('reports.downloadHtml') }}</span>
           </button>
         </div>
       </div>
 
       <EmptyState
         v-if="!current && !loadingDetail && !listError"
-        label="未选择报告"
-        hint="左侧选择日期，或点击上方「生成报告」"
+        :label="$t('reports.noneSelected')"
+        :hint="$t('reports.noneSelectedHint')"
       />
 
       <template v-else-if="current">
@@ -232,7 +236,7 @@ watch(() => props.assetId, (v, o) => {
         <ScopeBadge :meta="current.meta" />
 
         <!-- AI content (violet frame): the report markdown itself -->
-        <ObsPanel title="报告内容" :meta="current.date || selectedDate">
+        <ObsPanel :title="$t('reports.body')" :meta="current.date || selectedDate">
           <template #actions>
             <span class="tr-ai-marker">AI</span>
           </template>
@@ -242,8 +246,8 @@ watch(() => props.assetId, (v, o) => {
           </div>
           <EmptyState
             v-else
-            label="该日无报告正文"
-            hint="归档存在但正文缺失 — 可重新生成"
+            :label="$t('reports.noBody')"
+            :hint="$t('reports.noBodyHint')"
           >
             <template #icon><FileText :size="18" :stroke-width="1.5" /></template>
           </EmptyState>

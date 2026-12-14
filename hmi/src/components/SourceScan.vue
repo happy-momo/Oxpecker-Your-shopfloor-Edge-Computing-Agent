@@ -11,12 +11,16 @@
 // Nothing is saved here — the parent form + existing PUT/POST endpoints own
 // persistence. Closing the panel drops all scan state (no half-saved state).
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { LoaderCircle, Radar, Sparkles, Check } from '@lucide/vue'
 import {
   fetchScanResult, scanConnector, suggestMetricMappings,
   type DiscoveredPoint, type MappingSuggestion, type ScanInput, type ScanResult,
 } from '../api'
 import { connectSSE } from '../api/http'
+import { apiMsg } from '../i18n/apiMsg'
+
+const { t } = useI18n()
 
 // a confirmed mapping row: one discovered point + operator-set identity
 export interface ConfirmedMapping {
@@ -216,8 +220,8 @@ function bulkPrefill(): void {
     }
   }
   rowDraft.value = drafts
-  if (!touched) bulkMsg.value = '选中行均已有 metric 键，未修改'
-  else bulkMsg.value = `已为 ${touched} 行预填 metric 键与描述`
+  if (!touched) bulkMsg.value = t('scan.bulkNone')
+  else bulkMsg.value = t('scan.bulkDone', { n: touched })
   window.clearTimeout(bulkTimer)
   bulkTimer = window.setTimeout(() => { bulkMsg.value = '' }, 4000)
 }
@@ -272,7 +276,7 @@ async function startScan(): Promise<void> {
   phase.value = 'scanning'
   watchdog = window.setTimeout(() => {
     if (phase.value === 'scanning') {
-      scanError.value = '扫描超时（120 秒未见结果）'
+      scanError.value = t('scan.timeout')
       phase.value = 'failed'
       closeAll()
     }
@@ -287,13 +291,13 @@ async function startScan(): Promise<void> {
       if (payload.phase === 'done') {
         finishScan()
       } else if (payload.phase === 'failed') {
-        scanError.value = payload.error || '扫描失败'
+        scanError.value = payload.error || t('scan.failed')
         phase.value = 'failed'
         closeAll()
       }
     }, () => { /* SSE health bump — the watchdog is the honest bound */ })
   } catch (e) {
-    scanError.value = e instanceof Error ? e.message : String(e)
+    scanError.value = apiMsg(e)
     phase.value = 'failed'
     closeAll()
   }
@@ -305,7 +309,7 @@ async function finishScan(): Promise<void> {
     result.value = await fetchScanResult(token.value)
     phase.value = 'done'
   } catch (e) {
-    scanError.value = e instanceof Error ? e.message : String(e)
+    scanError.value = apiMsg(e)
     phase.value = 'failed'
   }
 }
@@ -322,7 +326,7 @@ async function requestSuggestions(): Promise<void> {
     } else {
       suggestions.value = set.suggestions
       if (set.dropped > 0) {
-        suggestError.value = `已丢弃 ${set.dropped} 条无效建议（引用了不存在的点位）`
+        suggestError.value = t('scan.dropped', { n: set.dropped })
       }
       // pre-select confident suggestions for the operator to review; drafts
       // reset so AI-provided key/unit/description land in the row inputs
@@ -335,7 +339,7 @@ async function requestSuggestions(): Promise<void> {
       for (const ref of next) prefillRow(ref)
     }
   } catch (e) {
-    suggestError.value = e instanceof Error ? e.message : String(e)
+    suggestError.value = apiMsg(e)
   } finally {
     suggesting.value = false
   }
@@ -347,11 +351,11 @@ defineExpose({ resetScan })
 </script>
 
 <template>
-  <section v-if="supported" class="scan" aria-label="点位扫描">
+  <section v-if="supported" class="scan" :aria-label="$t('scan.title')">
     <header class="scan-head">
       <Radar :size="14" :stroke-width="1.5" aria-hidden="true" />
-      <span class="scan-title">点位扫描</span>
-      <span class="scan-hint">自动发现设备点位，AI 推荐映射后人工确认</span>
+      <span class="scan-title">{{ $t('scan.title') }}</span>
+      <span class="scan-hint">{{ $t('scan.hint') }}</span>
     </header>
 
     <!-- phase 1: scan trigger -->
@@ -359,12 +363,12 @@ defineExpose({ resetScan })
       <button type="button" class="btn" :disabled="phase === 'scanning'" @click="startScan">
         <LoaderCircle v-if="phase === 'scanning'" :size="13" :stroke-width="1.5"
           class="spin" aria-hidden="true" />
-        <span>{{ phase === 'scanning' ? '扫描中…' : '开始扫描' }}</span>
+        <span>{{ phase === 'scanning' ? $t('scan.scanning') : $t('scan.start') }}</span>
       </button>
-      <span v-if="phase === 'scanning'" class="scan-status mono">正在连接设备并读取点位…</span>
+      <span v-if="phase === 'scanning'" class="scan-status mono">{{ $t('scan.connecting') }}</span>
       <span v-else-if="scanError" class="scan-err">{{ scanError }}</span>
       <span v-else-if="result" class="scan-status mono">
-        发现 {{ result.found_n }} 个点位
+        {{ $t('scan.found', { n: result.found_n }) }}
       </span>
     </div>
 
@@ -373,11 +377,11 @@ defineExpose({ resetScan })
       <!-- filter + bulk toolbar -->
       <div class="scan-toolbar">
         <input v-model="query" class="input filter" type="text"
-          placeholder="过滤：路径 / 标识 / 类型（多词 AND，如 temp motor）" maxlength="80">
+          :placeholder="$t('scan.filterPh')" maxlength="80">
         <span class="mono filter-count">{{ filterCount }} / {{ points.length }}</span>
-        <button type="button" class="btn btn-sm" :disabled="filterCount === 0" @click="selectAllFiltered">全选当前过滤结果</button>
-        <button type="button" class="btn btn-sm" :disabled="selectedCount === 0" @click="clearSelection">清除选择</button>
-        <button type="button" class="btn btn-sm" :disabled="selectedCount === 0" @click="bulkPrefill">预填 metric 键</button>
+        <button type="button" class="btn btn-sm" :disabled="filterCount === 0" @click="selectAllFiltered">{{ $t('scan.selectAll') }}</button>
+        <button type="button" class="btn btn-sm" :disabled="selectedCount === 0" @click="clearSelection">{{ $t('scan.clearSelection') }}</button>
+        <button type="button" class="btn btn-sm" :disabled="selectedCount === 0" @click="bulkPrefill">{{ $t('scan.prefill') }}</button>
         <span v-if="bulkMsg" class="bulk-msg">{{ bulkMsg }}</span>
       </div>
 
@@ -386,31 +390,31 @@ defineExpose({ resetScan })
           v-model="intent"
           class="input intent"
           type="text"
-          placeholder="一句话描述设备（例如：这是 2 号窑炉的主电机）"
+          :placeholder="$t('scan.intentPh')"
           maxlength="120"
         >
         <button type="button" class="btn" :disabled="suggesting || !intent.trim()" @click="requestSuggestions">
           <Sparkles :size="13" :stroke-width="1.5" aria-hidden="true" />
-          <span>{{ suggesting ? '推荐中…' : 'AI 推荐映射' }}</span>
+          <span>{{ suggesting ? $t('scan.suggesting') : $t('scan.suggest') }}</span>
         </button>
       </div>
       <p v-if="suggestError" class="scan-err">{{ suggestError }}</p>
 
-      <div class="scan-table" role="region" aria-label="发现的点位">
+      <div class="scan-table" role="region" :aria-label="$t('scan.tableAria')">
         <table class="tbl">
           <thead>
             <tr>
               <th class="col-check">
                 <input type="checkbox" :checked="allVisibleSelected"
                   :indeterminate="(allVisibleSelected ? undefined : (someVisibleSelected ? true : undefined))"
-                  title="全选/取消本页" @change="bulkToggleVisible">
+                  :title="$t('scan.togglePage')" @change="bulkToggleVisible">
               </th>
-              <th>路径 / 标识</th>
-              <th class="col-type">类型</th>
-              <th class="col-value">当前值</th>
-              <th>metric 键</th>
-              <th class="col-unit">单位</th>
-              <th>描述</th>
+              <th>{{ $t('scan.colPath') }}</th>
+              <th class="col-type">{{ $t('scan.colType') }}</th>
+              <th class="col-value">{{ $t('scan.colValue') }}</th>
+              <th>{{ $t('scan.colKey') }}</th>
+              <th class="col-unit">{{ $t('scan.colUnit') }}</th>
+              <th>{{ $t('scan.colDesc') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -434,11 +438,11 @@ defineExpose({ resetScan })
               </td>
               <td class="col-unit">
                 <input v-model="draftFor(point).unit" class="input" type="text"
-                  placeholder="单位" maxlength="32">
+                  :placeholder="$t('scan.unitPh')" maxlength="32">
               </td>
               <td>
                 <input v-model="draftFor(point).description" class="input" type="text"
-                  placeholder="描述" maxlength="80">
+                  :placeholder="$t('scan.descPh')" maxlength="80">
               </td>
             </tr>
           </tbody>
@@ -447,13 +451,13 @@ defineExpose({ resetScan })
 
       <footer class="scan-foot">
         <div class="pager" v-if="pageCount > 1">
-          <button type="button" class="btn btn-sm" :disabled="page === 0" @click="page--">上一页</button>
+          <button type="button" class="btn btn-sm" :disabled="page === 0" @click="page--">{{ $t('asset.prevPage') }}</button>
           <span class="mono page-ind">{{ page + 1 }} / {{ pageCount }}</span>
-          <button type="button" class="btn btn-sm" :disabled="page >= pageCount - 1" @click="page++">下一页</button>
+          <button type="button" class="btn btn-sm" :disabled="page >= pageCount - 1" @click="page++">{{ $t('asset.nextPage') }}</button>
         </div>
         <button type="button" class="btn btn-apply" :disabled="selectedCount === 0" @click="apply">
           <Check :size="13" :stroke-width="1.5" aria-hidden="true" />
-          <span>应用选中 {{ selectedCount }} 项到指标表单</span>
+          <span>{{ $t('scan.apply', { n: selectedCount }) }}</span>
         </button>
       </footer>
     </template>

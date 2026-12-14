@@ -5,6 +5,8 @@
 // optional machine code; see i18n/apiMsg.ts for localization). The auth
 // token (optional shared PIN) is attached automatically from sessionStorage.
 
+import { i18n } from '../i18n'
+
 // The SPA is served from "/" (FastAPI FileResponse at root) and assets under
 // /dist, but the API and SSE always live at the absolute paths "/api/*" and
 // "/stream/*" — independent of the Vite base. So the request BASE is empty in
@@ -134,7 +136,7 @@ export async function downloadJsonFile<T>(url: string, filename: string): Promis
   try {
     data = JSON.parse(await res.text()) as T
   } catch {
-    throw new ApiError('备份文件格式无效，未执行后续操作')
+    throw new ApiError(i18n.global.t('common.invalidBackup'))
   }
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
   const a = document.createElement('a')

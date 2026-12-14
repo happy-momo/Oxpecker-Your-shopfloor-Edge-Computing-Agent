@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   createAssetConfiguration, deleteAssetConfiguration, deleteConnectorCredentials, downloadAssetBackup,
   fetchConfiguration, putConnectorCredentials, testConnector,
@@ -8,8 +9,11 @@ import {
   type ConnectorTestResult,
 } from '../api'
 import { toast } from '../stores/toast'
+import { apiMsg } from '../i18n/apiMsg'
 import ObsPanel from './ObsPanel.vue'
 import SourceScan, { type ConfirmedMapping } from './SourceScan.vue'
+
+const { t } = useI18n()
 
 interface MetricForm {
   key: string
@@ -60,6 +64,10 @@ interface EditorForm {
 const view = ref<ConfigurationView | null>(null)
 const loading = ref(false)
 const loadError = ref('')
+// 403 http_pin_required_configuration is a designed lock (no PIN → no device
+// configuration), not an empty workspace — render an explicit locked notice
+// instead of the misleading "no assets" empty state.
+const configLocked = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const editorOpen = ref(false)
@@ -118,8 +126,7 @@ const cadenceHint = computed<{ text: string; tone: 'ok' | 'warn' | 'dim' } | nul
     const runCoverage = Math.min(1, freq / poll)
     const actual = Math.max(1, Math.round(window / poll))
     return {
-      text: `存档轮询 ${poll}s 慢于采样间隔 ${freq}s：当前运行每窗口实得约 ${actual}/${expected} 个样本` +
-          `（覆盖率 ${Math.round(runCoverage * 100)}%）。保存时轮询周期将重置为采样间隔，恢复至 100%。`,
+      text: t('cm.hintMismatch', { poll, freq, actual, expected, coverage: Math.round(runCoverage * 100) }),
       tone: 'warn',
     }
   }
@@ -127,8 +134,7 @@ const cadenceHint = computed<{ text: string; tone: 'ok' | 'warn' | 'dim' } | nul
   // ② 窗口间隙：trend（最小二乘）需要 ≥ 3 样本
   if (expected < 3) {
     return {
-      text: `窗口 ${window}s ÷ 采样间隔 ${sampleFreq}s ≈ ${expected} 个样本——不足 3 个，趋势（trend）将无法计算。` +
-          ' 建议窗口 ≥ 3 × 采样间隔。',
+      text: t('cm.hintFewSamples', { window, freq: sampleFreq, expected }),
       tone: 'warn',
     }
   }
@@ -137,9 +143,9 @@ const cadenceHint = computed<{ text: string; tone: 'ok' | 'warn' | 'dim' } | nul
   // 节奏由服务端/设备侧决定，前端无从预估
   if (form.connector === 'opcua' || form.connector === 'modbus'
     || form.connector === 'simulator') {
-    return { text: `保存后每窗口期望 ${expected} 个样本，预期覆盖率 100%。`, tone: 'ok' }
+    return { text: t('cm.hintOk', { expected }), tone: 'ok' }
   }
-  return { text: `每窗口期望 ${expected} 个样本（实际采集节奏由服务端/设备侧决定，以运行后覆盖率为准）。`, tone: 'dim' }
+  return { text: t('cm.hintDim', { expected }), tone: 'dim' }
 })
 
 // ---- metrics editor: collapsible cards + paging (a scan can apply dozens) ----
@@ -190,10 +196,15 @@ const testPassed = computed(() => testResult.value?.ok === true)
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
+  configLocked.value = false
   try {
     view.value = await fetchConfiguration()
   } catch (error) {
-    loadError.value = error instanceof Error ? error.message : '配置读取失败'
+    if ((error as { code?: string })?.code === 'http_pin_required_configuration') {
+      configLocked.value = true
+    } else {
+      loadError.value = apiMsg(error)
+    }
   } finally {
     loading.value = false
   }
@@ -274,7 +285,7 @@ function numericOrNull(value: string): number | null {
   const text = value.trim()
   if (!text) return null
   const number = Number(text)
-  if (!Number.isFinite(number)) throw new Error(`无效的数字：${text}`)
+  if (!Number.isFinite(number)) throw new Error(t('cm.errNumber', { text }))
   return number
 }
 
@@ -383,10 +394,10 @@ function parseFieldMap(): Record<string, string> {
     const text = line.trim()
     if (!text) continue
     const index = text.indexOf('=')
-    if (index < 1 || index === text.length - 1) throw new Error('字段映射格式应为：指标键=来源字段，每行一项')
+    if (index < 1 || index === text.length - 1) throw new Error(t('cm.errFieldMapFormat'))
     const target = text.slice(0, index).trim()
     const source = text.slice(index + 1).trim()
-    if (result[target]) throw new Error(`指标映射重复：${target}`)
+    if (result[target]) throw new Error(t('cm.errFieldMapDup', { key: target }))
     result[target] = source
   }
   return result
@@ -399,22 +410,22 @@ function parseModbusRegisterMap(): Record<string, Record<string, unknown>> {
     if (!text) continue
     const index = text.indexOf('=')
     if (index < 1 || index === text.length - 1) {
-      throw new Error('Modbus 映射格式应为：指标键=功能区,地址,类型[,缩放,偏移,字序]')
+      throw new Error(t('cm.errModbusFormat'))
     }
     const metric = text.slice(0, index).trim()
     const fields = text.slice(index + 1).split(',').map((field) => field.trim())
-    if (result[metric]) throw new Error(`Modbus 指标映射重复：${metric}`)
+    if (result[metric]) throw new Error(t('cm.errModbusDup', { key: metric }))
     if (!metric || fields.length < 3 || fields.length > 6 || fields.slice(0, 3).some((field) => !field)) {
-      throw new Error('Modbus 映射格式应为：指标键=功能区,地址,类型[,缩放,偏移,字序]')
+      throw new Error(t('cm.errModbusFormat'))
     }
     const address = Number(fields[1])
     const scale = fields[3] ? Number(fields[3]) : 1
     const offset = fields[4] ? Number(fields[4]) : 0
     if (!Number.isInteger(address) || address < 0 || address > 65535) {
-      throw new Error(`Modbus 地址无效：${metric}`)
+      throw new Error(t('cm.errModbusAddress', { key: metric }))
     }
     if (!Number.isFinite(scale) || !Number.isFinite(offset)) {
-      throw new Error(`Modbus 缩放或偏移无效：${metric}`)
+      throw new Error(t('cm.errModbusScale', { key: metric }))
     }
     result[metric] = {
       area: fields[0],
@@ -431,10 +442,10 @@ function parseModbusRegisterMap(): Record<string, Record<string, unknown>> {
 function buildConfig(): AssetConfigurationInput {
   const sampleFreq = Number(form.sample_freq_s)
   const window = Number(form.window_s)
-  if (!Number.isFinite(sampleFreq) || sampleFreq <= 0) throw new Error('采样间隔必须大于 0')
-  if (!Number.isInteger(window) || window < 1) throw new Error('分析窗口必须是正整数')
+  if (!Number.isFinite(sampleFreq) || sampleFreq <= 0) throw new Error(t('cm.errSampleFreq'))
+  if (!Number.isInteger(window) || window < 1) throw new Error(t('cm.errWindow'))
   if (!metrics.value.length || metrics.value.some((metric) => !metric.key.trim())) {
-    throw new Error('至少添加一个指标，并填写所有指标键')
+    throw new Error(t('cm.errMetrics'))
   }
   const params: Record<string, unknown> = {}
   if (form.connector === 'simulator') {
@@ -446,7 +457,7 @@ function buildConfig(): AssetConfigurationInput {
   ) {
     const timeout = Number(form.timeout_s)
     if (!Number.isFinite(timeout) || timeout < 1 || timeout > 30) {
-      throw new Error('连接超时须在 1 到 30 秒之间')
+      throw new Error(t('cm.errTimeout'))
     }
     params.timeout_s = timeout
     if (form.connector === 'rest') {
@@ -454,7 +465,7 @@ function buildConfig(): AssetConfigurationInput {
       params.end_param = form.end_param.trim()
     } else if (form.connector === 'mqtt') {
       const qos = integerField(form.qos, 'QoS', 0)
-      if (qos > 2) throw new Error('MQTT QoS 必须是 0、1 或 2')
+      if (qos > 2) throw new Error(t('cm.errQos'))
       params.qos = qos
     } else if (form.connector === 'opcua') {
       params.security_mode = form.opcua_security_mode
@@ -466,10 +477,10 @@ function buildConfig(): AssetConfigurationInput {
       const missing = [...metricKeys].filter((k) => !nodeMap[k])
       const extra = Object.keys(nodeMap).filter((k) => !metricKeys.has(k))
       if (missing.length) {
-        throw new Error(`以下指标没有节点映射，请在“节点映射”中补一行 key=NodeId：${missing.join('、')}`)
+        throw new Error(t('cm.errNodeMissing', { keys: missing.join(t('common.listSep')) }))
       }
       if (extra.length) {
-        throw new Error(`节点映射中这些键不在指标列表里（请改键名或移除对应行）：${extra.join('、')}`)
+        throw new Error(t('cm.errNodeExtra', { keys: extra.join(t('common.listSep')) }))
       }
       if (form.opcua_security_mode !== 'none') {
         params.client_certificate = form.opcua_client_certificate.trim()
@@ -478,7 +489,7 @@ function buildConfig(): AssetConfigurationInput {
       }
     } else {
       const unitId = integerField(form.modbus_unit_id, 'Unit ID', 0)
-      if (unitId > 255) throw new Error('Modbus Unit ID 须在 0 到 255 之间')
+      if (unitId > 255) throw new Error(t('cm.errUnitId'))
       params.unit_id = unitId
       params.register_map = parseModbusRegisterMap()
     }
@@ -506,8 +517,8 @@ function buildConfig(): AssetConfigurationInput {
       warn_max: numericOrNull(metric.warn_max),
       crit_min: numericOrNull(metric.crit_min),
       crit_max: numericOrNull(metric.crit_max),
-      persist: integerField(metric.persist, '持续样本数', 1),
-      min_samples: integerField(metric.min_samples, '最少样本数', 0),
+      persist: integerField(metric.persist, t('cm.persist'), 1),
+      min_samples: integerField(metric.min_samples, t('cm.minSamples'), 0),
     })),
     source: {
       kind: form.connector,
@@ -526,7 +537,7 @@ function buildConfig(): AssetConfigurationInput {
 function integerField(value: string, label: string, minimum: number): number {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < minimum) {
-    throw new Error(`${label}必须是大于或等于 ${minimum} 的整数`)
+    throw new Error(t('cm.errIntMin', { field: label, min: minimum }))
   }
   return parsed
 }
@@ -549,7 +560,7 @@ watch(() => form.connector, (connector, previous) => {
     const pending = pendingCredentialId.value
     pendingCredentialId.value = ''
     deleteUnusedCredential(pending).catch((error: unknown) => {
-      toast(error instanceof Error ? `未使用凭据清理失败：${error.message}` : '未使用凭据清理失败', 'warn')
+      toast(error instanceof Error ? t('cm.credCleanupFailed', { msg: apiMsg(error) }) : t('cm.credCleanupFailedPlain'), 'warn')
     })
   }
 })
@@ -587,7 +598,7 @@ async function saveNewCredential(): Promise<void> {
     const username = form.mqtt_username.trim()
     const password = form.mqtt_password
     if (Boolean(username) !== Boolean(password)) {
-      throw new Error('MQTT 用户名和密码必须同时填写')
+      throw new Error(t('cm.errMqttPair'))
     }
     if (username && password) credentialPayload = { username, password }
   }
@@ -596,10 +607,10 @@ async function saveNewCredential(): Promise<void> {
     const password = form.mqtt_password
     const privateKeyPassword = form.opcua_private_key_password
     if (form.credential_id && (username || password || privateKeyPassword)) {
-      throw new Error('请先移除已保存凭据，再填写完整的新凭据')
+      throw new Error(t('cm.errCredRemoveFirst'))
     }
     if (Boolean(username) !== Boolean(password)) {
-      throw new Error('OPC UA 用户名和密码必须同时填写')
+      throw new Error(t('cm.errOpcuaPair'))
     }
     if (username && password) {
       credentialPayload = privateKeyPassword
@@ -611,7 +622,7 @@ async function saveNewCredential(): Promise<void> {
   }
   if (!credentialPayload) return
   if (!credentialStoreReady.value) {
-    throw new Error('凭据加密未启用，请先由管理员配置 OXPECKER_CREDENTIAL_KEY')
+    throw new Error(t('cm.errVaultMissing'))
   }
   if (!pendingCredentialId.value) {
     pendingCredentialId.value = `ea-${crypto.randomUUID().replace(/-/g, '')}`
@@ -633,15 +644,15 @@ async function runTest(): Promise<void> {
     testResult.value = await testConnector(config)
     if (testResult.value.ok) {
       const liveTests: Partial<Record<EditorForm['connector'], string>> = {
-        mqtt: 'MQTT 实时消息测试通过',
-        opcua: 'OPC UA 实时读取测试通过',
-        modbus: 'Modbus 实时读取测试通过',
+        mqtt: t('cm.testPassMqtt'),
+        opcua: t('cm.testPassOpcua'),
+        modbus: t('cm.testPassModbus'),
       }
-      toast(liveTests[form.connector] || '连续采集测试通过')
+      toast(liveTests[form.connector] || t('cm.testPassGeneric'))
     }
-    else toast('测试完成，存在需要处理的问题', 'warn')
+    else toast(t('cm.testIssues'), 'warn')
   } catch (error) {
-    formError.value = error instanceof Error ? error.message : '连接测试失败'
+    formError.value = error instanceof Error ? error.message : t('cm.testFailedPlain')
   } finally {
     testing.value = false
   }
@@ -653,7 +664,7 @@ async function save(): Promise<void> {
   try {
     const config = await buildRequestConfig()
     if (config.enabled && !testPassed.value) {
-      throw new Error('启用设备前请先完成并通过连续采集测试')
+      throw new Error(t('cm.enableNeedsTest'))
     }
     const result = editingId.value
       ? await updateAssetConfiguration(editingId.value, config)
@@ -661,10 +672,10 @@ async function save(): Promise<void> {
     editorOpen.value = false
     restoreModalFocus()
     if (result.warnings.length) toast(result.warnings.join('；'), 'warn')
-    else toast(editingId.value ? '设备配置已更新' : '设备已添加')
+    else toast(editingId.value ? t('cm.savedUpdate') : t('cm.savedCreate'))
     await load()
   } catch (error) {
-    formError.value = error instanceof Error ? error.message : '保存失败'
+    formError.value = error instanceof Error ? error.message : t('cm.saveFailed')
   } finally {
     saving.value = false
   }
@@ -708,7 +719,7 @@ function applyScanMappings(mappings: ConfirmedMapping[]): void {
   if (form.connector === 'modbus') {
     form.modbus_register_map = modbusLines.join('\n')
   }
-  toast(`已应用 ${mappings.length} 个点位映射，请补全阈值后测试连接`)
+  toast(t('cm.appliedMappings', { n: mappings.length }))
 }
 
 async function discardEditor(): Promise<void> {
@@ -717,7 +728,7 @@ async function discardEditor(): Promise<void> {
     try {
       await deleteUnusedCredential(pendingCredentialId.value)
     } catch (error) {
-      toast(error instanceof Error ? `未使用凭据清理失败：${error.message}` : '未使用凭据清理失败', 'warn')
+      toast(error instanceof Error ? t('cm.credCleanupFailed', { msg: apiMsg(error) }) : t('cm.credCleanupFailedPlain'), 'warn')
     }
   }
   editorOpen.value = false
@@ -734,7 +745,7 @@ async function clearCredential(): Promise<void> {
     try {
       await deleteUnusedCredential(pendingCredentialId.value)
     } catch (error) {
-      formError.value = error instanceof Error ? error.message : '未使用凭据清理失败'
+      formError.value = error instanceof Error ? error.message : t('cm.credCleanupFailedPlain')
       return
     }
     pendingCredentialId.value = ''
@@ -773,7 +784,7 @@ async function createBackup(): Promise<void> {
     backupRevision.value = backup.config_revision
   } catch (error) {
     deleteStep.value = 'confirm'
-    formError.value = error instanceof Error ? error.message : '备份下载失败，未执行删除'
+    formError.value = error instanceof Error ? error.message : t('cm.backupFailed')
   } finally {
     backupLoading.value = false
   }
@@ -785,7 +796,7 @@ async function deleteAsset(): Promise<void> {
   try {
     const result = await deleteAssetConfiguration(deleteTarget.value.asset_id, backupRevision.value)
     if (result.warnings.length) toast(result.warnings.join('；'), 'warn')
-    else toast('设备配置已删除，历史记录已保留')
+    else toast(t('cm.deleted'))
     deleteTarget.value = null
     restoreModalFocus()
     await load()
@@ -793,7 +804,7 @@ async function deleteAsset(): Promise<void> {
     deleteStep.value = 'confirm'
     backupRevision.value = ''
     backupSaved.value = false
-    formError.value = error instanceof Error ? error.message : '删除失败'
+    formError.value = error instanceof Error ? error.message : t('cm.deleteFailed')
   }
 }
 
@@ -801,39 +812,40 @@ onMounted(load)
 </script>
 
 <template>
-  <ObsPanel title="资产与数据接入" :meta="`${assets.length} 台设备`">
+  <ObsPanel :title="$t('settings.cmTitle')" :meta="configLocked ? '' : $t('settings.cmCount', { n: assets.length })">
     <div class="cm-toolbar">
-      <p class="cm-note">在这里维护设备档案和数据接入；保存前需通过连续采集与数据质量测试。</p>
-      <button type="button" class="cm-primary" :disabled="loading || !!loadError" @click="openCreate">
-        添加设备
+      <p class="cm-note">{{ $t('settings.cmNote') }}</p>
+      <button type="button" class="cm-primary" :disabled="loading || !!loadError || configLocked" @click="openCreate">
+        {{ $t('settings.cmAdd') }}
       </button>
     </div>
-    <p v-if="!credentialStoreReady && !loadError" class="cm-warning">
-      后端凭据加密尚未配置。可编辑无认证数据源；保存认证凭据前需配置服务器环境变量。
+    <p v-if="!credentialStoreReady && !loadError && !configLocked" class="cm-warning">
+      {{ $t('settings.cmVaultMissing') }}
     </p>
     <p v-if="loadError" class="cm-error">{{ loadError }}</p>
-    <div v-if="loading" class="cm-empty">正在读取配置…</div>
+    <div v-if="configLocked" class="cm-empty" role="status">{{ $t('settings.cmLocked') }}</div>
+    <div v-else-if="loading" class="cm-empty">{{ $t('settings.cmLoading') }}</div>
     <div v-else-if="assets.length" class="cm-list">
       <article v-for="asset in assets" :key="asset.asset_id" class="cm-row">
         <div class="cm-identity">
           <strong>{{ asset.name }}</strong>
           <span class="cm-mono">{{ asset.asset_id }}</span>
-          <span class="cm-detail">{{ asset.kind }} · {{ asset.metrics.length }} 项指标</span>
+          <span class="cm-detail">{{ asset.kind }} · {{ $t('cm.metricCount', { n: asset.metrics.length }) }}</span>
         </div>
         <div class="cm-state">
           <span :class="['cm-badge', asset.enabled ? 'is-on' : 'is-off']">
-            {{ asset.enabled ? '已启用' : '已停用' }}
+            {{ asset.enabled ? $t('cm.assetEnabled') : $t('cm.assetDisabled') }}
           </span>
-          <span class="cm-detail">{{ asset.source?.kind?.toUpperCase() || '未配置数据源' }}</span>
-          <span v-if="asset.credential_configured" class="cm-detail">凭据已保管</span>
+          <span class="cm-detail">{{ asset.source?.kind?.toUpperCase() || $t('cm.noSource') }}</span>
+          <span v-if="asset.credential_configured" class="cm-detail">{{ $t('cm.credStored') }}</span>
         </div>
         <div class="cm-actions">
-          <button type="button" @click="openEdit(asset)">编辑</button>
-          <button type="button" class="is-danger" @click="confirmDelete(asset)">删除</button>
+          <button type="button" @click="openEdit(asset)">{{ $t('common.edit') }}</button>
+          <button type="button" class="is-danger" @click="confirmDelete(asset)">{{ $t('common.delete') }}</button>
         </div>
       </article>
     </div>
-    <div v-else class="cm-empty">还没有配置设备。添加设备后，可在此设置指标和数据接入。</div>
+    <div v-else class="cm-empty">{{ $t('settings.cmEmpty') }}</div>
   </ObsPanel>
 
   <Teleport to="body">
@@ -849,215 +861,203 @@ onMounted(load)
       >
         <header class="cm-dialog-head">
           <div>
-            <span class="cm-eyebrow">设备配置</span>
-            <h2 id="cm-title">{{ editingId ? '编辑设备' : '添加设备' }}</h2>
+            <span class="cm-eyebrow">{{ $t('cm.eyebrow') }}</span>
+            <h2 id="cm-title">{{ editingId ? $t('cm.editTitle') : $t('cm.addTitle') }}</h2>
           </div>
-          <button type="button" aria-label="关闭配置" :disabled="saving || testing"
-            @click="discardEditor">关闭</button>
+          <button type="button" :aria-label="$t('cm.closeEditor')" :disabled="saving || testing"
+            @click="discardEditor">{{ $t('common.close') }}</button>
         </header>
 
         <form class="cm-form" @submit.prevent="save">
           <fieldset :disabled="saving || testing">
-            <legend>基本信息</legend>
+            <legend>{{ $t('cm.basic') }}</legend>
             <div class="cm-fields">
-              <label>设备 ID
+              <label>{{ $t('cm.assetId') }}
                 <input v-model="form.asset_id" :disabled="!!editingId" required maxlength="64" autocomplete="off">
               </label>
-              <label>设备名称
+              <label>{{ $t('cm.assetName') }}
                 <input v-model="form.name" required maxlength="120">
               </label>
-              <label>设备类型
+              <label>{{ $t('cm.kind') }}
                 <input v-model="form.kind" maxlength="64">
               </label>
-              <label>采样间隔（秒）
+              <label>{{ $t('cm.sampleFreq') }}
                 <input v-model="form.sample_freq_s" type="number" min="0.01" step="any" required>
               </label>
-              <label>分析窗口（秒）
+              <label>{{ $t('cm.window') }}
                 <input v-model="form.window_s" type="number" min="1" step="1" required>
               </label>
               <label class="cm-check">
                 <input v-model="form.enabled" type="checkbox">
-                保存后启用并加入巡检
+                {{ $t('cm.enableAfterSave') }}
               </label>
-              <label class="cm-wide">设备说明
+              <label class="cm-wide">{{ $t('cm.description') }}
                 <textarea v-model="form.description" rows="2" maxlength="1000" />
               </label>
             </div>
             <p v-if="cadenceHint" class="cm-cadence" :class="`cm-cadence-${cadenceHint.tone}`">
               <span v-if="editedPollInterval !== null && editedPollInterval !== Number(form.sample_freq_s)"
-                class="mono">存档轮询周期 {{ editedPollInterval }}s </span>
+                class="mono">{{ $t('cm.archivedPoll', { n: editedPollInterval }) }} </span>
               {{ cadenceHint.text }}
             </p>
           </fieldset>
 
           <fieldset :disabled="saving || testing">
-            <legend>监测指标（共 {{ metrics.length }} 项，展开可编辑）</legend>
+            <legend>{{ $t('cm.metricsLegend', { n: metrics.length }) }}</legend>
             <div v-for="(metric, index) in metricPageRows" :key="metricPageBase + index"
               class="cm-metric" :class="{ 'is-open': expandedMetrics.has(metricPageBase + index) }">
               <div class="cm-metric-head">
                 <button type="button" class="cm-metric-toggle"
                   @click="toggleMetric(metricPageBase + index)">
-                  <strong>{{ metric.key || `指标 ${metricPageBase + index + 1}` }}</strong>
+                  <strong>{{ metric.key || $t('cm.metricN', { n: metricPageBase + index + 1 }) }}</strong>
                   <span class="cm-metric-summary mono">{{ metric.unit || '—' }}</span>
                   <span class="cm-metric-caret" aria-hidden="true">▾</span>
                 </button>
                 <button v-if="metrics.length > 1" type="button" class="is-danger"
-                  @click="removeMetric(metricPageBase + index)">移除</button>
+                  @click="removeMetric(metricPageBase + index)">{{ $t('cm.remove') }}</button>
               </div>
               <div v-if="expandedMetrics.has(metricPageBase + index)" class="cm-fields">
-                <label>指标键<input v-model="metric.key" required placeholder="例如 temperature"></label>
-                <label>单位<input v-model="metric.unit" placeholder="例如 °C"></label>
-                <label>正常下限<input v-model="metric.norm_min" type="number" step="any"></label>
-                <label>正常上限<input v-model="metric.norm_max" type="number" step="any"></label>
-                <label>警告下限<input v-model="metric.warn_min" type="number" step="any"></label>
-                <label>警告上限<input v-model="metric.warn_max" type="number" step="any"></label>
-                <label>严重下限<input v-model="metric.crit_min" type="number" step="any"></label>
-                <label>严重上限<input v-model="metric.crit_max" type="number" step="any"></label>
-                <label>持续样本数<input v-model="metric.persist" type="number" min="1" step="1"></label>
-                <label>最少样本数<input v-model="metric.min_samples" type="number" min="0" step="1"></label>
-                <label class="cm-wide">指标说明<input v-model="metric.description"></label>
+                <label>{{ $t('cm.metricKey') }}<input v-model="metric.key" required :placeholder="$t('cm.metricKeyPh')"></label>
+                <label>{{ $t('cm.unit') }}<input v-model="metric.unit" :placeholder="$t('cm.unitPh')"></label>
+                <label>{{ $t('cm.normMin') }}<input v-model="metric.norm_min" type="number" step="any"></label>
+                <label>{{ $t('cm.normMax') }}<input v-model="metric.norm_max" type="number" step="any"></label>
+                <label>{{ $t('cm.warnMin') }}<input v-model="metric.warn_min" type="number" step="any"></label>
+                <label>{{ $t('cm.warnMax') }}<input v-model="metric.warn_max" type="number" step="any"></label>
+                <label>{{ $t('cm.critMin') }}<input v-model="metric.crit_min" type="number" step="any"></label>
+                <label>{{ $t('cm.critMax') }}<input v-model="metric.crit_max" type="number" step="any"></label>
+                <label>{{ $t('cm.persist') }}<input v-model="metric.persist" type="number" min="1" step="1"></label>
+                <label>{{ $t('cm.minSamples') }}<input v-model="metric.min_samples" type="number" min="0" step="1"></label>
+                <label class="cm-wide">{{ $t('cm.metricDesc') }}<input v-model="metric.description"></label>
               </div>
             </div>
             <div v-if="metricPageCount > 1" class="cm-metric-pager">
               <button type="button" class="cm-secondary" :disabled="metricPage === 0"
-                @click="metricPage--">上一页</button>
+                @click="metricPage--">{{ $t('asset.prevPage') }}</button>
               <span class="mono">{{ metricPage + 1 }} / {{ metricPageCount }}</span>
               <button type="button" class="cm-secondary" :disabled="metricPage >= metricPageCount - 1"
-                @click="metricPage++">下一页</button>
+                @click="metricPage++">{{ $t('asset.nextPage') }}</button>
             </div>
-            <button type="button" class="cm-secondary" @click="addMetric">添加指标</button>
+            <button type="button" class="cm-secondary" @click="addMetric">{{ $t('cm.addMetric') }}</button>
           </fieldset>
 
           <fieldset :disabled="saving || testing">
-            <legend>数据接入</legend>
+            <legend>{{ $t('cm.sourceLegend') }}</legend>
             <div class="cm-fields">
-              <label>接入方式
+              <label>{{ $t('cm.connector') }}
                 <select v-model="form.connector">
-                  <option value="rest">REST 接口</option>
-                  <option value="simulator">模拟数据</option>
-                  <option value="mqtt">MQTT 消息</option>
+                  <option value="rest">{{ $t('cm.connRest') }}</option>
+                  <option value="simulator">{{ $t('cm.connSimulator') }}</option>
+                  <option value="mqtt">{{ $t('cm.connMqtt') }}</option>
                   <option value="opcua">OPC UA</option>
                   <option value="modbus">Modbus TCP</option>
                 </select>
               </label>
-              <label v-if="form.connector === 'rest'" class="cm-wide">接口地址
+              <label v-if="form.connector === 'rest'" class="cm-wide">{{ $t('cm.restUrl') }}
                 <input v-model="form.url" type="url" required placeholder="https://host/api/telemetry">
               </label>
-              <label v-if="form.connector === 'mqtt'" class="cm-wide">Broker 地址
-                <input v-model="form.url" type="url" required placeholder="mqtt://broker:1883 或 mqtts://broker:8883">
+              <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.mqttUrl') }}
+                <input v-model="form.url" type="url" required :placeholder="$t('cm.mqttUrlPh')">
               </label>
               <label v-if="form.connector === 'opcua'" class="cm-wide">OPC UA Endpoint
                 <input v-model="form.url" type="url" required placeholder="opc.tcp://192.168.10.20:4840/UA/Server">
               </label>
-              <label v-if="form.connector === 'modbus'" class="cm-wide">Modbus TCP 地址
+              <label v-if="form.connector === 'modbus'" class="cm-wide">{{ $t('cm.modbusUrl') }}
                 <input v-model="form.url" type="url" required placeholder="modbus://192.168.10.20:502">
               </label>
-              <label v-if="form.connector === 'mqtt'" class="cm-wide">Topic 过滤器
+              <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.topic') }}
                 <input v-model="form.topic" required placeholder="factory/line-1/pump-01">
               </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus'">连接超时（秒）
+              <label v-if="form.connector === 'rest' || form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus'">{{ $t('cm.timeout') }}
                 <input v-model="form.timeout_s" type="number" min="1" max="30" step="1">
               </label>
               <label v-if="form.connector === 'modbus'">Unit ID
                 <input v-model="form.modbus_unit_id" type="number" min="0" max="255" step="1">
               </label>
-              <label v-if="form.connector === 'modbus'" class="cm-wide">寄存器映射
+              <label v-if="form.connector === 'modbus'" class="cm-wide">{{ $t('cm.registerMap') }}
                 <textarea v-model="form.modbus_register_map" rows="4" required
                   placeholder="temp=holding_registers,0,float32&#10;rpm=input_registers,2,uint16,0.1&#10;running=coils,0,bool"></textarea>
               </label>
-              <label v-if="form.connector === 'opcua'">安全模式
+              <label v-if="form.connector === 'opcua'">{{ $t('cm.securityMode') }}
                 <select v-model="form.opcua_security_mode">
-                  <option value="none">无（匿名访问）</option>
-                  <option value="sign">签名</option>
-                  <option value="sign_and_encrypt">签名并加密</option>
+                  <option value="none">{{ $t('cm.secNone') }}</option>
+                  <option value="sign">{{ $t('cm.secSign') }}</option>
+                  <option value="sign_and_encrypt">{{ $t('cm.secSignEncrypt') }}</option>
                 </select>
               </label>
-              <label v-if="form.connector === 'opcua'" class="cm-wide">节点映射
+              <label v-if="form.connector === 'opcua'" class="cm-wide">{{ $t('cm.nodeMap') }}
                 <textarea v-model="form.field_map" rows="4" required
                   placeholder="temperature=ns=2;s=Pump.Temperature&#10;vibration=ns=2;s=Pump.Vibration"></textarea>
               </label>
               <template v-if="form.connector === 'opcua' && form.opcua_security_mode !== 'none'">
-                <label>客户端证书路径
+                <label>{{ $t('cm.clientCert') }}
                   <input v-model="form.opcua_client_certificate" required placeholder="/etc/oxpecker/certs/client-cert.pem">
                 </label>
-                <label>客户端私钥路径
+                <label>{{ $t('cm.clientKey') }}
                   <input v-model="form.opcua_client_private_key" required placeholder="/etc/oxpecker/certs/client-key.pem">
                 </label>
-                <label class="cm-wide">可信服务器证书路径
+                <label class="cm-wide">{{ $t('cm.serverCert') }}
                   <input v-model="form.opcua_server_certificate" required placeholder="/etc/oxpecker/certs/server-cert.pem">
                 </label>
               </template>
               <label v-if="form.connector === 'mqtt'">QoS
                 <select v-model="form.qos">
-                  <option value="0">0 — 至多一次</option>
-                  <option value="1">1 — 至少一次</option>
-                  <option value="2">2 — 恰好一次</option>
+                  <option value="0">{{ $t('cm.qos0') }}</option>
+                  <option value="1">{{ $t('cm.qos1') }}</option>
+                  <option value="2">{{ $t('cm.qos2') }}</option>
                 </select>
               </label>
-              <label v-if="form.connector === 'rest'">开始时间参数
+              <label v-if="form.connector === 'rest'">{{ $t('cm.startParam') }}
                 <input v-model="form.start_param" required>
               </label>
-              <label v-if="form.connector === 'rest'">结束时间参数
+              <label v-if="form.connector === 'rest'">{{ $t('cm.endParam') }}
                 <input v-model="form.end_param" required>
               </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">时间戳字段
+              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">{{ $t('cm.timestampField') }}
                 <input v-model="form.timestamp_field" required>
               </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">响应数据路径
-                <input v-model="form.response_path" placeholder="例如 data；留空表示使用响应根对象">
+              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">{{ $t('cm.responsePath') }}
+                <input v-model="form.response_path" :placeholder="$t('cm.responsePathPh')">
               </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'" class="cm-wide">指标字段映射
-                <textarea v-model="form.field_map" rows="3" placeholder="温度=temperature&#10;振动=vibration&#10;留空时按指标键读取" />
+              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.fieldMap') }}
+                <textarea v-model="form.field_map" rows="3" :placeholder="$t('cm.fieldMapPh')" />
               </label>
-              <label v-if="form.connector === 'rest'">认证请求头
+              <label v-if="form.connector === 'rest'">{{ $t('cm.authHeader') }}
                 <select v-model="form.auth_header">
                   <option value="authorization">Authorization</option>
                   <option value="x-api-key">X-API-Key</option>
                 </select>
               </label>
-              <label v-if="form.connector === 'rest'" class="cm-wide">认证凭据
+              <label v-if="form.connector === 'rest'" class="cm-wide">{{ $t('cm.authValue') }}
                 <input v-model="form.auth_value" type="password" autocomplete="new-password"
-                  :placeholder="form.credential_id ? '已保存；留空保持不变，填写新值将轮换凭据' : '留空表示该接口无需认证'">
+                  :placeholder="form.credential_id ? $t('cm.authValueSaved') : $t('cm.authValueEmpty')">
               </label>
               <button v-if="form.connector === 'rest' && form.credential_id" type="button"
-                class="cm-secondary" @click="clearCredential">移除已保存凭据</button>
-              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">用户名
+                class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
+              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">{{ $t('cm.username') }}
                 <input v-model="form.mqtt_username" autocomplete="off"
                   :placeholder="form.credential_id
-                    ? (form.connector === 'opcua' ? '已保存；更换前请先移除' : '已保存；留空保持不变')
-                    : '可留空表示匿名连接'">
+                    ? (form.connector === 'opcua' ? $t('cm.savedRemoveFirst') : $t('cm.savedKeepEmpty'))
+                    : $t('cm.anonymousOk')">
               </label>
-              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">密码
+              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">{{ $t('cm.password') }}
                 <input v-model="form.mqtt_password" type="password" autocomplete="new-password"
                   :placeholder="form.credential_id
-                    ? (form.connector === 'opcua' ? '已保存；更换前请先移除' : '已保存；留空保持不变')
-                    : '可留空表示匿名连接'">
+                    ? (form.connector === 'opcua' ? $t('cm.savedRemoveFirst') : $t('cm.savedKeepEmpty'))
+                    : $t('cm.anonymousOk')">
               </label>
               <label v-if="form.connector === 'opcua' && form.opcua_security_mode !== 'none'">
-                私钥密码
+                {{ $t('cm.keyPassword') }}
                 <input v-model="form.opcua_private_key_password" type="password" autocomplete="new-password"
-                  :placeholder="form.credential_id ? '已保存；更换前请先移除' : '私钥未加密时留空'">
+                  :placeholder="form.credential_id ? $t('cm.savedRemoveFirst') : $t('cm.keyPasswordEmpty')">
               </label>
               <button v-if="(form.connector === 'mqtt' || form.connector === 'opcua') && form.credential_id" type="button"
-                class="cm-secondary" @click="clearCredential">移除已保存凭据</button>
-              <p v-if="form.connector === 'simulator'" class="cm-note cm-wide">
-                模拟数据仅支持 temp、vibration、rpm 指标，用于开发和演示。
-              </p>
-              <p v-if="form.connector === 'rest'" class="cm-note cm-wide">
-                数据采集频率由系统巡检间隔统一控制。
-              </p>
-              <p v-if="form.connector === 'rest' && form.credential_id" class="cm-note cm-wide">
-                此连接器已绑定后端凭据。凭据值不会回显；留空可保持现有凭据。
-              </p>
-              <p v-if="form.connector === 'mqtt'" class="cm-note cm-wide">
-                订阅 JSON 消息流；时间戳支持 ISO-8601 或 Unix 秒，映射字段支持点分隔路径。认证连接建议使用 mqtts://；消息只在后端有界缓存中保留，不写入配置备份。
-              </p>
-              <p v-if="form.connector === 'opcua'" class="cm-note cm-wide">
-                节点映射需为每个指标指定 NodeId。采集周期使用上方采样间隔；启用用户名密码认证时必须选择安全模式，且证书文件需预先安全放置在后端主机。凭据不回显；更换时请先移除已保存凭据，再填写完整的新凭据。无安全模式只用于可信网络中的匿名读取。
-              </p>
-              <p v-if="form.connector === 'modbus'" class="cm-note cm-wide">
-                每行格式为“指标键=功能区,地址,类型[,缩放,偏移,字序]”，支持线圈、离散输入、保持寄存器和输入寄存器；寄存器类型支持 uint16、int16、uint32、int32、float32，32 位数可选 big/little 字序。地址从 0 开始。Modbus TCP 本身不提供加密或身份认证，请仅连接可信的隔离网络。
-              </p>
+                class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
+              <p v-if="form.connector === 'simulator'" class="cm-note cm-wide">{{ $t('cm.noteSimulator') }}</p>
+              <p v-if="form.connector === 'rest'" class="cm-note cm-wide">{{ $t('cm.noteRest') }}</p>
+              <p v-if="form.connector === 'rest' && form.credential_id" class="cm-note cm-wide">{{ $t('cm.noteRestCred') }}</p>
+              <p v-if="form.connector === 'mqtt'" class="cm-note cm-wide">{{ $t('cm.noteMqtt') }}</p>
+              <p v-if="form.connector === 'opcua'" class="cm-note cm-wide">{{ $t('cm.noteOpcua') }}</p>
+              <p v-if="form.connector === 'modbus'" class="cm-note cm-wide">{{ $t('cm.noteModbus') }}</p>
             </div>
             <SourceScan
               :kind="form.connector"
@@ -1071,8 +1071,8 @@ onMounted(load)
           </fieldset>
 
           <div v-if="testResult" class="cm-test" :class="{ 'is-good': testResult.ok, 'is-bad': !testResult.ok }">
-            <strong>{{ testResult.ok ? (form.connector === 'mqtt' ? 'MQTT 实时消息测试通过' : form.connector === 'opcua' ? 'OPC UA 实时读取测试通过' : form.connector === 'modbus' ? 'Modbus 实时读取测试通过' : '连续采集测试通过') : '测试未通过' }}</strong>
-            <span>共 {{ testResult.total_samples }} 个样本，{{ form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus' ? '验证实时数据' : `完成 ${testResult.runs.length} 次采集` }}</span>
+            <strong>{{ testResult.ok ? (form.connector === 'mqtt' ? $t('cm.testPassMqtt') : form.connector === 'opcua' ? $t('cm.testPassOpcua') : form.connector === 'modbus' ? $t('cm.testPassModbus') : $t('cm.testPassGeneric')) : $t('cm.testFailed') }}</strong>
+            <span>{{ $t('cm.testSamples', { n: testResult.total_samples }) }}{{ form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus' ? $t('cm.testLive') : $t('cm.testRuns', { n: testResult.runs.length }) }}</span>
             <ul v-if="testResult.issues.length"><li v-for="issue in testResult.issues" :key="issue">{{ issue }}</li></ul>
             <pre v-if="testResult.sample_preview.length">{{ JSON.stringify(testResult.sample_preview, null, 2) }}</pre>
           </div>
@@ -1080,16 +1080,16 @@ onMounted(load)
 
           <footer class="cm-dialog-foot">
             <button type="button" class="cm-secondary" :disabled="saving || testing"
-              @click="runTest">{{ testing ? '连续采集中…' : '测试连接与数据' }}</button>
+              @click="runTest">{{ testing ? $t('cm.testing') : $t('cm.testBtn') }}</button>
             <span class="cm-spacer" />
             <span v-if="form.enabled && !testPassed && !saving && !testing" class="cm-lock-hint">
-              启用状态需先通过连接测试
+              {{ $t('cm.lockHint') }}
             </span>
             <button type="button" class="cm-secondary" :disabled="saving || testing"
-              @click="discardEditor">取消</button>
+              @click="discardEditor">{{ $t('common.cancel') }}</button>
             <button type="submit" class="cm-primary" :disabled="saving || testing || (form.enabled && !testPassed)"
-              :title="form.enabled && !testPassed ? '启用前需先通过连接测试' : undefined">
-              {{ saving ? '保存中…' : '保存配置' }}
+              :title="form.enabled && !testPassed ? $t('cm.saveTitleLocked') : undefined">
+              {{ saving ? $t('asset.saving') : $t('cm.saveConfig') }}
             </button>
           </footer>
         </form>
@@ -1108,34 +1108,34 @@ onMounted(load)
       >
         <header class="cm-dialog-head">
           <div>
-            <span class="cm-eyebrow">删除设备配置</span>
-            <h2 id="cm-delete-title">{{ deleteStep === 'confirm' ? '确认删除设备？' : '备份已生成' }}</h2>
+            <span class="cm-eyebrow">{{ $t('cm.deleteEyebrow') }}</span>
+            <h2 id="cm-delete-title">{{ deleteStep === 'confirm' ? $t('cm.deleteConfirmTitle') : $t('cm.deleteBackupTitle') }}</h2>
           </div>
-          <button type="button" aria-label="关闭删除确认"
-            :disabled="backupLoading || deleteStep === 'deleting'" @click="closeDelete">关闭</button>
+          <button type="button" :aria-label="$t('cm.closeDelete')"
+            :disabled="backupLoading || deleteStep === 'deleting'" @click="closeDelete">{{ $t('common.close') }}</button>
         </header>
-        <p>将移除 <strong>{{ deleteTarget.name }}</strong>（{{ deleteTarget.asset_id }}）的活动配置并关闭数据连接。</p>
-        <p>历史快照、告警、报告、知识记录和审计记录会保留；下载的 JSON 不包含凭据，恢复时需重新绑定认证信息。</p>
+        <p>{{ $t('cm.deleteLine1a') }} <strong>{{ deleteTarget.name }}</strong> ({{ deleteTarget.asset_id }}{{ $t('cm.deleteLine1mid') }} {{ $t('cm.deleteLine1b') }}</p>
+        <p>{{ $t('cm.deleteKeepNote') }}</p>
         <p v-if="formError" class="cm-error">{{ formError }}</p>
         <template v-if="deleteStep === 'confirm'">
           <footer class="cm-dialog-foot">
             <button type="button" class="cm-secondary" :disabled="backupLoading"
-              @click="closeDelete">取消</button>
+              @click="closeDelete">{{ $t('common.cancel') }}</button>
             <button type="button" class="cm-danger" :disabled="backupLoading"
-              @click="createBackup">{{ backupLoading ? '正在准备备份…' : '下载备份并继续' }}</button>
+              @click="createBackup">{{ backupLoading ? $t('cm.backupPreparing') : $t('cm.backupContinue') }}</button>
           </footer>
         </template>
         <template v-else>
           <label class="cm-check cm-backup-check">
             <input v-model="backupSaved" type="checkbox" :disabled="backupLoading">
-            我已保存下载的脱敏配置备份，并确认继续删除
+            {{ $t('cm.backupAck') }}
           </label>
           <footer class="cm-dialog-foot">
             <button type="button" class="cm-secondary"
-              :disabled="backupLoading || deleteStep === 'deleting'" @click="deleteStep = 'confirm'">返回</button>
+              :disabled="backupLoading || deleteStep === 'deleting'" @click="deleteStep = 'confirm'">{{ $t('cm.back') }}</button>
             <button type="button" class="cm-danger"
               :disabled="backupLoading || !backupSaved || deleteStep === 'deleting'"
-              @click="deleteAsset">{{ deleteStep === 'deleting' ? '删除中…' : '最终确认删除' }}</button>
+              @click="deleteAsset">{{ deleteStep === 'deleting' ? $t('cm.deleting') : $t('cm.deleteFinal') }}</button>
           </footer>
         </template>
       </section>

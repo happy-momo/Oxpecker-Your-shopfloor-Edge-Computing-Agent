@@ -715,7 +715,7 @@ watch(() => props.assetId, (v, o) => {
               :key="tm.key"
               class="al-trigger"
               :style="{ color: levelMeta[tm.level].color }"
-              :title="`${tm.key} 当前 ${fmtVal(tm.v)}${unitOf(tm.key) ? ' ' + unitOf(tm.key) : ''}`"
+              :title="$t('common.metricNow', { key: tm.key, val: `${fmtVal(tm.v)}${unitOf(tm.key) ? ' ' + unitOf(tm.key) : ''}` })"
             >{{ tm.key }} · {{ fmtVal(tm.v) }}</span>
           </div>
           <div

@@ -20,8 +20,10 @@ import {
 } from '@tanstack/vue-table'
 import { ChevronDown, ChevronRight, RefreshCw } from '@lucide/vue'
 import { fetchSnapshots } from '../../api'
-import { stateMeta, trustMeta,
+import { stateMeta, trustMeta, trustLabel, stateLabel,
   type AlertLevel, type AssetState, type TrustLevel } from '../../theme/meta'
+import { i18n } from '../../i18n'
+import { apiMsg } from '../../i18n/apiMsg'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
@@ -83,11 +85,12 @@ const specOf = (key: string): MetricSpecMeta =>
 /** overall_level → (label, tone). info is a real verdict with no alarm —
  * labeled 正常; insufficient/unknown are data-coverage verdicts, gray. */
 function overallOf(level: string): { label: string; color: string } {
-  if (level === 'warn') return { label: '警告', color: 'var(--warn)' }
-  if (level === 'critical' || level === 'crit') return { label: '严重', color: 'var(--crit)' }
-  if (level === 'info') return { label: '正常', color: 'var(--ok)' }
-  if (level === 'insufficient') return { label: '数据不足', color: 'var(--unknown)' }
-  return { label: '未知', color: 'var(--unknown)' }
+  const t = (k: string) => i18n.global.t(k)
+  if (level === 'warn') return { label: t('meta.level.warn'), color: 'var(--warn)' }
+  if (level === 'critical' || level === 'crit') return { label: t('meta.level.crit'), color: 'var(--crit)' }
+  if (level === 'info') return { label: t('meta.level.info'), color: 'var(--ok)' }
+  if (level === 'insufficient') return { label: t('meta.level.insufficient'), color: 'var(--unknown)' }
+  return { label: t('meta.level.unknown'), color: 'var(--unknown)' }
 }
 
 const TRUST_KEY: Record<string, TrustLevel> = {
@@ -95,7 +98,7 @@ const TRUST_KEY: Record<string, TrustLevel> = {
 }
 function trustOf(trust: string): { label: string; color: string } {
   const t = TRUST_KEY[trust] || 'low'
-  return { label: trustMeta[t].label, color: trustMeta[t].color }
+  return { label: trustLabel(t), color: trustMeta[t].color }
 }
 
 /** coverage %, tone per CoverageBar (≥80 cyan / ≥50 warn / else crit) */
@@ -157,20 +160,21 @@ const metricKeys = computed<string[]>(() => {
 const col = createColumnHelper<HistRow>()
 
 const columns = computed<ColumnDef<HistRow, any>[]>(() => {
+  const t = (k: string) => i18n.global.t(k)
   const defs: ColumnDef<HistRow, any>[] = [
     col.accessor('window_end', {
-      header: '时间',
+      header: t('history.time'),
       cell: (info) => fmtTime(info.getValue()),
     }),
-    col.accessor('overall_level', { header: '级别' }),
+    col.accessor('overall_level', { header: t('history.level') }),
   ]
   for (const key of metricKeys.value) {
     defs.push(col.accessor((r) => metricVal(r, key),
       { id: `m_${key}`, header: key, meta: { num: true } }))
   }
   defs.push(
-    col.accessor('coverage', { header: '覆盖率', meta: { num: true } }),
-    col.accessor((r) => r.trust || '', { id: 'trust', header: '可信度' }),
+    col.accessor('coverage', { header: t('common.coverage'), meta: { num: true } }),
+    col.accessor((r) => r.trust || '', { id: 'trust', header: t('qa.trust') }),
   )
   return defs
 })
@@ -222,9 +226,9 @@ async function load(): Promise<void> {
     if (mySeq !== seq) return
     // failed READ ≠ empty archive: say so, or the engineer regenerates instead
     // of retrying (carried-over honest-failure rule from the old Reports.vue)
-    loadError.value = e instanceof Error ? e.message : '历史快照加载失败'
+    loadError.value = apiMsg(e)
     rows.value = []
-    toast('历史快照加载失败', 'warn')
+    toast(i18n.global.t('history.loadFailed'), 'warn')
   } finally {
     if (mySeq === seq) loading.value = false
   }
@@ -240,13 +244,13 @@ watch(() => props.assetId, (v, o) => {
 </script>
 
 <template>
-  <ObsPanel title="历史快照" :meta="`${rows.length} 条`">
+  <ObsPanel :title="$t('history.title')" :meta="$t('asset.rowsCount', { n: rows.length })">
     <template #actions>
       <button
         type="button"
         class="th-reload"
         :disabled="loading"
-        aria-label="刷新历史"
+        :aria-label="$t('history.refresh')"
         @click="load"
       >
         <RefreshCw :size="13" :stroke-width="1.5" :class="{ 'th-spin': loading }" />
@@ -254,12 +258,12 @@ watch(() => props.assetId, (v, o) => {
     </template>
 
     <!-- load failure: honest surface with retry (not a fake empty archive) -->
-    <EmptyState v-if="loadError" label="HISTORY 加载失败" :hint="loadError" />
+    <EmptyState v-if="loadError" :label="$t('history.loadFailed')" :hint="loadError" />
 
     <EmptyState
       v-else-if="!loading && !rows.length"
-      label="暂无历史快照"
-      hint="点击「立即采集」或等待调度器写入第一个窗口"
+      :label="$t('history.empty')"
+      :hint="$t('history.emptyHint')"
     />
 
     <div v-else class="th-wrap">
@@ -293,7 +297,7 @@ watch(() => props.assetId, (v, o) => {
                 :props="h.getContext()"
               />
             </th>
-            <th class="th-exp-col" aria-label="展开" />
+            <th class="th-exp-col" :aria-label="$t('history.expand')" />
           </tr>
         </thead>
         <tbody>
@@ -371,9 +375,9 @@ watch(() => props.assetId, (v, o) => {
                     </div>
                   </div>
                   <p class="th-meta mono">
-                    <span>状态 {{ stateMeta[(row.original.status || 'unknown') as AssetState]?.label || '未知' }}</span>
-                    <span>样本 {{ row.original.sample_count }}</span>
-                    <span>数据窗口结束 {{ fmtTime(row.original.window_end) }}</span>
+                    <span>{{ $t('common.state') }} {{ stateLabel((row.original.status || 'unknown') as AssetState) }}</span>
+                    <span>{{ $t('history.samples') }} {{ row.original.sample_count }}</span>
+                    <span>{{ $t('history.windowEnd') }} {{ fmtTime(row.original.window_end) }}</span>
                   </p>
                 </div>
               </td>
@@ -385,7 +389,7 @@ watch(() => props.assetId, (v, o) => {
       <!-- pagination: honest count + touch-floor buttons -->
       <div class="th-foot">
         <span class="th-count mono">
-          第 {{ pagination.pageIndex + 1 }} / {{ Math.max(1, table.getPageCount()) }} 页 · 共 {{ rows.length }} 条
+          {{ $t('asset.pagerTotal', { page: pagination.pageIndex + 1, total: Math.max(1, table.getPageCount()), n: rows.length }) }}
         </span>
         <div class="th-pager">
           <button
@@ -393,13 +397,13 @@ watch(() => props.assetId, (v, o) => {
             class="th-page"
             :disabled="!table.getCanPreviousPage()"
             @click="table.previousPage()"
-          >上一页</button>
+          >{{ $t('asset.prevPage') }}</button>
           <button
             type="button"
             class="th-page"
             :disabled="!table.getCanNextPage()"
             @click="table.nextPage()"
-          >下一页</button>
+          >{{ $t('asset.nextPage') }}</button>
         </div>
       </div>
     </div>

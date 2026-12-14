@@ -120,7 +120,7 @@ function tipLines(card: AssetCard): string[] {
     const rest = ranked.length - TIP_METRIC_LIMIT
     if (rest > 0) l.push(i18n.global.t('common.andMore', { n: ranked.length }))
   } else {
-    l.push('无最新值')
+    l.push(i18n.global.t('common.noLatest'))
   }
   return l
 }
@@ -143,7 +143,7 @@ function onKey(e: KeyboardEvent, id: string) {
     <div
       class="spec-wrap"
       role="group"
-      aria-label="设备状态：选择设备查看详情"
+      :aria-label="$t('common.spectrumAria')"
     >
       <TooltipRoot v-for="c in props.cards" :key="c.asset_id">
         <TooltipTrigger

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // InfoTip — inline terminology helper (usability pass): a small question-mark
-// icon next to a domain term (可信度 / 覆盖率 / 状态 …) that pops the term's
-// authoritative explanation on hover. Every text lives in theme/terms.ts and
-// is grounded in the backend's actual computation — see that file's comments
-// for the code references behind each definition.
+// icon next to a domain term (trust / coverage / state …) that pops the term's
+// authoritative explanation on hover. theme/terms.ts declares the key layout;
+// the copy lives in i18n locales (terms.*) and is grounded in the backend's
+// actual computation — see terms.ts comments for the code references.
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot, TooltipTrigger } from 'reka-ui'
 import { CircleQuestionMark } from '@lucide/vue'
 import { TERM_INFO } from '../theme/terms'
@@ -19,8 +20,9 @@ const props = withDefaults(
   { bare: false },
 )
 
-const title = computed(() => TERM_INFO[props.term].title)
-const lines = computed(() => TERM_INFO[props.term].lines)
+const { t } = useI18n()
+const title = computed(() => t(TERM_INFO[props.term].titleKey))
+const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
 </script>
 
 <template>

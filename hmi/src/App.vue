@@ -17,6 +17,8 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRuntime } from './stores/runtime'
 import { api, setToken, setUnauthorizedHandler } from './api/http'
+import { i18n } from './i18n'
+import { apiMsg } from './i18n/apiMsg'
 import AppRail from './components/AppRail.vue'
 import QaDrawer from './components/QaDrawer.vue'
 import PinDialog from './components/PinDialog.vue'
@@ -111,7 +113,7 @@ async function runReauthentication(): Promise<void> {
   while (true) {
     const pin = await askPin(authError)
     if (!pin) {
-      rt.loadError = '需要 PIN 授权才能连接服务，请重试。'
+      rt.loadError = i18n.global.t('pin.requiredToConnect')
       return
     }
     let r: { token?: string }
@@ -119,7 +121,7 @@ async function runReauthentication(): Promise<void> {
       r = await api.post<{ token?: string }>('/api/auth/pin', { pin })
     } catch (e) {
       rt.pinRequired = true
-      authError = e instanceof Error ? `PIN 验证失败：${e.message}` : 'PIN 验证失败，请重试。'
+      authError = e instanceof Error ? i18n.global.t('pin.verifyFailed', { msg: apiMsg(e) }) : i18n.global.t('pin.verifyFailedRetry')
       continue
     }
     setToken(r?.token || '')
@@ -209,9 +211,9 @@ function onNavigate(name: string) {
     <main class="content" :class="{ 'content-docked': qaOpen && qaPinned && !narrow }">
       <!-- bootstrap / load failure: honest failure surface with a retry -->
       <div v-if="rt.loadError" class="load-error">
-        <span class="eyebrow">连接状态</span>
-        <p class="le-msg">无法连接服务器：{{ rt.loadError }}</p>
-        <button type="button" class="le-retry" @click="retryBootstrap">重试</button>
+        <span class="eyebrow">{{ $t('common.connStatus') }}</span>
+        <p class="le-msg">{{ $t('common.connFailed', { msg: rt.loadError }) }}</p>
+        <button type="button" class="le-retry" @click="retryBootstrap">{{ $t('common.retry') }}</button>
       </div>
       <router-view v-else />
     </main>

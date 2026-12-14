@@ -93,38 +93,38 @@ const lowTrust = computed(() =>
 </script>
 
 <template>
-  <div class="sb" role="group" aria-label="数据范围（机器生成）">
+  <div class="sb" role="group" :aria-label="$t('scope.aria')">
     <div class="sb-head">
-      <span class="sb-title">DATA-SCOPE · 数据范围</span>
+      <span class="sb-title">{{ $t('scope.title') }}</span>
       <InfoTip term="dataScope" />
-      <span class="sb-machine">机器生成</span>
+      <span class="sb-machine">{{ $t('scope.machine') }}</span>
     </div>
 
     <div class="sb-grid mono">
       <div class="sb-cell">
-        <span class="sb-k">状态</span>
+        <span class="sb-k">{{ $t('common.state') }}</span>
         <span class="sb-v" :style="{ color: statusColor }">{{ statusLabel }}
           <InfoTip term="state" />
         </span>
       </div>
       <div class="sb-cell">
-        <span class="sb-k">可信度</span>
+        <span class="sb-k">{{ $t('qa.trust') }}</span>
         <span class="sb-v" :style="{ color: trustColor }">{{ trustLabel }}
           <InfoTip term="trust" />
         </span>
       </div>
       <div class="sb-cell">
-        <span class="sb-k">样本数</span>
+        <span class="sb-k">{{ $t('scope.samples') }}</span>
         <span class="sb-v">{{ samples }}</span>
       </div>
       <div class="sb-cell">
-        <span class="sb-k">覆盖率</span>
+        <span class="sb-k">{{ $t('common.coverage') }}</span>
         <span class="sb-v">{{ coveragePct === '—' ? '—' : coveragePct + '%' }}
           <InfoTip term="coverage" />
         </span>
       </div>
       <div class="sb-cell sb-wide">
-        <span class="sb-k">时间窗</span>
+        <span class="sb-k">{{ $t('scope.window') }}</span>
         <span class="sb-v">{{ window }}</span>
       </div>
       <div class="sb-cell">
@@ -132,23 +132,23 @@ const lowTrust = computed(() =>
         <span class="sb-v">{{ provider }}</span>
       </div>
       <div class="sb-cell">
-        <span class="sb-k">数据源</span>
+        <span class="sb-k">{{ $t('scope.source') }}</span>
         <span class="sb-v">{{ dataSource }}</span>
       </div>
       <div class="sb-cell">
-        <span class="sb-k">降级</span>
+        <span class="sb-k">{{ $t('scope.degraded') }}</span>
         <span class="sb-v" :style="{ color: degraded ? 'var(--warn)' : undefined }">
-          {{ degraded ? '已降级' : '未降级' }}
+          {{ degraded ? $t('scope.degradedYes') : $t('scope.degradedNo') }}
         </span>
       </div>
       <div class="sb-cell">
-        <span class="sb-k">生成时间</span>
+        <span class="sb-k">{{ $t('scope.generatedAt') }}</span>
         <span class="sb-v">{{ generatedAt }}</span>
       </div>
     </div>
 
     <p v-if="lowTrust" class="sb-note">
-      注意：本报告基于低可信 / 不完整 / 已降级数据，结论需谨慎，建议先核查数据采集。
+      {{ $t('scope.lowTrustNote') }}
     </p>
   </div>
 </template>

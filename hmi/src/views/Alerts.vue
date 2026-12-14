@@ -106,12 +106,13 @@ function normSubject(a: AlertRec): string {
   return s === 'crit' ? 'critical' : s
 }
 function levelColor(a: AlertRec): string {
-  const m = stateMeta as Record<string, { color: string; label: string }>
+  const m = stateMeta as Record<string, { color: string; labelKey: string }>
   return m[normSubject(a)]?.color || m[a.overall_level || '']?.color || m.unknown.color
 }
 function levelLabel(a: AlertRec): string {
-  const m = stateMeta as Record<string, { color: string; label: string }>
-  return m[normSubject(a)]?.label || normSubject(a) || i18n.global.t('alerts.fallbackSubject')
+  const m = stateMeta as Record<string, { color: string; labelKey: string }>
+  const key = m[normSubject(a)]?.labelKey
+  return key ? i18n.global.t(key) : normSubject(a) || i18n.global.t('alerts.fallbackSubject')
 }
 
 const filtered = computed<AlertRec[]>(() =>
@@ -337,10 +338,10 @@ function closeDialog(): void {
                 v-if="!row.original.acked"
                 type="button"
                 class="al-ack"
-                :aria-label="`确认告警 ${displayHeadline(row.original)}`"
+                :aria-label="$t('alerts.ackAria', { headline: displayHeadline(row.original) })"
                 @click.stop="askAck(row.original)"
-              >确认</button>
-              <span v-else class="al-acked-done mono">已确认</span>
+              >{{ $t('alerts.ackAlert') }}</button>
+              <span v-else class="al-acked-done mono">{{ $t('alerts.acked') }}</span>
             </td>
           </tr>
         </tbody>

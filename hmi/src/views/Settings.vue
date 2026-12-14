@@ -10,7 +10,9 @@
 // wired here per the brief — App.vue passes rt.demo already to the rail's
 // vertical flag; this adds the horizontal top banner.
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { fetchConfig, fetchHealth, fetchStats, fetchVersion } from '../api'
+import { apiMsg } from '../i18n/apiMsg'
 import { useRuntime } from '../stores/runtime'
 import { fmtBytes, fmtS, fmtPct } from '../utils/fmt'
 import ObsPanel from '../components/ObsPanel.vue'
@@ -19,6 +21,7 @@ import EmptyState from '../components/EmptyState.vue'
 import ConfigurationManager from '../components/ConfigurationManager.vue'
 
 const rt = useRuntime()
+const { t } = useI18n()
 
 const version = ref<Record<string, any> | null>(null)
 const health = ref<Record<string, any> | null>(null)
@@ -44,7 +47,7 @@ async function load(): Promise<void> {
     config.value = c || null
   } catch (e) {
     if (mySeq !== loadSeq) return
-    loadError.value = e instanceof Error ? e.message : '设置信息加载失败'
+    loadError.value = apiMsg(e)
   } finally {
     if (mySeq === loadSeq) loading.value = false
   }
@@ -67,19 +70,19 @@ const sched = computed(() => health.value?.scheduler || null)
 
 /** cron strings from config (deep_report_cron / learn_cron) */
 const crons = computed(() => [
-  { k: 'deep_report_cron', label: '深度报告' },
-  { k: 'learn_cron', label: '学习' },
-].map((x) => ({ ...x, v: config.value?.[x.k] || '未配置' })))
+  { k: 'deep_report_cron', label: t('settings.deepReportCron') },
+  { k: 'learn_cron', label: t('settings.learnCron') },
+].map((x) => ({ ...x, v: config.value?.[x.k] || t('settings.cronUnset') })))
 
 const PARAM_ROWS = computed(() => [
-  { k: 'monitor_interval_s', label: '巡检间隔', v: config.value?.monitor_interval_s != null ? `${config.value.monitor_interval_s}s` : '—' },
-  { k: 'data_freshness_s', label: '新鲜度门禁', v: config.value?.data_freshness_s != null ? `${config.value.data_freshness_s}s` : '—' },
-  { k: 'coverage_threshold', label: '覆盖率阈值', v: config.value?.coverage_threshold ?? '—' },
-  { k: 'max_empty_windows', label: '离线判定空窗数', v: config.value?.max_empty_windows ?? '—' },
-  { k: 'learn_gate', label: '学习门禁', v: (config.value?.learn_gate || '—').toUpperCase() },
-  { k: 'memory_conflict_policy', label: '冲突策略', v: config.value?.memory_conflict_policy || '—' },
-  { k: 'hmi_pin_enabled', label: 'PIN 访问', v: config.value?.hmi_pin_enabled ? '已启用' : '未启用' },
-  { k: 'workspace', label: '工作区', v: config.value?.workspace || '—' },
+  { k: 'monitor_interval_s', label: t('settings.monitorInterval'), v: config.value?.monitor_interval_s != null ? `${config.value.monitor_interval_s}s` : '—' },
+  { k: 'data_freshness_s', label: t('settings.freshnessGate'), v: config.value?.data_freshness_s != null ? `${config.value.data_freshness_s}s` : '—' },
+  { k: 'coverage_threshold', label: t('settings.coverageThreshold'), v: config.value?.coverage_threshold ?? '—' },
+  { k: 'max_empty_windows', label: t('settings.maxEmptyWindows'), v: config.value?.max_empty_windows ?? '—' },
+  { k: 'learn_gate', label: t('settings.learnGate'), v: (config.value?.learn_gate || '—').toUpperCase() },
+  { k: 'memory_conflict_policy', label: t('settings.conflictPolicy'), v: config.value?.memory_conflict_policy || '—' },
+  { k: 'hmi_pin_enabled', label: t('settings.pinAccess'), v: config.value?.hmi_pin_enabled ? t('settings.enabled') : t('settings.disabled') },
+  { k: 'workspace', label: t('settings.workspacePath'), v: config.value?.workspace || '—' },
 ])
 </script>
 
@@ -87,12 +90,12 @@ const PARAM_ROWS = computed(() => [
   <div class="page st-page">
     <!-- spec §5.6: demo=true → global red DEMO banner across the app top -->
     <div v-if="rt.demo" class="st-demo-banner" role="status">
-      演示环境 · 使用模拟数据，不代表真实设备状态
+      {{ $t('settings.demoBanner') }}
     </div>
 
-    <EmptyState v-if="loadError" label="设置信息加载失败" :hint="loadError">
+    <EmptyState v-if="loadError" :label="$t('settings.loadFailed')" :hint="loadError">
       <button type="button" :disabled="loading" @click="load">
-        {{ loading ? '重试中…' : '重试' }}
+        {{ loading ? $t('settings.retrying') : $t('common.retry') }}
       </button>
     </EmptyState>
 
@@ -104,72 +107,72 @@ const PARAM_ROWS = computed(() => [
       </ObsPanel>
 
       <!-- ─── 服务状态 ─────────────────────────────────────────────────────── -->
-      <ObsPanel title="服务状态">
+      <ObsPanel :title="$t('settings.service')">
         <div class="st-cells">
           <div class="st-cell">
-            <span class="st-k">版本</span>
+            <span class="st-k">{{ $t('settings.version') }}</span>
             <span class="st-v mono">{{ version?.version || '—' }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">健康</span>
+            <span class="st-k">{{ $t('settings.health') }}</span>
             <span class="st-v" :style="{ color: health?.status === 'ok' ? 'var(--ok)' : 'var(--warn)' }">
-              {{ health?.status === 'ok' ? '正常' : (health?.status || '—') }}
+              {{ health?.status === 'ok' ? $t('settings.healthOk') : (health?.status || '—') }}
             </span>
           </div>
           <div class="st-cell">
-            <span class="st-k">资产</span>
+            <span class="st-k">{{ $t('settings.assets') }}</span>
             <span class="st-v mono">
-              {{ health?.assets_with_snapshots ?? '—' }} / {{ health?.assets ?? '—' }} 有快照
+              {{ $t('settings.withSnapshots', { n: health?.assets_with_snapshots ?? '—', total: health?.assets ?? '—' }) }}
             </span>
           </div>
           <div class="st-cell">
-            <span class="st-k">调度器</span>
+            <span class="st-k">{{ $t('settings.scheduler') }}</span>
             <span class="st-v" :style="{ color: sched?.running ? 'var(--ok)' : 'var(--crit)' }">
-              {{ sched?.running ? '运行中' : '未运行' }}
+              {{ sched?.running ? $t('settings.running') : $t('settings.stopped') }}
             </span>
             <span v-if="sched?.last_tick_age_s != null" class="st-sub mono">
-              上次运行于 {{ Math.round(sched.last_tick_age_s) }} 秒前
+              {{ $t('settings.lastTick', { n: Math.round(sched.last_tick_age_s) }) }}
             </span>
           </div>
           <div class="st-cell">
-            <span class="st-k">网关</span>
+            <span class="st-k">{{ $t('settings.gateway') }}</span>
             <span class="st-v">{{ health?.gateway || '—' }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">PIN</span>
-            <span class="st-v">{{ version?.pin_enabled ? '已启用' : '未启用' }}</span>
+            <span class="st-k">{{ $t('settings.pin') }}</span>
+            <span class="st-v">{{ version?.pin_enabled ? $t('settings.enabled') : $t('settings.disabled') }}</span>
           </div>
         </div>
       </ObsPanel>
 
       <!-- ─── 运行观测 ─────────────────────────────────────────────────────── -->
-      <ObsPanel title="运行统计">
+      <ObsPanel :title="$t('settings.stats')">
         <div class="st-cells">
           <div class="st-cell">
-            <span class="st-k">模型成功率</span>
+            <span class="st-k">{{ $t('settings.providerSuccess') }}</span>
             <span class="st-v mono" :style="{ color: (providers?.success_rate ?? 0) >= 0.9 ? 'var(--ok)' : 'var(--warn)' }">
               {{ fmtPct(providers?.success_rate) }}</span>
-            <span class="st-sub mono">{{ providers?.ok ?? '—' }} / {{ providers?.calls ?? '—' }} 次调用</span>
+            <span class="st-sub mono">{{ $t('settings.calls', { ok: providers?.ok ?? '—', calls: providers?.calls ?? '—' }) }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">门禁拦截</span>
+            <span class="st-k">{{ $t('settings.gatedRefusals') }}</span>
             <span class="st-v mono">{{ providers?.gated_refusals ?? '—' }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">MTTA</span>
+            <span class="st-k">{{ $t('settings.mtta') }}</span>
             <span class="st-v mono">{{ fmtS(alertsMeta?.mtta_s) }}</span>
-            <span class="st-sub mono">告警 {{ alertsMeta?.total ?? '—' }} · 未确认 {{ alertsMeta?.unacked ?? '—' }}</span>
+            <span class="st-sub mono">{{ $t('settings.alertsTotal', { total: alertsMeta?.total ?? '—', unacked: alertsMeta?.unacked ?? '—' }) }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">工作区</span>
+            <span class="st-k">{{ $t('settings.workspace') }}</span>
             <span class="st-v mono">{{ fmtBytes(storage?.workspace_bytes) }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">磁盘剩余</span>
+            <span class="st-k">{{ $t('settings.diskFree') }}</span>
             <span class="st-v mono">{{ fmtBytes(storage?.disk_free_bytes) }}</span>
           </div>
           <div class="st-cell">
-            <span class="st-k">平均耗时</span>
+            <span class="st-k">{{ $t('settings.avgElapsed') }}</span>
             <span class="st-v mono">{{ fmtS(providers?.avg_elapsed_s) }}</span>
           </div>
         </div>
@@ -177,26 +180,26 @@ const PARAM_ROWS = computed(() => [
         <div v-if="perAsset.length" class="st-perasset">
           <div v-for="a in perAsset" :key="a.asset_id" class="st-pa-row">
             <span class="st-pa-name">{{ rt.assetById(a.asset_id)?.name || a.asset_id }}</span>
-            <span class="st-pa-v mono">快照 {{ a.snapshot_count ?? '—' }}/{{ a.snapshot_cap ?? '—' }}</span>
-            <span class="st-pa-v mono">审计 {{ a.runlog_rows ?? '—' }}</span>
-            <span class="st-pa-v mono">磁盘 {{ fmtBytes(a.disk_bytes) }}</span>
+            <span class="st-pa-v mono">{{ $t('settings.snapshots', { n: a.snapshot_count ?? '—', cap: a.snapshot_cap ?? '—' }) }}</span>
+            <span class="st-pa-v mono">{{ $t('settings.auditRows', { n: a.runlog_rows ?? '—' }) }}</span>
+            <span class="st-pa-v mono">{{ $t('settings.disk', { size: fmtBytes(a.disk_bytes) }) }}</span>
           </div>
         </div>
       </ObsPanel>
 
       <!-- ─── 运行参数（只读） ─────────────────────────────────────────────── -->
-      <ObsPanel title="运行参数">
+      <ObsPanel :title="$t('settings.params')">
         <div class="st-cells">
           <div v-for="row in PARAM_ROWS" :key="row.k" class="st-cell">
             <span class="st-k">{{ row.label }}</span>
             <span class="st-v mono">{{ row.v }}</span>
           </div>
           <div v-for="c in crons" :key="c.k" class="st-cell">
-            <span class="st-k">{{ c.label }}计划</span>
+            <span class="st-k">{{ c.label }}</span>
             <span class="st-v mono">{{ c.v }}</span>
           </div>
         </div>
-        <p class="st-note">运行参数只读展示 — 修改需在服务器编辑配置后重启服务。</p>
+        <p class="st-note">{{ $t('settings.paramsNote') }}</p>
       </ObsPanel>
     </div>
   </div>

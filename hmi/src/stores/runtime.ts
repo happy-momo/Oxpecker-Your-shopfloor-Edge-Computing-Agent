@@ -5,6 +5,8 @@
 import { defineStore } from 'pinia'
 import { api, connectSSE, setToken, UnauthorizedError, SSEStatus } from '../api/http'
 import { ackAllAsset, ackAllFleet } from '../api'
+import { i18n } from '../i18n'
+import { apiMsg } from '../i18n/apiMsg'
 
 export interface MetricLive {
   key: string
@@ -225,7 +227,7 @@ export const useRuntime = defineStore('runtime', {
           while (true) {
             const pin = await askPin(authError)
             if (!pin) {
-              this.loadError = '需要 PIN 授权才能连接服务，请重试。'
+              this.loadError = i18n.global.t('pin.requiredToConnect')
               break
             }
             let r: { enabled?: boolean; token?: string }
@@ -239,8 +241,8 @@ export const useRuntime = defineStore('runtime', {
             } catch (pinError) {
               this.pinRequired = true
               authError = pinError instanceof Error
-                ? `PIN 验证失败：${pinError.message}`
-                : 'PIN 验证失败，请重试。'
+                ? i18n.global.t('pin.verifyFailed', { msg: apiMsg(pinError) })
+                : i18n.global.t('pin.verifyFailedRetry')
               continue
             }
             setToken(r?.token || '')

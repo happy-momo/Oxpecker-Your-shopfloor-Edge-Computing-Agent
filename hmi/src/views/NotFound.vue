@@ -7,7 +7,7 @@
 
 <template>
   <div class="stub">
-    <span class="eyebrow">页面不存在</span>
+    <span class="eyebrow">{{ $t('common.notFound') }}</span>
   </div>
 </template>
 

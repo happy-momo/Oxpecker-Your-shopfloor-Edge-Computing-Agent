@@ -24,8 +24,10 @@
 // reference (AssetDetail re-mounts TabLive on tab switch; the store card is
 // refreshed here so the live tab picks the new bands up too).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Send } from '@lucide/vue'
 import { fetchAsset, patchThresholds, sendFeedback } from '../../api'
+import { apiMsg } from '../../i18n/apiMsg'
 import { useRuntime } from '../../stores/runtime'
 import { toast } from '../../stores/toast'
 import ObsPanel from '../../components/ObsPanel.vue'
@@ -37,6 +39,7 @@ import type { MetricSpecMeta } from '../../theme/meta'
 const props = defineProps<{ assetId: string }>()
 
 const rt = useRuntime()
+const { t } = useI18n()
 
 // ------------------------------------------------------------------ shapes --
 interface DowntimeWindow {
@@ -143,7 +146,7 @@ async function load(): Promise<void> {
       .map((m: MetricSpecMeta) => ({ ...m }))
   } catch (e) {
     if (mySeq !== seq) return
-    loadError.value = e instanceof Error ? e.message : '资产档案加载失败'
+    loadError.value = apiMsg(e)
     detail.value = null
     specs.value = []
   } finally {
@@ -168,9 +171,9 @@ interface EditForm {
   crit_max: string
 }
 const FIELDS: Array<keyof EditForm> = ['warn_min', 'warn_max', 'crit_min', 'crit_max']
-const FIELD_LABEL: Record<keyof EditForm, string> = {
-  warn_min: '警告下限', warn_max: '警告上限',
-  crit_min: '严重下限', crit_max: '严重上限',
+const FIELD_LABEL_KEY: Record<keyof EditForm, string> = {
+  warn_min: 'asset.warnMin', warn_max: 'asset.warnMax',
+  crit_min: 'asset.critMin', crit_max: 'asset.critMax',
 }
 
 const editKey = ref('')
@@ -207,7 +210,7 @@ function parseField(raw: string): Parsed {
 /** per-field inline error (finite check is per-field) */
 function fieldError(f: keyof EditForm): string {
   if (editKey.value && parseField(editForm[f]).kind === 'bad') {
-    return `${FIELD_LABEL[f]} 必须是有限数字`
+    return t('asset.mustBeFinite', { field: t(FIELD_LABEL_KEY[f]) })
   }
   return ''
 }
@@ -230,12 +233,12 @@ const formError = computed<string>(() => {
   const wm = get('warn_min'), wx = get('warn_max')
   const cm = get('crit_min'), cx = get('crit_max')
   if (wm === 'bad' || wx === 'bad' || cm === 'bad' || cx === 'bad') return ''
-  if (wm !== null && wx !== null && wm > wx) return '警告下限必须 ≤ 警告上限'
-  if (cm !== null && cx !== null && cm > cx) return '严重下限必须 ≤ 严重上限'
+  if (wm !== null && wx !== null && wm > wx) return t('asset.warnOrder')
+  if (cm !== null && cx !== null && cm > cx) return t('asset.critOrder')
   // genuine overlap: crit band intersects the warn band (either ordering)
   if (wm !== null && wx !== null && cm !== null && cx !== null &&
       cx > wm && cm < wx) {
-    return '严重区间与警告区间重叠 — 严重应高于（或低于）警告区间'
+    return t('asset.bandOverlap')
   }
   return ''
 })
@@ -254,7 +257,7 @@ async function saveEdit(): Promise<void> {
     if (p.kind === 'ok') body[f] = p.v
   }
   if (!Object.keys(body).length) {
-    toast('没有修改的值', 'warn')
+    toast(t('asset.noChangedValues'), 'warn')
     resetEdit()
     return
   }
@@ -263,7 +266,7 @@ async function saveEdit(): Promise<void> {
     const r = await patchThresholds(props.assetId, editKey.value, body)
     const changed = r?.changed && Object.keys(r.changed).length
     if (changed) {
-      toast(`阈值已更新（${editKey.value}）并写入审计`)
+      toast(t('asset.thresholdUpdated', { key: editKey.value }))
       // CRITICAL: replace the spec OBJECTS (new references) so the bands —
       // MetricBand here AND MetricChart in 实时 — redraw without a data change.
       // The server returns the merged metric; prefer it over a re-fetch, and
@@ -274,12 +277,12 @@ async function saveEdit(): Promise<void> {
       syncStoreSpecs()
       resetEdit()
     } else {
-      toast('没有实际变更', 'warn')
+      toast(t('asset.noActualChange'), 'warn')
       resetEdit()
     }
   } catch (e) {
     // server-side rejection (race, config file unavailable) — surface inline
-    toast(e instanceof Error ? `阈值更新失败：${e.message}` : '阈值更新失败', 'crit')
+    toast(e instanceof Error ? t('asset.thresholdFailed', { msg: apiMsg(e) }) : t('asset.thresholdFailedPlain'), 'crit')
   } finally {
     saving.value = false
   }
@@ -312,10 +315,10 @@ async function submitFeedback(): Promise<void> {
   feedbackSending.value = true
   try {
     await sendFeedback(props.assetId, note)
-    toast('反馈已提交，将进入学习参考')
+    toast(t('asset.feedbackSent'))
     feedback.value = ''
   } catch (e) {
-    toast(e instanceof Error ? `反馈提交失败：${e.message}` : '反馈提交失败', 'crit')
+    toast(e instanceof Error ? t('asset.feedbackFailed', { msg: apiMsg(e) }) : t('asset.feedbackFailedPlain'), 'crit')
   } finally {
     feedbackSending.value = false
   }
@@ -326,28 +329,28 @@ async function submitFeedback(): Promise<void> {
   <div class="ts">
     <!-- ─── profile + downtime ───────────────────────────────────────────── -->
     <div class="ts-left">
-      <ObsPanel title="设备档案">
-        <EmptyState v-if="loadError" label="档案加载失败" :hint="loadError" />
+      <ObsPanel :title="$t('asset.profile')">
+        <EmptyState v-if="loadError" :label="$t('asset.profileLoadFailed')" :hint="loadError" />
         <template v-else-if="detail">
           <div class="ts-profile">
             <div class="ts-cell ts-cell-wide">
-              <span class="ts-k">描述</span>
+              <span class="ts-k">{{ $t('asset.description') }}</span>
               <span class="ts-v">{{ detail.description || '—' }}</span>
             </div>
             <div class="ts-cell">
-              <span class="ts-k">采样频率</span>
+              <span class="ts-k">{{ $t('asset.sampleFreq') }}</span>
               <span class="ts-v mono">{{ detail.sample_freq_s ?? '—' }}s</span>
             </div>
             <div class="ts-cell">
-              <span class="ts-k">分析窗口</span>
+              <span class="ts-k">{{ $t('asset.window') }}</span>
               <span class="ts-v mono">{{ detail.window_s ?? '—' }}s</span>
             </div>
             <div class="ts-cell">
-              <span class="ts-k">数据源</span>
+              <span class="ts-k">{{ $t('scope.source') }}</span>
               <span class="ts-v">{{ detail.source_kind || '—' }}</span>
             </div>
             <div class="ts-cell">
-              <span class="ts-k">设备类型</span>
+              <span class="ts-k">{{ $t('asset.kindLabel') }}</span>
               <span class="ts-v">{{ detail.kind || '—' }}</span>
             </div>
           </div>
@@ -357,26 +360,26 @@ async function submitFeedback(): Promise<void> {
       </ObsPanel>
 
       <!-- 计划停机窗 (display only — no edit affordance, copy stays honest) -->
-      <ObsPanel title="计划停机窗">
+      <ObsPanel :title="$t('asset.downtime')">
         <div v-if="downtime.length" class="ts-dt">
           <div v-for="(w, i) in downtime" :key="i" class="ts-dt-row mono">
             <span class="ts-dt-start">{{ (w.start || '—').replace('T', ' ').slice(0, 19) }}</span>
             <span class="ts-dt-arrow">→</span>
             <span class="ts-dt-end">{{ (w.end || '—').replace('T', ' ').slice(0, 19) }}</span>
           </div>
-          <p class="ts-dt-note">窗内空窗口不计告警（计划停机豁免）。</p>
+          <p class="ts-dt-note">{{ $t('asset.downtimeNote') }}</p>
         </div>
-        <EmptyState v-else label="未配置停机窗" hint="窗内空样本会被判定为离线而非计划停机" />
+        <EmptyState v-else :label="$t('asset.noDowntime')" :hint="$t('asset.noDowntimeHint')" />
       </ObsPanel>
 
       <!-- ─── footer: 提交反馈 ──────────────────────────────────────────────── -->
-      <ObsPanel title="提交反馈">
+      <ObsPanel :title="$t('asset.feedback')">
         <div class="ts-fb">
           <textarea
             v-model="feedback"
             class="ts-fb-input"
             rows="3"
-            placeholder="运行观察、阈值建议、误报/漏报 — 提交后进入学习参考"
+            :placeholder="$t('asset.feedbackPlaceholder')"
             :maxlength="2000"
           />
           <div class="ts-fb-foot">
@@ -388,7 +391,7 @@ async function submitFeedback(): Promise<void> {
               @click="submitFeedback"
             >
               <Send :size="13" :stroke-width="1.5" />
-              <span>{{ feedbackSending ? '提交中…' : '提交反馈' }}</span>
+              <span>{{ feedbackSending ? $t('asset.feedbackSending') : $t('asset.feedback') }}</span>
             </button>
           </div>
         </div>
@@ -398,15 +401,15 @@ async function submitFeedback(): Promise<void> {
     <!-- ─── thresholds: band + inline editor per metric ──────────────────── -->
     <div class="ts-right">
       <ObsPanel
-        title="指标阈值"
+        :title="$t('asset.thresholds')"
         :meta="specs.length !== filteredSpecs.length
-          ? `命中 ${filteredSpecs.length} / ${specs.length} 项`
-          : specs.length ? `${specs.length} 项` : undefined"
+          ? $t('asset.hitsOf', { n: filteredSpecs.length, total: specs.length })
+          : specs.length ? $t('asset.itemsCount', { n: specs.length }) : undefined"
       >
         <EmptyState
           v-if="!loading && !specs.length"
-          label="无指标配置"
-          hint="资产未定义 metrics，无从编辑阈值"
+          :label="$t('asset.noThresholds')"
+          :hint="$t('asset.noThresholdsHint')"
         />
         <template v-else>
           <!-- search + pager: many-metric assets (50+) previously rendered all
@@ -418,11 +421,11 @@ async function submitFeedback(): Promise<void> {
               class="ts-search"
               type="search"
               inputmode="search"
-              aria-label="搜索指标"
-              :placeholder="`搜索 ${specs.length} 项指标（key / 描述）`"
+              :aria-label="$t('asset.searchMetrics')"
+              :placeholder="$t('asset.searchPlaceholder', { n: specs.length })"
             >
             <span v-if="search" class="ts-search-clear mono" role="button" tabindex="0"
-              aria-label="清除搜索"
+              :aria-label="$t('asset.clearSearch')"
               @click="search = ''; page = 0"
               @keydown.enter.prevent="search = ''; page = 0"
             >✕</span>
@@ -430,8 +433,8 @@ async function submitFeedback(): Promise<void> {
 
           <EmptyState
             v-if="!filteredSpecs.length"
-            label="无匹配指标"
-            :hint="`没有命中 “${search.trim()}” 的指标，试试更短的关键词`"
+            :label="$t('asset.noMatch')"
+            :hint="$t('asset.noMatchHint', { q: search.trim() })"
           />
 
           <div v-else class="ts-metrics">
@@ -452,7 +455,7 @@ async function submitFeedback(): Promise<void> {
                   class="ts-edit-btn"
                   @click="editKey === m.key ? resetEdit() : openEdit(m)"
                 >
-                  {{ editKey === m.key ? '收起' : '编辑' }}
+                  {{ editKey === m.key ? $t('asset.collapseEditor') : $t('common.edit') }}
                 </button>
               </div>
 
@@ -460,31 +463,29 @@ async function submitFeedback(): Promise<void> {
               <div v-if="editKey === m.key" class="ts-editor">
                 <div class="ts-fields">
                   <label v-for="f in FIELDS" :key="f" class="ts-field">
-                    <span class="ts-field-label">{{ FIELD_LABEL[f] }}</span>
+                    <span class="ts-field-label">{{ $t(FIELD_LABEL_KEY[f]) }}</span>
                     <input
                       v-model="editForm[f]"
                       class="ts-input mono"
                       type="number"
                       step="any"
                       inputmode="decimal"
-                      :aria-label="`${m.key} ${FIELD_LABEL[f]}`"
-                      :placeholder="'当前 ' + (typeof m[f] === 'number' ? m[f] : '未设')"
+                      :aria-label="`${m.key} ${$t(FIELD_LABEL_KEY[f])}`"
+                      :placeholder="$t('asset.currentValue', { v: typeof m[f] === 'number' ? m[f] : $t('asset.unset') })"
                     >
                     <span v-if="fieldError(f)" class="ts-err">{{ fieldError(f) }}</span>
                   </label>
                 </div>
-                <p class="ts-rule">
-                  校验：留空保持当前值；warn 下限 ≤ 上限、crit 下限 ≤ 上限；严重与警告区间不得重叠。
-                </p>
+                <p class="ts-rule">{{ $t('asset.ruleNote') }}</p>
                 <p v-if="formError" class="ts-err ts-err-form" role="alert">{{ formError }}</p>
                 <div class="ts-editor-foot">
-                  <button type="button" class="ts-btn" @click="resetEdit">取消</button>
+                  <button type="button" class="ts-btn" @click="resetEdit">{{ $t('common.cancel') }}</button>
                   <button
                     type="button"
                     class="ts-btn ts-btn-primary"
                     :disabled="!canSubmit"
                     @click="saveEdit"
-                  >{{ saving ? '保存中…' : '保存' }}</button>
+                  >{{ saving ? $t('asset.saving') : $t('common.save') }}</button>
                 </div>
               </div>
             </div>
@@ -492,7 +493,7 @@ async function submitFeedback(): Promise<void> {
             <!-- pager: 10 rows per page; hidden when one page fits all -->
             <div v-if="pageCount > 1" class="ts-pager mono">
               <span class="ts-pager-count">
-                第 {{ page + 1 }} / {{ pageCount }} 页 · 共 {{ filteredSpecs.length }} 项
+                {{ $t('asset.pagerTotal', { page: page + 1, total: pageCount, n: filteredSpecs.length }) }}
               </span>
               <span class="ts-pager-spacer" />
               <button
@@ -500,13 +501,13 @@ async function submitFeedback(): Promise<void> {
                 class="ts-pager-btn"
                 :disabled="page <= 0"
                 @click="page--"
-              >上一页</button>
+              >{{ $t('asset.prevPage') }}</button>
               <button
                 type="button"
                 class="ts-pager-btn"
                 :disabled="page >= pageCount - 1"
                 @click="page++"
-              >下一页</button>
+              >{{ $t('asset.nextPage') }}</button>
             </div>
           </div>
         </template>

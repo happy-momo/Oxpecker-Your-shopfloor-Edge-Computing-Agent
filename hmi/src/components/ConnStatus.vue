@@ -19,7 +19,7 @@ const LABEL: Record<'online' | 'reconnecting' | 'connecting', string> = {
   connecting: 'conn.connecting',
 }
 
-const label = computed(() => LABEL[props.conn])
+const label = computed(() => i18n.global.t(LABEL[props.conn]))
 
 // consume the store's 1s reactive clock, not bare Date.now() — the age text
 // must tick every second, not freeze until some other dep happens to change

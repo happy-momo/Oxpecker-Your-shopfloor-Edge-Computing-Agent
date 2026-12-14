@@ -18,7 +18,7 @@ import {
 } from 'reka-ui'
 import { useRuntime, type AssetCard, type SnapshotPayload } from '../stores/runtime'
 import { fetchReports, runNow } from '../api'
-import { levelMeta, stateMeta, trustMeta, trustLabel as trustLabelRaw, type AlertLevel, type AssetState, type TrustLevel } from '../theme/meta'
+import { levelMeta, stateMeta, trustMeta, levelLabel, trustLabel as trustLabelRaw, type AlertLevel, type AssetState, type TrustLevel } from '../theme/meta'
 import { localizeConditionText } from '../copy'
 import { toast } from '../stores/toast'
 import VerdictFrame from '../components/VerdictFrame.vue'
@@ -141,7 +141,7 @@ const trustOf = computed<TrustLevel>(() =>
 // the reticle renders the ALARM verdict word (warn/严重/正常) — state dot keeps
 // the machine state separate so "healthy but alarm-level warn" stays legible
 const verdictColor = computed(() => levelMeta[levelOf.value].color)
-const verdictWord = computed(() => levelMeta[levelOf.value].label)
+const verdictWord = computed(() => levelLabel(levelOf.value))
 
 const stateReason = computed(() =>
   localizeConditionText(
