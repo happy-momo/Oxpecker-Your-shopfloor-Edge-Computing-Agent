@@ -4,27 +4,53 @@
 
 ## 0. 一键部署
 
+Linux（Docker/Compose 或 systemd 裸机）：
+
 ```bash
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
 cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
 bash deploy/install.sh
 ```
 
-脚本自动探测部署形态（有 Docker → Compose；无 → systemd 裸机），一步完成：
-生成 `config.json`（Simulator 演示数据源，跑起来就能看到完整分析流）、
-生成随机 `hmi_pin` 与凭据加密密钥、构建/安装并启动服务、健康检查、
-打印访问地址与 PIN。
+Windows 工控机：
+
+```powershell
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1
+```
+
+脚本自动探测部署形态（有 Docker → Compose；无 → Linux systemd / Windows
+原生 venv），一步完成：生成 `config.json`（Simulator 演示数据源，跑起来
+就能看到完整分析流）、生成随机 `hmi_pin` 与凭据加密密钥、构建/安装并
+启动服务、健康检查、打印访问地址与 PIN。Windows 原生路径还会注册登录
+自启计划任务（`-NoAutostart` 可关闭）。
 
 ```bash
 bash deploy/install.sh --docker    # 强制 Docker/Compose 路径
 bash deploy/install.sh --systemd   # 强制裸机 systemd 路径
 bash deploy/install.sh --demo      # 不生成 PIN（须 loopback 或反代之后）
 bash deploy/install.sh --port 8080
+bash deploy/install.sh --with-llm  # 连同本地推理一起部署（Ollama + 拉模型）
 ```
 
-产物不版本化：`deploy/config.json`（含 PIN）、`deploy/.env`（含
-`OXPECKER_CREDENTIAL_KEY`）、`deploy/data/`（运行时工作区）均在
-`.gitignore` 中，重复执行脚本不会覆盖已有配置。
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Native      # 强制原生 venv 路径
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Docker      # 强制 Docker Desktop 路径
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -WithLLM     # 连同 Ollama 一起装
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Port 8080 -NoAutostart
+```
+
+`--with-llm` / `-WithLLM`：Docker 路径启用 compose 的 `llm` profile（Ollama
+容器 + 自动拉取 `nanobot.runtime.json` 引用的模型，权重落在 `deploy/ollama/`）；
+裸机路径安装主机版 Ollama 并后台拉模型。首次拉取需下载数 GB，完成前
+分析功能优雅降级，采集不受影响。也可单独启用：
+`docker compose --profile llm up -d`。
+
+产物不版本化：`deploy/config.json`（含 PIN）、`deploy/.env` /
+`deploy/credential.key`（含 `OXPECKER_CREDENTIAL_KEY`）、`deploy/data/`
+（运行时工作区）、`deploy/ollama/`（模型权重）均在 `.gitignore` 中，
+重复执行脚本不会覆盖已有配置。
 
 接真实设备：改 `deploy/config.json` 的 `sources` 段（或用 HMI 的
 配置编辑器在线改），然后 `docker compose restart` / `systemctl restart oxpecker`。

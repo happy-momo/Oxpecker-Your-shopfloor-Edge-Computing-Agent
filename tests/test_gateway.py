@@ -226,6 +226,40 @@ def test_resolve_config_path_relative_to_source_file(tmp_path: Path) -> None:
     assert Path(resolved).parent == (tmp_path / "cfg")
 
 
+def test_materialize_runtime_config_ollama_override(tmp_path: Path,
+                                                    monkeypatch) -> None:
+    """OXPECKER_OLLAMA_API_BASE rewrites loopback apiBase into a workspace copy
+    (compose reaches Ollama by service name); remote gateways stay untouched."""
+    from oxpecker.llm.gateway import _materialize_runtime_config
+
+    src = tmp_path / "runtime.json"
+    src.write_text(json.dumps({"providers": {
+        "ollama": {"apiBase": "http://127.0.0.1:11434/v1", "apiKey": "ollama"},
+        "remote": {"apiBase": "https://gw.plant.local/v1", "apiKey": "k"},
+    }}), encoding="utf-8")
+    ws = tmp_path / "ws"
+    cfg = AdviserConfig(workspace=ws,
+                        defaults={"config_path": str(src)})
+
+    # no env → the original file is used as-is
+    monkeypatch.delenv("OXPECKER_OLLAMA_API_BASE", raising=False)
+    assert Path(_materialize_runtime_config(cfg)) == src
+
+    monkeypatch.setenv("OXPECKER_OLLAMA_API_BASE", "http://ollama:11434/v1")
+    out = Path(_materialize_runtime_config(cfg))
+    assert out == ws / "nanobot.runtime.effective.json"
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    assert merged["providers"]["ollama"]["apiBase"] == "http://ollama:11434/v1"
+    assert merged["providers"]["remote"]["apiBase"] == "https://gw.plant.local/v1"
+    # the checked-in original is never rewritten (may be a :ro mount)
+    assert "127.0.0.1" in src.read_text(encoding="utf-8")
+
+    # all providers already remote → nothing to override, original path wins
+    src.write_text(json.dumps({"providers": {
+        "remote": {"apiBase": "https://gw.plant.local/v1"}}}), encoding="utf-8")
+    assert Path(_materialize_runtime_config(cfg)) == src
+
+
 # --------------------------------------------------------------------------- #
 # cron matcher (task 17's engine)
 # --------------------------------------------------------------------------- #

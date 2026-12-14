@@ -220,7 +220,7 @@ class LLMGateway:
         if self._bot is not None:
             return
         self._bot = Nanobot.from_config(
-            config_path=_resolve_config_path(self.config),
+            config_path=_materialize_runtime_config(self.config),
             workspace=self.config.workspace,
         )
         # register the runtime context provider once; reads RequestContext attributes
@@ -439,6 +439,51 @@ def _resolve_config_path(config: AdviserConfig) -> Any:
         if src:
             p = Path(src).parent / p
     return p
+
+
+def _materialize_runtime_config(config: AdviserConfig) -> Any:
+    """Resolve the nanobot runtime config, applying deployment-time overrides.
+
+    Container/compose deployments reach Ollama at a service hostname, not
+    127.0.0.1, but the checked-in runtime config must keep the bare-metal
+    default. OXPECKER_OLLAMA_API_BASE overrides every provider's apiBase
+    whose host is loopback (an explicitly configured remote gateway is left
+    alone). The merged copy lands in the workspace — never next to the
+    read-only mounted original. Without overrides the original path is used.
+    """
+    import os
+
+    p = _resolve_config_path(config)
+    override = os.environ.get("OXPECKER_OLLAMA_API_BASE", "").strip()
+    if p is None or not override:
+        return p
+    from pathlib import Path
+    from urllib.parse import urlparse
+
+    src = Path(p)
+    if not src.is_file():
+        return p
+    try:
+        raw = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        # a broken runtime config is nanobot's error to report, not ours
+        return p
+    changed = False
+    for prov in (raw.get("providers") or {}).values():
+        if not isinstance(prov, dict):
+            continue
+        base = prov.get("apiBase") or ""
+        host = urlparse(base).hostname
+        if host in ("127.0.0.1", "localhost", "::1"):
+            prov["apiBase"] = override
+            changed = True
+    if not changed:
+        return p
+    out = Path(config.workspace) / "nanobot.runtime.effective.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+    return out
 
 
 def _json_prompt(prompt: str) -> str:

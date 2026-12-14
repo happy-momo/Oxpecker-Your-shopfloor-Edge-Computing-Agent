@@ -34,6 +34,10 @@ services:
       # Required when the HMI stores connector credentials; inject from the
       # deployment environment rather than committing the Fernet key.
       OXPECKER_CREDENTIAL_KEY: ${OXPECKER_CREDENTIAL_KEY:-}
+      # --with-llm profile: the runtime config ships 127.0.0.1 (bare-metal
+      # default); the gateway rewrites loopback apiBase to this address in a
+      # workspace copy. Empty (default) keeps the config untouched.
+      OXPECKER_OLLAMA_API_BASE: ${OXPECKER_OLLAMA_API_BASE:-}
       # optional: point the online provider at an intranet gateway without
       # touching the config file
       # - HTTPS_PROXY=http://proxy.plant.local:3128
@@ -47,3 +51,46 @@ services:
       resources:
         limits:
           memory: 1g
+
+  # ── optional local inference (`docker compose --profile llm up -d`) ──────
+  # Ollama serves the models the checked-in nanobot.runtime.json expects;
+  # ollama-init pulls them on first boot (idempotent — `ollama pull` skips
+  # what the volume already has). Model weights persist in ./ollama.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    container_name: oxpecker-ollama
+    restart: unless-stopped
+    volumes:
+      - ./ollama:/root/.ollama
+    # no host port publish by default — only the oxpecker container talks to
+    # it; uncomment to probe from the host: curl http://127.0.0.1:11434/api/tags
+    # ports:
+    #   - "11434:11434"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ollama-init:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    container_name: oxpecker-ollama-init
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      # keep in sync with nanobot.runtime.json modelPresets
+      OXPECKER_LLM_MODELS: ${OXPECKER_LLM_MODELS:-qwen3.5:4b gemma4:latest}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "waiting for ollama…"
+        until ollama list >/dev/null 2>&1; do sleep 2; done
+        for m in $$OXPECKER_LLM_MODELS; do
+          echo "pulling $$m (first run downloads GBs — be patient)…"
+          ollama pull "$$m" || echo "WARN: pull $$m failed — retry: docker compose --profile llm run --rm ollama-init"
+        done
+        echo "models ready."
+    restart: "no"

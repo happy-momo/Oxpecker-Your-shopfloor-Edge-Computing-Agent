@@ -6,6 +6,7 @@
 #   bash deploy/install.sh --systemd  # force the bare-metal systemd path
 #   bash deploy/install.sh --demo     # keep hmi_pin out of the generated config (loopback-only bind)
 #   bash deploy/install.sh --port 8080
+#   bash deploy/install.sh --with-llm # also deploy local inference (Ollama + model pull)
 #
 # What it does (both paths):
 #   1. generates deploy/config.json from config.sample.json (Simulator demo
@@ -27,15 +28,17 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 MODE="auto"       # auto | docker | systemd
 DEMO_PIN="no"
 PORT="8000"
+WITH_LLM="no"
 
 for arg in "$@"; do
   case "$arg" in
     --docker)  MODE="docker" ;;
     --systemd) MODE="systemd" ;;
     --demo)    DEMO_PIN="yes" ;;
+    --with-llm) WITH_LLM="yes" ;;
     --port)    shift; PORT="${1:-8000}" ;;
     --port=*)  PORT="${arg#*=}" ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -50,6 +53,10 @@ rand_pin()   { head -c 64 /dev/urandom | tr -dc '0-9' | head -c 6; }
 rand_fernet() { python3 -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())' 2>/dev/null \
     || python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'; }
 
+# models referenced by nanobot.runtime.json's modelPresets — pulled by
+# --with-llm so the deployed agent can actually analyse, not just collect.
+LLM_MODELS=("qwen3.5:4b" "gemma4:latest")
+
 # ---------------------------------------------------------------- config --
 gen_config() {
   local dest="$1"
@@ -58,6 +65,9 @@ gen_config() {
     return
   fi
   cp "$REPO_DIR/config.sample.json" "$dest"
+  # defaults.config_path resolves relative to the config file's directory —
+  # the runtime config must sit next to it (same rule as the Dockerfile).
+  cp "$REPO_DIR/nanobot.runtime.json" "$(dirname "$dest")/nanobot.runtime.json"
   local pin="none"
   if [[ "$DEMO_PIN" == "yes" ]]; then
     warn "--demo: no PIN; the service must stay loopback-only or behind a proxy"
@@ -99,6 +109,15 @@ deploy_docker() {
   if ! grep -q '"OXPECKER_PORT"' "$env" 2>/dev/null; then
     echo "OXPECKER_PORT=$PORT" >> "$env"
   fi
+  local profile_args=()
+  if [[ "$WITH_LLM" == "yes" ]]; then
+    # gateway rewrites the runtime config's loopback apiBase to the service
+    # hostname (workspace copy); the llm profile adds ollama + model puller
+    if ! grep -q '^OXPECKER_OLLAMA_API_BASE=' "$env" 2>/dev/null; then
+      echo "OXPECKER_OLLAMA_API_BASE=http://ollama:11434/v1" >> "$env"
+    fi
+    profile_args=(--profile llm)
+  fi
   # patch the compose port mapping without touching the checked-in default
   sed -i.bak "s/\"8000:8000\"/\"\${OXPECKER_PORT:-8000}:8000\"/" "$SCRIPT_DIR/docker-compose.yml"
 
@@ -118,7 +137,10 @@ deploy_docker() {
   fi
 
   say "building & starting (first build compiles the HMI — a few minutes)…"
-  (cd "$SCRIPT_DIR" && docker compose up -d --build)
+  (cd "$SCRIPT_DIR" && docker compose "${profile_args[@]}" up -d --build)
+  if [[ "$WITH_LLM" == "yes" ]]; then
+    say "model pull runs in the background (GBs on first run): docker logs -f oxpecker-ollama-init"
+  fi
 
   say "waiting for /api/health…"
   local i
@@ -140,6 +162,37 @@ deploy_docker() {
     stop:     (cd $SCRIPT_DIR && docker compose down)
 ──────────────────────────────────────────────────────────────
 EOF
+}
+
+# ------------------------------------------------------------------ ollama --
+# --with-llm on the bare-metal path: Ollama on the host (the runtime config's
+# 127.0.0.1:11434 default then just works). Model pulls run in the background
+# — GBs on first run; the service degrades gracefully until they land.
+setup_ollama_baremetal() {
+  local SUDO=""
+  [[ "$(id -u)" -eq 0 ]] || SUDO="sudo"
+  if ! have ollama; then
+    have curl || die "--with-llm: curl needed to install Ollama (or install it manually: https://ollama.com/download)"
+    say "installing Ollama (official install script)…"
+    curl -fsSL https://ollama.com/install.sh | sh \
+      || die "Ollama install failed — install manually, then re-run with --with-llm"
+  else
+    say "ollama already installed"
+  fi
+  if have systemctl && systemctl list-unit-files ollama.service >/dev/null 2>&1; then
+    $SUDO systemctl enable --now ollama || true
+  fi
+  local i
+  for i in $(seq 1 30); do
+    if curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1 \
+    || die "ollama not answering on 127.0.0.1:11434 — start it (systemctl start ollama / ollama serve), then re-run"
+  local pull_log="$SCRIPT_DIR/ollama-pull.log"
+  say "pulling models in the background: ${LLM_MODELS[*]} (log: $pull_log)"
+  nohup bash -c 'for m in "$@"; do ollama pull "$m"; done' _ "${LLM_MODELS[@]}" \
+    >"$pull_log" 2>&1 &
 }
 
 # ---------------------------------------------------------------- systemd --
@@ -195,6 +248,10 @@ $(sed "s|--host 0.0.0.0 --port 8000|--host 0.0.0.0 --port $PORT|; s|^Environment
 EOF
   $SUDO systemctl daemon-reload
   $SUDO systemctl enable --now oxpecker
+
+  if [[ "$WITH_LLM" == "yes" ]]; then
+    setup_ollama_baremetal
+  fi
 
   say "waiting for /api/health…"
   local i

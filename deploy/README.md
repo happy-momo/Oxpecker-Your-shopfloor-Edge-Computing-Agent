@@ -4,30 +4,57 @@
 
 ## 0. One-command deployment
 
+Linux (Docker/Compose or bare-metal systemd):
+
 ```bash
 git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
 cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
 bash deploy/install.sh
 ```
 
+Windows industrial PCs:
+
+```powershell
+git clone https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent.git
+cd Oxpecker-Your-shopfloor-Edge-Computing-Agent
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1
+```
+
 The script auto-detects the deployment shape (Docker available → Compose;
-otherwise bare-metal systemd) and does everything in one pass: generates
-`config.json` (simulator demo source — you see the full analysis flow
-immediately), generates a random `hmi_pin` and credential-encryption key,
-builds/installs and starts the service, health-checks it, and prints the
-URL and PIN.
+otherwise Linux systemd / Windows native venv) and does everything in one
+pass: generates `config.json` (simulator demo source — you see the full
+analysis flow immediately), generates a random `hmi_pin` and
+credential-encryption key, builds/installs and starts the service,
+health-checks it, and prints the URL and PIN. The Windows native path also
+registers a logon scheduled task for autostart (disable: `-NoAutostart`).
 
 ```bash
 bash deploy/install.sh --docker    # force the Docker/Compose path
 bash deploy/install.sh --systemd   # force the bare-metal systemd path
 bash deploy/install.sh --demo      # no PIN generated (loopback or behind a proxy only)
 bash deploy/install.sh --port 8080
+bash deploy/install.sh --with-llm  # also deploy local inference (Ollama + model pull)
 ```
 
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Native      # force the native venv path
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Docker      # force the Docker Desktop path
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -WithLLM     # also install Ollama + models
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Port 8080 -NoAutostart
+```
+
+`--with-llm` / `-WithLLM`: the Docker path enables the compose `llm` profile
+(an Ollama container plus an init job that pulls the models referenced by
+`nanobot.runtime.json`; weights persist in `deploy/ollama/`). The bare-metal
+path installs host Ollama and pulls models in the background. First pull
+downloads GBs — until it finishes, analysis degrades gracefully while
+ingestion keeps running. Standalone: `docker compose --profile llm up -d`.
+
 Generated artifacts are never versioned: `deploy/config.json` (contains the
-PIN), `deploy/.env` (contains `OXPECKER_CREDENTIAL_KEY`), and `deploy/data/`
-(runtime workspace) are all in `.gitignore`. Re-running the script never
-overwrites existing configuration.
+PIN), `deploy/.env` / `deploy/credential.key` (contain
+`OXPECKER_CREDENTIAL_KEY`), `deploy/data/` (runtime workspace) and
+`deploy/ollama/` (model weights) are all in `.gitignore`. Re-running the
+script never overwrites existing configuration.
 
 Connecting real devices: edit the `sources` section of `deploy/config.json`
 (or use the HMI's configuration editor at runtime), then
