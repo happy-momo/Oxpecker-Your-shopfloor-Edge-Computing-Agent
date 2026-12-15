@@ -4,6 +4,48 @@
 
 ---
 
+## 0.9.0 — 2026-12-15（产品化发布：Windows 一键部署、LLM 编排、验收缺陷收口、文档体系）
+
+面向真实现场部署的 minor 版本：一键安装覆盖 Windows/Linux，本地推理可选一并编排；
+验收实测发现的五项缺陷全部修复；文档从 MVP 叙事升级为产品叙事。后端测试 495 项收集
+（Windows 本地 491 绿 + 4 项 opcua 扫描项仅 Linux CI），ruff/mypy 双零告警。
+
+### 新能力
+
+- **Windows 一键安装** `deploy/install.ps1`：自动探测 Docker Desktop / 原生 venv 双路径；
+  生成 PIN 与 Fernet 密钥（无依赖 fallback）；隐藏进程启动 + 登录自启计划任务；幂等重跑。
+  参数 `-Native/-Docker/-WithLLM/-Demo/-Port/-NoAutostart`。实测暴露并修复两个真实缺陷：
+  PS 5.1 UTF8 BOM 破坏 json.load（改 WriteAllText 无 BOM）；安装器未复制 nanobot.runtime.json
+  到生成配置旁（install.sh 存量缺陷同步修复）。
+- **LLM 一并编排**：compose 新增 `llm` profile（ollama + ollama-init 拉模型容器，
+  `OXPECKER_LLM_MODELS` 可配）；install.sh `--with-llm`（Docker 走 profile / systemd 装主机
+  Ollama）；gateway 新增运行时配置物化：`OXPECKER_OLLAMA_API_BASE` 环境变量把 loopback
+  apiBase 重写进工作区副本，原文件/远端网关不动（容器内访问主机 Ollama 零手改配置）。
+
+### 缺陷修复（验收实测发现）
+
+- **win32 事件循环**：Windows Proactor 策略下 MQTT/OPCUA 采集全灭——cli.py 与 conftest
+  统一 Selector 策略。
+- **LLMUsage 归一化**：无 `.get` 的对象使 learn 写审计崩溃——gateway.to_dict 归一化。
+- **调度有界锁 + 去重**：后台 LLM 任务持锁拖停整个调度、cron 重复排队——scheduler
+  有界锁 + in-flight 去重；cron 报告成功补写审计行（带 provider+tokens）。
+- **HMI**：dev-proxy Origin 重写、PIN 锁定空状态、i18n 迁移收尾。
+
+### 文档与品牌（产品化）
+
+- **双语 README 重写**：去 MVP 定位/鸟寓言/star 乞求/外链封面；SEO 副标题覆盖四协议；
+  可验证测试徽章；文档矩阵表。头部：像素车间动画 → 封面插画 → 标题 → 横幅图表。
+- **three.js 像素车间 hero**（docs/hero/）：等距 voxel 场景，CNC/窑炉/泵机/传送带分走
+  OPC UA/Modbus/MQTT/REST 汇入边缘 Agent；信任门禁拒绝、本地 LLM 机柜、安灯、审计台、
+  知识账本闭环；确定性 8s 时间轴，可拖拽环绕。README 用同场景逐帧捕获的 48 帧 GIF；
+  pages.yml 自动发布 docs/ 到 GitHub Pages（首次自启用）。
+- **操作手册** docs/manual.md：双语 8 章——概念/全量配置参考（默认值以 config/model.py
+  为准）/连接器契约（含 Modbus register_map）/环境变量/API 速览/审计知识存储安全。
+- **运行时序图**：双语 README 新增 mermaid sequenceDiagram（监控循环 + 门禁分支问答路径）。
+- CONTRIBUTING/DESIGN 产品定位同步。
+
+---
+
 ## 0.8.9 — 2026-12-11（P1 收口：版本事实源、门禁闭环、告警缓存、store 线程安全）
 
 全量分析后的四项 P1 修复批次。后端测试 493 项全绿（新增 7 项），ruff/mypy 双零告警。

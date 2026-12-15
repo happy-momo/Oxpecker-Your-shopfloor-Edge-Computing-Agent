@@ -16,7 +16,7 @@ services:
     # edge-image.yml on every v* tag. `docker compose up -d` pulls it directly;
     # `docker compose up -d --build` builds locally from the checkout instead
     # (development / custom patches).
-    image: ghcr.io/happy-momo/oxpecker:0.8.9
+    image: ghcr.io/happy-momo/oxpecker:0.9.0
     build:
       context: ..
       dockerfile: Dockerfile
