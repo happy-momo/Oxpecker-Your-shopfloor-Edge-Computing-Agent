@@ -2,7 +2,6 @@
 
 <img src="docs/pixel-loop.gif" alt="Oxpecker shopfloor trust loop — CNC, kiln, pump and conveyor stream samples over OPC UA, Modbus TCP, MQTT and REST into one edge agent; deterministic facts pass a trust gate, a local LLM explains, answers reach the operator beside an andon light, feedback grows a versioned memory ledger, and every step lands in the audit runlog" width="960"/>
 
-<sub>One shopfloor, four protocols, one trust loop — an isometric voxel scene rendered with three.js. <a href="https://happy-momo.github.io/Oxpecker-Your-shopfloor-Edge-Computing-Agent/hero/">Open the interactive version</a> (drag to orbit, scroll to zoom).</sub>
 
 <img src="docs/cover.png" alt="Oxpecker cover — the oxpecker perched on a rhino amid factory telemetry: robotic arms, conveyors, dashboards and a knowledge graph of hexagonal cells" width="960"/>
 
