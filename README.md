@@ -1,15 +1,12 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/oxpecker-dark.svg"/>
-  <img src="docs/oxpecker.svg" alt="Oxpecker mark" width="120"/>
-</picture>
-
 <img src="docs/pixel-loop.gif" alt="Oxpecker shopfloor trust loop — CNC, kiln, pump and conveyor stream samples over OPC UA, Modbus TCP, MQTT and REST into one edge agent; deterministic facts pass a trust gate, a local LLM explains, answers reach the operator beside an andon light, feedback grows a versioned memory ledger, and every step lands in the audit runlog" width="960"/>
 
 <sub>One shopfloor, four protocols, one trust loop — an isometric voxel scene rendered with three.js. <a href="https://happy-momo.github.io/Oxpecker-Your-shopfloor-Edge-Computing-Agent/hero/">Open the interactive version</a> (drag to orbit, scroll to zoom).</sub>
 
 # Oxpecker
+
+<img src="docs/readme-hero-en.svg" alt="Evidence before inference — industrial signals become deterministic numpy facts, pass a trust gate, and reach the LLM only as bounded context; every outcome is recorded for audit" width="1200"/>
 
 **Shopfloor edge computing agent — industrial LLM observability for OPC UA, Modbus TCP, MQTT and REST telemetry.**
 
@@ -157,6 +154,51 @@ What the gates do when data can't be trusted:
 | Fresh snapshot, sufficient samples and coverage | Analysis + interpretation, data-scope metadata attached |
 | Fresh but thin (low coverage / few samples) | Refused — unless a deterministic warn/critical verdict exists, then degraded pass with low-confidence annotation |
 | No snapshot, or stale | **Refused before any model call**, reason written to the runlog |
+
+### Runtime sequence
+
+One monitoring cycle, then an operator question — the same gates guard both paths:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant DEV as Device
+    participant ING as Connector
+    participant SCH as Scheduler
+    participant ANA as numpy engine
+    participant WS as Workspace
+    participant API as FastAPI + HMI
+    participant GATE as Read gate
+    participant LLM as LLM gateway
+    participant OP as Operator
+
+    loop every monitor interval
+        SCH->>ING: poll asset
+        ING->>DEV: read (OPC UA / Modbus / MQTT / REST)
+        DEV-->>ING: raw samples
+        ING->>ANA: window samples
+        ANA->>WS: archive AnalyticsSnapshot
+        ANA-->>SCH: state + trust level
+        SCH->>WS: append audit line
+        SCH-->>API: event bus → SSE push
+    end
+
+    OP->>API: ask about the asset
+    API->>GATE: snapshot + freshness + coverage check
+    alt data trusted
+        GATE->>WS: fetch bounded context (snapshot + MEMORY.md slice)
+        GATE->>LLM: task-routed request
+        LLM-->>API: grounded answer + evidence + provider metadata
+        API-->>OP: answer with data scope
+    else missing / stale / thin
+        GATE->>WS: record refusal reason
+        GATE-->>API: refused — no model call
+        API-->>OP: refusal with reason
+    end
+    OP->>API: feedback / ack
+    API->>WS: append to audit runlog
+    Note over WS: scheduled learning distills verified facts into MEMORY.md
+```
 
 ### Architecture
 

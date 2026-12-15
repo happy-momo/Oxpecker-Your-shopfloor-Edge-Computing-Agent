@@ -1,15 +1,12 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="oxpecker-dark.svg"/>
-  <img src="oxpecker.svg" alt="Oxpecker 徽标" width="120"/>
-</picture>
-
 <img src="pixel-loop.gif" alt="Oxpecker 车间信任闭环——CNC、窑炉、泵机、传送带分别通过 OPC UA、Modbus TCP、MQTT、REST 向同一个边缘 Agent 输送样本；确定性事实经过信任门禁，本地 LLM 负责解释，答案送达安灯旁的操作员，反馈汇入版本化知识账本，每一步都写入审计流水" width="960"/>
 
 <sub>一个车间、四种协议、一条信任闭环 —— three.js 等距体素渲染。<a href="https://happy-momo.github.io/Oxpecker-Your-shopfloor-Edge-Computing-Agent/hero/">打开可交互版本</a>（拖拽旋转视角，滚轮缩放）。</sub>
 
 # Oxpecker
+
+<img src="readme-hero-zh-CN.svg" alt="先证据，后推理——工业信号经 numpy 计算为确定性事实，通过信任门禁后才以受限上下文进入 LLM；每一步结果都写入审计" width="1200"/>
 
 **车间边缘计算 Agent —— 面向 OPC UA、Modbus TCP、MQTT、REST 工业遥测的 LLM 观测系统。**
 
@@ -138,6 +135,51 @@ Oxpecker 与现有 SCADA/Grafana 体系互补：在已有遥测之上叠加解�
 | 快照新鲜、样本与覆盖率充足 | 分析 + 解读，附数据范围元信息 |
 | 新鲜但单薄（低覆盖/少样本） | 拒绝——除非已有确定性 warn/critical 判定，则降级放行并附低置信标注 |
 | 无快照或已过期 | **任何模型调用之前拒绝**，原因写入审计账本 |
+
+### 运行时序
+
+一个监控周期，加一次操作员提问——两条路径由同一套门禁把关：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant DEV as 设备
+    participant ING as 连接器
+    participant SCH as 调度器
+    participant ANA as numpy 引擎
+    participant WS as 工作区
+    participant API as FastAPI + HMI
+    participant GATE as 读取门禁
+    participant LLM as LLM 网关
+    participant OP as 操作员
+
+    loop 每个监控周期
+        SCH->>ING: 轮询资产
+        ING->>DEV: 读取（OPC UA / Modbus / MQTT / REST）
+        DEV-->>ING: 原始样本
+        ING->>ANA: 窗口样本
+        ANA->>WS: 归档 AnalyticsSnapshot
+        ANA-->>SCH: 状态 + 可信度
+        SCH->>WS: 追加审计行
+        SCH-->>API: 事件总线 → SSE 推送
+    end
+
+    OP->>API: 提问该资产
+    API->>GATE: 检查快照 + 新鲜度 + 覆盖率
+    alt 数据可信
+        GATE->>WS: 取有界上下文（快照 + MEMORY.md 片段）
+        GATE->>LLM: 按任务路由请求
+        LLM-->>API: 有据回答 + 证据 + Provider 元信息
+        API-->>OP: 附数据范围的答案
+    else 缺失 / 过期 / 单薄
+        GATE->>WS: 记录拒绝原因
+        GATE-->>API: 拒绝——不调用模型
+        API-->>OP: 带原因的拒绝
+    end
+    OP->>API: 反馈 / 确认
+    API->>WS: 写入审计账本
+    Note over WS: 定时学习将已验证事实蒸馏进 MEMORY.md
+```
 
 ### 技术架构
 
