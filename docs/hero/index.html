@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Oxpecker — the shopfloor trust loop</title>
+<style>
+  html,body{margin:0;height:100%;background:#0d1117;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  /* Mosaic: render tiny, upscale with nearest-neighbour — real pixel edges. */
+  canvas{image-rendering:pixelated;image-rendering:crisp-edges;display:block}
+  #hint{position:fixed;right:10px;bottom:8px;color:#484f58;font:11px "Courier New",monospace;
+        pointer-events:none;letter-spacing:1px}
+  body.clean #hint{display:none}
+</style>
+</head>
+<body>
+<div id="hint">DRAG TO ORBIT · SCROLL TO ZOOM</div>
+<script src="three.min.js"></script>
+<script>
+"use strict";
+/* Oxpecker hero — a small shopfloor where four machines speak four protocols
+   (OPC UA / Modbus TCP / MQTT / REST) to one edge agent. Deterministic facts
+   pass a trust gate, a local LLM explains, answers reach the operator, and
+   feedback grows a versioned memory ledger. Every step hits the audit runlog.
+   Deterministic 8-second timeline: window.tick(t) renders any phase, so frames
+   can be captured offline for the README GIF. Everything is a function of t. */
+
+const C = {
+  bg:0x0d1117, ground:0x10161f, grid:0x1c2530,
+  panel:0x161b22, wall:0x151d29, window:0x1f3a5f,
+  steel:0x2d333b, steelDark:0x21262d, steelLite:0x444c56,
+  blue:0x58a6ff, green:0x3fb950, greenHi:0x39d353, gold:0xd29922,
+  red:0xf85149, amber:0xe3b341, purple:0xbc8cff, cyan:0x76e3ea,
+  skin:0xe8b88a, shirt:0x388bfd, dark:0x010409, white:0xe6edf3,
+};
+
+const renderer = new THREE.WebGLRenderer({antialias:false, preserveDrawingBuffer:true});
+renderer.setPixelRatio(1);
+const BASE_W = 480, BASE_H = 270;           // mosaic source resolution (16:9)
+renderer.setSize(BASE_W, BASE_H, false);
+function fit(){                              // integer upscale keeps mosaic square
+  const k = Math.max(1, Math.floor(Math.min(innerWidth/BASE_W, innerHeight/BASE_H)));
+  renderer.domElement.style.width  = BASE_W*k+"px";
+  renderer.domElement.style.height = BASE_H*k+"px";
+}
+fit(); addEventListener("resize", fit);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(C.bg);
+
+const camera = new THREE.OrthographicCamera(-1,1,1,-1,0.1,300);
+const VIEW = { w:47, azim:Math.PI/4, elev:0.55, zoom:1 };
+function placeCamera(){
+  const aspect = BASE_W/BASE_H, halfW = VIEW.w/2*VIEW.zoom, halfH = halfW/aspect;
+  camera.left=-halfW; camera.right=halfW; camera.top=halfH; camera.bottom=-halfH;
+  const r = 90;
+  camera.position.set(r*Math.cos(VIEW.elev)*Math.sin(VIEW.azim),
+                      r*Math.sin(VIEW.elev),
+                      r*Math.cos(VIEW.elev)*Math.cos(VIEW.azim));
+  camera.lookAt(0,2.4,0.5);
+  camera.updateProjectionMatrix();
+}
+placeCamera();
+
+/* flat-shaded lambert: faces read as distinct mosaic tones */
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+sun.position.set(18, 30, 12);
+scene.add(sun);
+
+const mat = {};
+function M(hex, emissive){
+  const key = hex+"_"+(emissive||0);
+  if(!mat[key]){
+    const m = new THREE.MeshLambertMaterial({color:hex});
+    if(emissive){ m.emissive = new THREE.Color(hex); m.emissiveIntensity = emissive; }
+    mat[key] = m;
+  }
+  return mat[key];
+}
+const boxGeo = new THREE.BoxGeometry(1,1,1);
+function vox(parent, x,y,z, sx,sy,sz, hex, emissive){
+  const m = new THREE.Mesh(boxGeo, M(hex, emissive));
+  m.position.set(x,y,z); m.scale.set(sx,sy,sz);
+  parent.add(m); return m;
+}
+
+/* ---- bitmap font (3x5), screen-space overlay pass: labels always crisp ---- */
+const FONT = {
+  A:["010","101","111","101","101"], B:["110","101","110","101","110"],
+  C:["011","100","100","100","011"], D:["110","101","101","101","110"],
+  E:["111","100","110","100","111"], F:["111","100","110","100","100"],
+  G:["011","100","101","101","011"], H:["101","101","111","101","101"],
+  I:["111","010","010","010","111"], K:["101","101","110","101","101"],
+  L:["100","100","100","100","111"], M:["101","111","111","101","101"],
+  N:["110","101","101","101","101"], O:["010","101","101","101","010"],
+  P:["110","101","110","100","100"], Q:["010","101","101","011","001"],
+  R:["110","101","110","101","101"], S:["011","100","010","001","110"],
+  T:["111","010","010","010","010"], U:["101","101","101","101","111"],
+  V:["101","101","101","101","010"], W:["101","101","111","111","101"],
+  X:["101","101","010","101","101"], Y:["101","101","010","010","010"],
+  " ":["000","000","000","000","000"],
+};
+const labelScene = new THREE.Scene();
+const PX = VIEW.w / BASE_W;                  // world units per source pixel
+const labelCam = new THREE.OrthographicCamera(-VIEW.w/2, VIEW.w/2, VIEW.w/2*BASE_H/BASE_W, -VIEW.w/2*BASE_H/BASE_W, -10, 10);
+labelCam.position.z = 5;
+function text(str, anchor, dx, dy, cellPx, hex){
+  const g = new THREE.Group();
+  const s = cellPx*PX;
+  /* unlit, unshaded: label pixels keep their exact colour */
+  const lm = new THREE.MeshBasicMaterial({color:hex});
+  let cx = 0;
+  for(const ch of str.toUpperCase()){
+    const glyph = FONT[ch] || FONT[" "];
+    for(let r=0;r<5;r++) for(let c=0;c<3;c++)
+      if(glyph[r][c]==="1"){
+        const m = new THREE.Mesh(boxGeo, lm);
+        m.position.set((cx+c)*s, (4-r)*s, 0);
+        m.scale.set(s, s, s*0.5);
+        g.add(m);
+      }
+    cx += 4;
+  }
+  g.userData = {anchor:new THREE.Vector3(...anchor), dx:dx*PX, dy:dy*PX, w:cx*s};
+  labelScene.add(g); return g;
+}
+const _pv = new THREE.Vector3();
+function placeLabels(){
+  camera.updateMatrixWorld();
+  for(const g of labelScene.children){
+    if(!g.userData.anchor) continue;
+    _pv.copy(g.userData.anchor).project(camera);
+    g.position.set(_pv.x*VIEW.w/2 - g.userData.w/2 + g.userData.dx,
+                   _pv.y*(VIEW.w/2*BASE_H/BASE_W) + g.userData.dy, 0);
+  }
+}
+
+const world = new THREE.Group(); scene.add(world);
+
+/* ---------------- shopfloor shell: slab, hazard line, back wall ---------------- */
+vox(world, 0,-0.5,0, 44,1,26, C.ground);
+for(let gx=-21;gx<=21;gx+=2) for(let gz=-12;gz<=12;gz+=2)
+  if((gx+gz)%4===0) vox(world, gx,0.02,gz, 1.7,0.06,1.7, C.grid);
+/* hazard walkway stripe along the front edge */
+for(let i=0;i<22;i++)
+  vox(world, -21+i*2, 0.06, 12.2, 1.6,0.08,0.7, i%2?C.gold:C.steelDark);
+/* back wall with clerestory windows */
+vox(world, 0,3.0,-12.6, 44,6.0,0.8, C.wall);
+for(let i=0;i<6;i++)
+  vox(world, -17.5+i*7, 4.4, -12.1, 4.2,1.6,0.2, C.window, 0.35);
+vox(world, 0,6.15,-12.6, 44,0.3,1.0, C.steelDark);
+
+/* ---------------- left cell: four machines, four protocols ---------------- */
+const cell = new THREE.Group(); world.add(cell);
+/* CNC mill — OPC UA */
+vox(cell, -16,1.5,-6.5, 4.6,3.0,3.4, C.steel);
+vox(cell, -16,3.2,-6.5, 5.0,0.4,3.8, C.steelDark);
+vox(cell, -16,1.7,-4.7, 2.8,1.7,0.25, C.dark);
+const cncHead = vox(cell, -16,2.0,-4.6, 0.7,0.9,0.3, C.cyan, 0.6);
+vox(cell, -14.0,2.2,-5.2, 0.5,1.6,0.5, C.steelLite);       // control pendant
+/* kiln — Modbus TCP */
+vox(cell, -16,1.6,-0.5, 4.4,3.2,3.4, C.steel);
+vox(cell, -16,3.4,-0.5, 4.8,0.5,3.8, C.steelDark);
+const kilnGlow = vox(cell, -16,1.3,1.35, 2.6,1.4,0.3, C.gold, 0.9);
+vox(cell, -17.2,4.6,-1.2, 1.0,2.2,1.0, C.steelDark);       // chimney
+/* pump — MQTT */
+vox(cell, -16,1.0,5.0, 3.6,2.0,2.8, C.steel);
+vox(cell, -16,2.2,5.0, 4.0,0.4,3.2, C.steelDark);
+const fan = new THREE.Group(); fan.position.set(-16,1.1,6.55); cell.add(fan);
+vox(fan, 0,0,0, 0.35,1.5,0.2, C.cyan, 0.6);
+vox(fan, 0,0,0, 1.5,0.35,0.2, C.cyan, 0.6);
+vox(cell, -14.6,3.3,4.4, 0.15,1.8,0.15, C.steelLite);      // telemetry antenna
+const mqttLed = vox(cell, -14.6,4.3,4.4, 0.35,0.35,0.35, C.blue, 0.9);
+/* conveyor — REST */
+vox(cell, -15,0.8,10.0, 7.0,0.5,1.8, C.steelDark);
+for(const lx of [-18,-15,-12]) vox(cell, lx,0.35,10.0, 0.3,0.7,1.6, C.steelDark);
+const crates = [];
+for(let i=0;i<3;i++) crates.push(vox(cell, -18+i*2.4, 1.35, 10.0, 1.1,0.7,1.1, C.gold));
+
+/* protocol labels sit above each machine, colour = packet colour */
+text("OPC UA", [-16,3.6,-6.5], -44, 12, 1, C.blue);
+text("MODBUS", [-16,3.9,-0.5], -48, 8, 1, C.blue);
+text("MQTT",   [-16,2.6,5.0],  -44, 6, 1, C.blue);
+text("REST",   [-15,1.9,10.0], -40, 6, 1, C.blue);
+text("SHOPFLOOR", [-16,0,12.2], 0, -12, 2, C.blue);
+
+/* ---------------- centre: the edge agent ---------------- */
+const agent = new THREE.Group(); world.add(agent);
+vox(agent, 0,2.6,0, 9.4,5.2,5.4, C.panel);
+vox(agent, 0,5.35,0, 10.0,0.5,6.0, C.steelDark);
+vox(agent, 0,0.25,0, 10.0,0.5,6.0, C.steelDark);
+for(const tx of [-4.85,4.85]) vox(agent, tx,2.6,2.75, 0.3,5.2,0.3, C.green, 0.7);
+vox(agent, 0,5.05,2.75, 9.7,0.3,0.3, C.green, 0.7);
+text("EDGE AGENT", [0,7.6,0], 0, 8, 3, C.greenHi);
+
+/* stage 1 — COMPUTE: live bar chart on the front face */
+const bars = [];
+for(let i=0;i<6;i++) bars.push(vox(agent, -3.4+i*0.62, 1.0, 2.85, 0.45, 1, 0.3, C.green, 0.75));
+vox(agent, -1.85,0.55,2.85, 4.2,0.15,0.3, C.steelLite);
+text("COMPUTE", [-2.6,3.1,2.9], -12, 4, 1, C.white);
+/* stage 2 — GATE: lamp above, sliding shutter below */
+const gateLamp = vox(agent, 1.55,2.55,2.9, 0.7,0.7,0.35, C.greenHi, 1.0);
+const shutter = vox(agent, 1.55,1.35,2.9, 1.5,1.5,0.3, C.steelLite);
+text("GATE", [1.55,3.1,2.9], 0, 4, 1, C.white);
+/* stage 3 — EXPLAIN: typing dots */
+const dots = [];
+for(let i=0;i<3;i++) dots.push(vox(agent, 3.1+i*0.55, 1.6, 2.9, 0.32,0.32,0.3, C.cyan, 0.9));
+text("EXPLAIN", [4.4,3.1,2.9], 40, 4, 1, C.white);
+/* status LEDs + alert beacon on top */
+const leds = [];
+for(let i=0;i<4;i++) leds.push(vox(agent, -3.6+i*0.8, 5.75, -2.0, 0.35,0.35,0.35, C.green, 0.9));
+vox(agent, 3.6,5.85,-1.8, 0.5,0.5,0.5, C.steelDark);
+const beacon = vox(agent, 3.6,6.35,-1.8, 0.45,0.55,0.45, C.amber, 0.4);
+
+/* ---------------- local inference rack behind the agent ---------------- */
+const rack = new THREE.Group(); world.add(rack);
+vox(rack, 5.5,2.2,-8.5, 3.0,4.4,2.2, C.steelDark);
+vox(rack, 5.5,4.5,-8.5, 3.3,0.3,2.5, C.steel);
+const rackLeds = [];
+for(let r=0;r<4;r++) for(let c=0;c<3;c++)
+  rackLeds.push(vox(rack, 4.7+c*0.8, 1.1+r*0.9, -7.3, 0.3,0.2,0.2, C.purple, 0.8));
+text("LOCAL LLM", [5.5,4.8,-8.5], 0, 6, 1, C.purple);
+
+/* ---------------- right: operator workstation ---------------- */
+const human = new THREE.Group(); world.add(human);
+vox(human, 13.5,1.05,2.0, 3.6,0.3,2.0, C.steelDark);
+for(const [lx,lz] of [[12.1,1.3],[14.9,1.3],[12.1,2.7],[14.9,2.7]])
+  vox(human, lx,0.5,lz, 0.25,1.0,0.25, C.steelDark);
+vox(human, 13.5,2.0,1.4, 2.4,1.5,0.2, C.dark);
+const screen = vox(human, 13.5,2.0,1.52, 2.1,1.2,0.1, C.blue, 0.55);
+vox(human, 13.5,0.7,4.0, 1.3,0.25,1.3, C.steelDark);
+vox(human, 13.5,0.35,4.0, 0.3,0.7,0.3, C.steelDark);
+const torso = vox(human, 13.5,1.55,3.8, 1.15,1.5,0.8, C.shirt);
+const head  = vox(human, 13.5,2.75,3.8, 0.85,0.85,0.85, C.skin);
+vox(human, 13.5,3.15,3.8, 0.95,0.3,0.95, C.steelDark);     // hair
+vox(human, 12.8,1.5,3.0, 0.3,0.3,1.4, C.shirt);
+vox(human, 14.2,1.5,3.0, 0.3,0.3,1.4, C.shirt);
+text("OPERATOR", [13.5,0,6.4], 0, -14, 2, C.amber);
+/* andon stack light beside the desk */
+vox(human, 16.8,1.5,2.0, 0.2,3.0,0.2, C.steelLite);
+const andonR = vox(human, 16.8,3.3,2.0, 0.5,0.5,0.5, C.red, 0.2);
+const andonA = vox(human, 16.8,2.8,2.0, 0.5,0.5,0.5, C.amber, 0.2);
+vox(human, 16.8,2.3,2.0, 0.5,0.5,0.5, C.green, 0.8);
+
+/* ---------------- front: memory ledger + audit runlog ---------------- */
+const ledger = new THREE.Group(); world.add(ledger);
+vox(ledger, -1.5,0.7,8.8, 7.6,1.4,2.2, C.panel);
+vox(ledger, -1.5,1.45,8.8, 8.0,0.2,2.6, C.steelDark);
+const spines = [];
+for(let i=0;i<8;i++){
+  const s = vox(ledger, -4.65+i*0.9, 0.75, 9.75, 0.6, 1.0, 0.35,
+                i%3===0?C.greenHi:(i%3===1?C.green:C.gold), 0.7);
+  spines.push(s);
+}
+text("MEMORY", [-1.5,1.5,8.8], -58, -16, 2, C.greenHi);
+/* audit console: every action — refusals included — appends a line */
+vox(ledger, 7.0,0.8,8.8, 3.2,1.6,1.6, C.steelDark);
+const auditScreen = vox(ledger, 7.0,1.0,9.65, 2.6,1.0,0.15, C.dark);
+const auditLines = [];
+for(let i=0;i<4;i++)
+  auditLines.push(vox(ledger, 6.4, 1.32-i*0.22, 9.75, 1.4,0.09,0.1, C.green, 0.8));
+text("AUDIT", [7.0,1.7,8.8], 0, 6, 1, C.white);
+
+/* ---------------- packets: deterministic paths ---------------- */
+function path(points){ // points: [x,y,z]; returns fn(u)->Vector3 along polyline
+  const vs = points.map(p=>new THREE.Vector3(...p));
+  const lens=[]; let total=0;
+  for(let i=1;i<vs.length;i++){ const l=vs[i].distanceTo(vs[i-1]); lens.push(l); total+=l; }
+  return u=>{
+    let d = u*total;
+    for(let i=0;i<lens.length;i++){
+      if(d<=lens[i]) return vs[i].clone().lerp(vs[i+1], d/lens[i]);
+      d-=lens[i];
+    }
+    return vs[vs.length-1].clone();
+  };
+}
+/* four protocols converge on the agent's left flank */
+const P_OPC   = path([[-13.6,2.4,-6.0],[-9.5,3.6,-3.4],[-5.2,3.2,-0.8]]);
+const P_MOD   = path([[-13.7,2.0,-0.3],[-9.5,2.8,-0.2],[-5.2,2.6,0.0]]);
+const P_MQTT  = path([[-14.4,3.8,4.6],[-9.5,3.2,2.6],[-5.2,2.4,0.8]]);
+const P_REST  = path([[-12.0,1.6,9.6],[-8.5,2.0,5.0],[-5.2,2.0,1.4]]);
+const P_STALE = path([[-13.7,2.0,-0.3],[-8.0,2.8,-0.2]]);   // refused, bounces back
+const P_ANS   = path([[5.2,3.0,0.6],[9.0,3.2,1.2],[12.2,2.2,1.6]]);
+const P_FB    = path([[13.0,1.4,5.2],[9.0,1.2,8.2],[3.0,1.2,8.8]]);
+const P_GROUND= path([[-5.6,1.2,8.8],[-7.6,1.6,5.0],[-4.0,2.0,1.4]]);
+const P_LLM   = path([[1.5,5.9,-1.5],[3.5,6.4,-5.0],[5.2,4.8,-7.6]]);
+const P_LLM_R = path([[5.2,4.8,-7.6],[3.5,6.4,-5.0],[1.5,5.9,-1.5]]);
+const P_AUD1  = path([[2.5,0.9,3.0],[5.0,0.9,6.0],[6.6,1.2,8.0]]);
+const P_AUD2  = path([[13.0,1.0,4.6],[10.0,0.9,7.0],[7.6,1.2,8.2]]);
+
+function packet(hex, s){ return vox(world, 0,-10,0, s||0.55, s||0.55, s||0.55, hex, 1.0); }
+const pk = {
+  opc:packet(C.blue), mod:packet(C.blue), mqtt:packet(C.blue), rest:packet(C.blue),
+  stale:packet(C.red), ans1:packet(C.greenHi), ans2:packet(C.greenHi),
+  fb1:packet(C.amber), fb2:packet(C.amber), gnd:packet(C.gold),
+  llmQ:packet(C.purple,0.45), llmA:packet(C.purple,0.45),
+  aud1:packet(C.white,0.3), aud2:packet(C.white,0.3), aud3:packet(C.white,0.3),
+};
+function drive(mesh, fn, u){
+  if(u<0||u>1){ mesh.visible=false; return; }
+  mesh.visible=true; const p=fn(u); mesh.position.copy(p);
+  mesh.rotation.y = u*6.28;
+}
+/* window(u, a, b): local progress of phase [a,b] inside the loop */
+const win = (t,a,b)=> (t-a)/(b-a);
+
+/* ---------------- the deterministic tick ---------------- */
+window.tick = function(t){
+  t = ((t%1)+1)%1;
+  /* machines at work */
+  cncHead.position.x = -16 + Math.sin(t*6.28*2)*0.9;
+  kilnGlow.material = M(C.gold, 0.6+0.4*Math.sin(t*6.28*3));
+  kilnGlow.scale.set(2.6, 1.4*(0.8+0.2*Math.sin(t*6.28*3)), 0.3);
+  fan.rotation.z = t*6.28*4;
+  mqttLed.material = M(C.blue, ((t*6|0)%2)?0.9:0.3);
+  crates.forEach((c,i)=>{ c.position.x = -18.4 + ((t*7.2 + i*2.4) % 7.2); });
+  /* compute bars dance */
+  bars.forEach((b,i)=>{
+    const h = 0.5+1.6*Math.abs(Math.sin(t*6.28*2 + i*0.9));
+    b.scale.y=h; b.position.y=0.62+h/2;
+  });
+  /* gate cycle: open → shut (stale refused) → open */
+  const closed = t>=0.42 && t<0.62;
+  gateLamp.material = M(closed?C.red:C.greenHi, 1.0);
+  shutter.position.y = closed? 1.35 : 2.05;        // slides up = passage open
+  shutter.scale.y    = closed? 1.5 : 0.25;
+  beacon.material = M(closed?C.red:C.amber, closed?1.0:0.35);
+  andonR.material = M(C.red, closed?1.0:0.15);
+  andonA.material = M(C.amber, closed?0.7:0.2);
+  /* explain dots type in sequence */
+  dots.forEach((d,i)=>{ d.visible = ((t*9)%3|0)===i || t>0.7; });
+  /* LEDs blink; inference rack flickers while a query is in flight */
+  leds.forEach((l,i)=>{ l.material = M(((t*8+i)%4|0)===0?C.greenHi:C.green, 0.9); });
+  const busy = (t>0.30&&t<0.42)||(t>0.64&&t<0.76);
+  rackLeds.forEach((l,i)=>{ l.material = M(C.purple, busy? (((t*12+i)%3|0)?0.9:0.3) : 0.35); });
+  /* operator: subtle lean toward screen while answer arrives */
+  const lean = (t>0.5&&t<0.75)? 0.12 : 0;
+  torso.rotation.x = lean; head.position.z = 3.8-lean*1.2;
+  screen.material = M(C.blue, (t>0.5&&t<0.8)?0.95:0.45);
+  /* ledger spines grow one per loop-eighth */
+  spines.forEach((s,i)=>{
+    const born = i/10;
+    const k = Math.max(0, Math.min(1, (t-born)/0.06));
+    s.scale.y = 0.15+0.85*k; s.position.y = 0.3+ (0.15+0.85*k)/2;
+    s.visible = t>=born || i<2;
+  });
+  /* audit console scrolls: a new line lands after every packet burst */
+  auditLines.forEach((l,i)=>{
+    const on = ((t*8|0)+i)%4 !== 3;
+    l.visible = on; l.scale.x = 0.8+((i*37)%5)*0.14;
+  });
+  /* packets */
+  drive(pk.opc,  P_OPC,  win(t,0.00,0.20));
+  drive(pk.mod,  P_MOD,  win(t,0.06,0.26));
+  drive(pk.mqtt, P_MQTT, win(t,0.12,0.32));
+  drive(pk.rest, P_REST, win(t,0.18,0.38));
+  drive(pk.stale,P_STALE, t<0.44? -1 : (t<0.52? win(t,0.44,0.52) : (t<0.60? 1-win(t,0.52,0.60) : -1)));
+  drive(pk.llmQ, P_LLM,  t<0.5? win(t,0.30,0.36) : win(t,0.64,0.70));
+  drive(pk.llmA, P_LLM_R,t<0.5? win(t,0.37,0.43) : win(t,0.71,0.77));
+  drive(pk.ans1, P_ANS,  win(t,0.34,0.52));
+  drive(pk.ans2, P_ANS,  win(t,0.66,0.84));
+  drive(pk.fb1,  P_FB,   win(t,0.54,0.72));
+  drive(pk.fb2,  P_FB,   win(t,0.72,0.90));
+  drive(pk.gnd,  P_GROUND,win(t,0.82,0.99));
+  drive(pk.aud1, P_AUD1, win(t,0.22,0.34));
+  drive(pk.aud2, P_AUD2, win(t,0.56,0.68));        // the refusal is logged too
+  drive(pk.aud3, P_AUD1, win(t,0.86,0.98));
+  renderer.autoClear = true;
+  renderer.render(scene, camera);
+  placeLabels();
+  renderer.autoClear = false;
+  renderer.clearDepth();
+  renderer.render(labelScene, labelCam);
+};
+
+/* ---------------- live mode + interaction ---------------- */
+const qs = new URLSearchParams(location.search);
+if(qs.has("clean")) document.body.classList.add("clean");
+if(qs.has("t")){                            // frozen frame for capture
+  window.tick(parseFloat(qs.get("t")));
+}else{
+  const PERIOD = 8000;
+  (function loop(now){ window.tick((now%PERIOD)/PERIOD); requestAnimationFrame(loop); })(0);
+  let drag=null;
+  addEventListener("pointerdown", e=>{ drag={x:e.clientX,az:VIEW.azim}; });
+  addEventListener("pointermove", e=>{
+    if(!drag) return;
+    VIEW.azim = drag.az + (e.clientX-drag.x)*0.005;
+    placeCamera();
+  });
+  addEventListener("pointerup", ()=>{ drag=null; });
+  addEventListener("wheel", e=>{
+    VIEW.zoom = Math.max(0.5, Math.min(2.2, VIEW.zoom*(e.deltaY>0?1.08:0.92)));
+    placeCamera();
+  }, {passive:true});
+}
+window.__ready = true;
+</script>
+</body>
+</html>

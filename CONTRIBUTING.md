@@ -1,8 +1,8 @@
 # Contributing to Oxpecker
 
-Thanks for your interest in improving Oxpecker! This is an early-stage,
-idea-first MVP — bug reports, use cases, and design feedback are as valuable
-as code.
+Thanks for your interest in improving Oxpecker! Bug reports, real-world use
+cases, and design feedback are as valuable as code — especially reports from
+actual equipment deployments.
 
 ## Reporting issues
 

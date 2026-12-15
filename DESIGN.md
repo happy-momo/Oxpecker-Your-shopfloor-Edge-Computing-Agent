@@ -111,7 +111,7 @@ nanobot 本身有 `FallbackProvider`，但这里我们在**编排层**做任务�
    数据源连接器              确定性分析          多Provider+降级
    · MQTT/OPC-UA/Modbus TCP → AnalyticsSnapshot +上下文注入
    · REST/HTTP 拉取                              →Nanobot SDK
-   · 模拟数据源(MVP)                          (bot.run/stream)
+   · 模拟数据源(测试/演示)                    (bot.run/stream)
         │                        │                │
         └─────────┬──────────────┴────────┬───────┘
                   ▼                       ▼

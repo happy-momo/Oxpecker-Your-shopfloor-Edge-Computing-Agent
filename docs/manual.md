@@ -1,0 +1,387 @@
+# Oxpecker Operations Manual · 操作手册
+
+For operators, commissioning engineers, and integrators. The
+[README](../README.md) explains what Oxpecker is; this manual explains how to
+run it. Defaults quoted here come from `oxpecker/config/model.py` — the code
+is the authority if they ever disagree.
+
+面向操作员、联调工程师与集成开发者。[README](../README.md) 说明产品是什么，
+本手册说明怎么把它跑好。文中默认值以 `oxpecker/config/model.py` 为准。
+
+| Section 章节 | Contents 内容 |
+|---|---|
+| [1. Concepts 核心概念](#1-concepts-核心概念) | Windows, snapshots, states, trust, gates |
+| [2. Configuration reference 配置参考](#2-configuration-reference-配置参考) | Every config key, grouped by concern |
+| [3. Connectors 连接器](#3-connectors-连接器) | Per-protocol params and credentials |
+| [4. Providers and routing 模型与路由](#4-providers-and-routing-模型与路由) | Roles, presets, fallback, breaker |
+| [5. Daily operations 日常运维](#5-daily-operations-日常运维) | HMI workflows, CLI, API map |
+| [6. Audit and knowledge 审计与知识](#6-audit-and-knowledge-审计与知识) | Runlog, feedback, MEMORY.md, evaluation |
+| [7. Storage and retention 存储与保留](#7-storage-and-retention-存储与保留) | Workspace layout, caps, backup |
+| [8. Security 安全](#8-security-安全) | PIN, tokens, TLS, credential vault |
+
+Related guides 相关指南:
+[Connect your first device 接入第一台设备](tutorials/connect-your-first-device.md) ·
+[LLM setup 模型接入](llm-setup.md) ·
+[Deployment 部署](../deploy/README.md) ·
+[Troubleshooting 故障排查](troubleshooting.md) ·
+[Design rationale 设计论证](../DESIGN.md)
+
+---
+
+## 1. Concepts 核心概念
+
+**Window 窗口.** Each asset declares `sample_freq_s` (expected sampling
+period) and `window_s` (analysis window length). Expected samples per window
+= `window_s / sample_freq_s`. The scheduler collects every
+`monitor_interval_s`; with `window_assembly: "watermark"` each sample lands
+in exactly one analysis window (required for buffered connectors — MQTT and
+OPC UA drain their buffers on pull).
+
+每个资产声明 `sample_freq_s`（期望采样周期）与 `window_s`（分析窗口长度），
+期望样本数 = `window_s / sample_freq_s`。调度器按 `monitor_interval_s` 采集；
+`window_assembly: "watermark"` 保证每个样本恰好进入一个分析窗口（MQTT/OPC UA
+这类拉取即清空缓冲的连接器必须用它）。
+
+**Snapshot 快照.** The numpy engine turns a window into an
+`AnalyticsSnapshot`: per-metric statistics, threshold-band exceedance runs
+(gated by `persist` consecutive samples), trends, coverage, sample counts,
+freshness. This JSON is the fact source for everything downstream. No model
+computes any of it.
+
+numpy 引擎把窗口变成 `AnalyticsSnapshot`：逐指标统计量、超限区间（须连续
+`persist` 个样本越限才计数）、趋势、覆盖率、样本数、新鲜度。这份 JSON 是下游
+一切内容的事实依据，全部不经模型之手。
+
+**State and trust 状态与可信度.** Every window is classified
+deterministically:
+
+| State | Meaning 含义 | Trust |
+|---|---|---|
+| `healthy` | sufficient samples, coverage ≥ threshold (within `coverage_full_tol` of 1.0) 样本充足、覆盖达标 | `full` |
+| `partial` | fresh data, coverage below `coverage_threshold` 数据新鲜但覆盖率不足 | `partial` |
+| `insufficient` | samples below a metric's `min_samples` 样本数低于指标下限 | `low` |
+| `unknown` | no samples at all (n=0) 完全没有样本 | `none` |
+| `offline` | `max_empty_windows` consecutive empty windows 连续空窗达到上限 | `none` |
+| `stale` | latest snapshot older than `data_freshness_s` 最新快照超过新鲜度期限 | `none` |
+| `planned_downtime` | inside a configured downtime window 处于配置的计划停机窗口 | — |
+
+Metric-level verdicts are separate from window state: `info / warn /
+critical` are real alarm levels; `insufficient / unknown` are data-coverage
+verdicts — a sparse metric is never reported as "nominal".
+
+指标级判定与窗口状态相互独立：`info / warn / critical` 是真实告警级别；
+`insufficient / unknown` 是数据覆盖判定——样本稀疏的指标绝不报"正常"。
+
+**Gates 门禁.**
+- *Read gate* (`read_gate: strict`): Q&A and deep reports require a present,
+  fresh, trustworthy snapshot. Exception: a thin window carrying a real
+  deterministic warn/critical verdict passes **degraded** with a
+  low-confidence annotation — alarms are never buried by coverage verdicts.
+  读取门禁：问答与深度报告要求快照存在、新鲜、可信。例外：携带真实
+  warn/critical 判定的单薄窗口降级放行并附低置信标注——告警不会被覆盖率吞掉。
+- *Learn gate* (`learn_gate: soft|strict|off`): decides whether untrustworthy
+  input may update `MEMORY.md`. `soft` writes with a `[confidence: low]`
+  declaration; `strict` skips the pass entirely.
+  学习门禁：决定不可信输入能否更新知识。soft 带低置信声明写入，strict 直接跳过。
+- *Learn validation* (`learn_validation: on`): deterministic checks on the
+  LLM's returned memory — structure, growth cap, section-deletion cap, and
+  numeric traceability against the injected evidence snapshots.
+  学习校验：对模型返回的知识做确定性检查——结构、增长上限、章节删除上限、
+  数字必须能追溯到注入的证据快照。
+- *Report number check* (`report_number_check: stamp|strict|off`): report
+  numbers are verified against the snapshot; `stamp` archives mismatches
+  with a machine stamp and withholds the conclusion from learning.
+  报告数字核对：与快照比对；stamp 模式给不匹配的报告盖章归档，且其结论
+  不进入学习闭环。
+
+## 2. Configuration reference 配置参考
+
+One JSON file (start from [`config.sample.json`](../config.sample.json)).
+Relative paths resolve against the config file's directory. The HMI
+configuration editor writes back to the same file and audits every change.
+
+单一 JSON 文件（从样例复制起步）。相对路径以配置文件所在目录为基准。HMI
+配置编辑器写回同一文件，每次修改都留审计记录。
+
+### Cadence and scheduling 节拍与调度
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `monitor_interval_s` | `60` | Collection tick period 采集节拍（下限而非硬实时期限） |
+| `window_assembly` | `"legacy"` | `"watermark"` for buffered sources 缓冲型数据源用 watermark |
+| `deep_report_cron` | `"0 6 * * *"` | Deep report schedule 深度报告 cron |
+| `learn_cron` | `"0 3 * * *"` | Learning pass schedule 学习 cron |
+| `eval_cron` | `""` (off) | Retrospective evaluation, opt-in 回顾评估（默认关闭） |
+| `eval_cases_per_asset` | `5` | Sampled cases per eval pass 每轮评估抽样数 |
+| `eval_reviewer_role` | `"routine"` | Reviewer model role 评审模型角色 |
+| `max_concurrent_jobs` | `2` | Background LLM job semaphore 后台任务并发上限 |
+| `max_shard_size` | `8` | Assets pulled per shard each tick 每 tick 分片采集的资产数 |
+
+Cron jobs dispatch as background tasks: a slow model never blocks the
+collection tick. One queued job per (asset, kind) — a slow pass causes the
+next slot to be skipped and audited, not stacked.
+
+cron 任务以后台任务派发：慢模型不会阻塞采集节拍。同一（资产, 任务类型）
+只允许一个在途任务——上一轮没跑完时下一时隙跳过并留审计，不会堆积。
+
+### Trust tuning 信任调优
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `data_freshness_s` | `3600` | Snapshot age limit for read gates 读取门禁的新鲜度期限（秒） |
+| `coverage_threshold` | `0.8` | Below this a fresh window is `partial` 低于此覆盖率判 partial |
+| `coverage_full_tol` | `0.05` | Clock-skew tolerance for `healthy` 设备时钟偏差容忍（只影响状态判定，数值覆盖率保持诚实） |
+| `max_empty_windows` | `3` | Consecutive empty windows → `offline` 连续空窗判离线 |
+| `read_gate` | `"strict"` | `strict` / `off` (freshness only) 读取门禁严格度 |
+| `learn_gate` | `"soft"` | `soft` / `strict` / `off` 学习输入门禁 |
+| `learn_validation` | `"on"` | Output validation on learned memory 学习输出校验 |
+| `report_number_check` | `"stamp"` | `stamp` / `strict` / `off` 报告数字核对 |
+
+### Knowledge 知识
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `learn_evidence_snapshots` | `6` | Evidence windows injected into learning 注入学习的证据窗口数 |
+| `learn_validate_max_untraceable` | `3` | Untraceable-number cap 不可追溯数字上限 |
+| `learn_validate_max_untraceable_ratio` | `0.15` | …as a ratio …占比上限 |
+| `learn_validate_max_section_deletion` | `0.34` | Old-section deletion cap 旧章节删除上限 |
+| `learn_validate_max_growth` | `3.0` | Memory growth cap (× old size) 知识增长上限 |
+| `learn_trace_tol_abs` / `_rel` | `0.5` / `0.05` | Numeric traceability tolerance 数字追溯容差 |
+| `memory_index` | `"off"` | `off` / `keywords` / `fts` (SQLite FTS5) 检索索引 |
+| `memory_conflict_policy` | `"conservative"` | Contradicting claims stay contested unless corroborated 矛盾断言须证据佐证才生效 |
+| `memory_decay_s` | `7776000` | Claim staleness (90 days) 断言过期时间 |
+| `history_top_k` / `history_max_chars` | `6` / `2400` | Retrieved-knowledge budget in context 上下文中的知识预算 |
+
+### LLM governance 模型治理
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `provider_breaker_threshold` | `3` | Consecutive failures before a provider is skipped 熔断阈值 |
+| `provider_breaker_cooldown_s` | `60` | Initial cooldown, doubling to 15 min 冷却时间（指数退避） |
+| `llm_max_concurrent` | `3` | Gateway-wide LLM concurrency; interactive QA has priority 全局并发上限；交互问答优先 |
+
+### Retention 保留上限
+
+| Key | Default | Applies to 对象 |
+|---|---|---|
+| `max_snapshots` | `2000` | Snapshot files per asset 每资产快照文件数 |
+| `max_runlog_rows` | `10000` | Runlog rows per asset 审计行数 |
+| `max_reports` | `90` | Archived report dirs per asset 归档报告数 |
+| `max_feedback_rows` | `2000` | Feedback rows per asset 反馈行数 |
+| `runlog_enabled` | `true` | Append-only audit ledger 审计账本开关 |
+
+`0` = unlimited (not recommended on edge disks). Pruning runs on each
+archived snapshot. 0 表示不限（边缘磁盘不建议）；剪枝随每次快照归档执行。
+
+### HMI and security 界面与安全
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `hmi_pin` | `"none"` | Shared access PIN; required for any network exposure 网络暴露必设 |
+| `trusted_hosts` | `[]` | Bare-hostname allowlist behind a proxy 反代后的 Host 白名单 |
+| `hmi_host` / `hmi_port` | `"0.0.0.0"` / `8000` | Bind address 绑定地址 |
+| `demo` | `false` | Mock gateway + seeded workspace 演示模式 |
+
+### Environment variables 环境变量
+
+| Variable | Purpose 用途 |
+|---|---|
+| `OXPECKER_WORKSPACE` | Override the workspace path (mounted volume) 覆盖工作区路径 |
+| `OXPECKER_CREDENTIAL_KEY` | Fernet key for the connector credential vault 凭据保险库密钥 |
+| `OXPECKER_OLLAMA_API_BASE` | Rewrite loopback `apiBase` in a workspace copy of the runtime config (compose reaches Ollama by service name) 容器内重写 Ollama 地址 |
+| `OXPECKER_HMI_DIST` | Path to the built HMI bundle HMI 静态包路径 |
+| `OXPECKER_ALLOW_OPEN_HMI` | Documented escape hatch for PIN-less network binding (avoid) 无 PIN 网络暴露的显式逃生口（不建议） |
+
+## 3. Connectors 连接器
+
+Sources are top-level entries referencing their asset by ID:
+
+```jsonc
+{ "kind": "modbus", "asset_id": "kiln1",
+  "url": "tcp://192.168.1.50:502",
+  "params": { "unit_id": 1, "timeout_s": 10,
+              "register_map": {
+                "temp": { "area": "holding_registers", "address": 0,
+                          "type": "uint16", "scale": 0.1 } } } }
+```
+
+The HMI's configuration editor validates params against a per-kind
+allowlist, tests connections live, and supports point discovery
+(scan → suggest → confirm) for OPC UA and Modbus. The
+[device tutorial](tutorials/connect-your-first-device.md) walks through a
+full Modbus commissioning and the OPC UA certificate section.
+
+HMI 配置编辑器按连接器类型校验参数白名单、在线测试连接，并对 OPC UA 与
+Modbus 支持点位发现（扫描 → 建议 → 确认）。完整 Modbus 联调与 OPC UA 证书
+步骤见[设备教程](tutorials/connect-your-first-device.md)。
+
+Protocol notes worth knowing before commissioning:
+
+- **Modbus TCP** has no device clock: samples are stamped at read-completion
+  time. A responsive server holding frozen register values reads as healthy
+  — verify engineering values against the device, and watch value-change
+  behavior, not just connectivity.
+  Modbus 无设备时钟：以读取完成时刻打戳。服务器应答但寄存器冻结时仍判
+  healthy——联调时对照工程值核对，并关注值变化而非仅连通性。
+- **MQTT** buffers between pulls; disconnect backfill is not guaranteed.
+  Use `window_assembly: "watermark"`.
+  MQTT 在拉取间隙缓冲；断线期间的补发不保证。使用 watermark 装配。
+- **OPC UA** samples carry the device clock; coverage on a healthy device
+  typically lands slightly below 1.0 — that is what `coverage_full_tol`
+  absorbs. Security mode, trust chain, and client certificates must match
+  the deployment's PKI.
+  OPC UA 样本带设备时钟；健康设备覆盖率通常略低于 1.0，由
+  `coverage_full_tol` 吸收。安全模式、信任链、客户端证书须与现场 PKI 匹配。
+- **REST** pulls a time range per tick; verify time parameters, response
+  path, timestamp/metric field mapping against a read-only endpoint first.
+  REST 每 tick 拉取时间区间；先用只读端点核对时间参数、响应路径与字段映射。
+- **Credentials**: reference a vault entry via `credential_id`; values are
+  Fernet-encrypted with `OXPECKER_CREDENTIAL_KEY` and never appear in config
+  responses, logs, or deletion backups. A bound credential cannot be deleted
+  (409) until its sources release it.
+  凭据经 `credential_id` 引用保险库条目，Fernet 加密，绝不出现在配置响应、
+  日志或删除备份中。被引用的凭据不可删除（409），须先解除绑定。
+
+## 4. Providers and routing 模型与路由
+
+Two files cooperate: the adviser config's `providers` map assigns a
+**role → preset**, and the nanobot runtime config
+(`defaults.config_path`, normally `nanobot.runtime.json` next to the adviser
+config) defines **preset → provider/model**. Copy-ready setups for local
+Ollama and online APIs are in [llm-setup.md](llm-setup.md).
+
+两个文件配合：adviser 配置的 `providers` 把**角色映射到预设**；nanobot 运行时
+配置（`defaults.config_path`，通常与 adviser 配置同目录）把**预设映射到
+Provider/模型**。可直接复制的配置见 [llm-setup.md](llm-setup.md)。
+
+| Role | Used by | Typical tier |
+|---|---|---|
+| `routine` | status lines, eval reviewer | local small model 本地小模型 |
+| `offline` | fallback for any role; routine work | local Ollama 本地模型 |
+| `online` | deep reports, complex Q&A | hosted API 在线强模型 |
+
+Behavior guarantees 行为保证:
+
+- Fallback stamps `degraded: true` and the provider actually used — every
+  report says which tier wrote it. 降级必盖章并记录实际 Provider。
+- A provider failing `provider_breaker_threshold` times is skipped during
+  cooldown instead of paying the full timeout on every call.
+  连续失败的 Provider 在冷却期被跳过，不再每次都付满超时。
+- Operator-initiated calls run on the interactive priority lane and never
+  queue behind batch jobs. 操作员请求走交互优先通道。
+- Context is bounded: compressed snapshot + asset profile + capped knowledge
+  slice. Raw series never enter a prompt. 上下文有界，原始时序不进提示词。
+
+## 5. Daily operations 日常运维
+
+### HMI workflows 界面工作流
+
+- **Overview 总览** — fleet state, coverage, trends, items needing attention.
+- **Asset detail 资产详情** — live charts with threshold bands; the
+  deterministic verdict and the AI interpretation are visually separate.
+  确定性判定与 AI 解读分开呈现。
+- **Alerts 告警** — filter, acknowledge with a handling note (kept as
+  operator feedback), bulk-ack. 确认备注留作反馈。
+- **Q&A 问答** — answers cite the snapshot they were built from; refusals
+  show the gate reason. 答案标注所据快照；拒绝显示门禁原因。
+- **Audit 审计** — the runlog with actor (cron/hmi), outcome, elapsed time,
+  token usage; CSV export. 含触发者、结果、耗时、token 用量，可导出 CSV。
+- **Settings 设置** — configuration editor, connection tests, credential
+  vault, provider health, disk usage. 配置编辑、连接测试、凭据、模型健康、磁盘。
+
+### API map 接口速览
+
+Interactive reference at `/docs`; OpenAPI JSON at `/openapi.json`. PIN mode:
+`POST /api/auth/pin` exchanges the PIN for a short-lived HMAC token used as
+`Authorization: Bearer <token>`; SSE streams accept `?token=` (12 h expiry).
+
+| Area | Endpoints |
+|---|---|
+| Health & fleet 健康与机群 | `GET /api/health` `/api/version` `/api/overview` `/api/config` `/api/stats` `/api/metrics` |
+| Assets 资产 | `GET /api/assets` `/api/assets/{id}` `/api/assets/{id}/latest-snapshot` `/api/assets/{id}/snapshots` |
+| Actions 动作 | `POST /api/assets/{id}/run-now` `/report` `/learn` `/ask` |
+| Knowledge 知识 | `GET /api/assets/{id}/knowledge` `/metadata` |
+| Reports 报告 | `GET /api/assets/{id}/reports[/{date}]` + `download.md/.json/.html` |
+| Audit 审计 | `GET /api/assets/{id}/runlog[.csv]` `/alerts` `/feedback` · `POST .../alerts/{ts}/ack` `.../alerts/ack-all` `.../feedback` |
+| Configuration 配置 | `GET /api/configuration` · `PUT /api/assets/{id}/configuration` · `PATCH /api/assets/{id}/metrics/{key}/thresholds` · `POST /api/connectors/test` · `PUT/DELETE /api/connector-credentials/{id}` |
+| Live 实时 | `GET /stream/telemetry` `/stream/alerts` `/stream/task/{token}` (SSE) |
+
+Threshold PATCH writes back to config.json and leaves a `threshold_edit`
+audit row — configuration rollback follows those records.
+阈值 PATCH 写回 config.json 并留 `threshold_edit` 审计行——配置回滚按记录恢复。
+
+### Commissioning checklist 上线清单
+
+The [deployment guide](../deploy/README.md#5-verification-checklist-5-minutes-before-go-live)
+carries the 5-minute go-live check and per-protocol commissioning steps.
+Minimum: `/api/health` scheduler heartbeat ticking → live charts moving →
+forced outage produces OFFLINE + alert → acknowledge with note → one Q&A
+row in the audit page.
+
+## 6. Audit and knowledge 审计与知识
+
+**Runlog.** One append-only row per task: `kind` (run_once / monitor /
+deep_report / learn / qa / ack / feedback / eval), `outcome` (ok / no_data /
+provider_failed / exception / gated / skipped), `reason`, `actor`
+(cron / hmi), `elapsed_s`, `tokens_in/out`. Refusals are rows, not silence —
+a missing report day is traceable.
+
+每任务一行追加式记录：类型、结果、原因、触发者、耗时、token 用量。拒绝也是
+记录而非沉默——缺报告的日子可追溯。
+
+**Feedback loop.** Alert acknowledgements and free-text notes land in
+`feedback.jsonl` and feed the next learning pass. 告警确认与备注进入反馈账本，
+汇入下一轮学习。
+
+**MEMORY.md.** Git-versioned per-asset knowledge. The learner injects recent
+evidence snapshots; validation rejects untraceable numbers, excessive
+growth, and section deletion; the conservative conflict policy keeps
+contradicting claims "contested" (excluded from retrieval) unless snapshot
+evidence corroborates them.
+
+git 版本化的逐资产知识。学习注入近期证据快照；校验拒绝不可追溯数字、过度
+增长与章节删除；保守冲突策略下，矛盾断言保持"存疑"（不参与检索）除非有快照
+证据佐证。
+
+**Evaluation.** Opt-in via `eval_cron`. Samples historical snapshots, asks
+the model, has a reviewer role score the answers, and archives an evaluation
+ledger — the observable answer to "did learning actually help?"
+经 `eval_cron` 启用：抽样历史快照、模型作答、评审角色打分、归档评估台账——
+"学习到底有没有用"的可观测答案。
+
+## 7. Storage and retention 存储与保留
+
+```text
+workspace/
+├── assets/<asset_id>/       # per-asset state (see README layout)
+├── nanobot.runtime.effective.json  # only when OXPECKER_OLLAMA_API_BASE is set
+└── .hmi_secret              # persisted HMAC secret (tokens survive restarts)
+```
+
+Everything is plain files: JSON snapshots, Markdown knowledge, JSONL
+ledgers. Backup = copy the workspace + config + credential key. Upgrade =
+replace the code/image; the workspace volume is untouched. Retention caps
+(§2) prune on write, so disk usage converges instead of growing.
+
+全部是普通文件。备份 = 工作区 + 配置 + 凭据密钥。升级 = 换代码/镜像，工作区
+卷不动。保留上限在写入时剪枝，磁盘占用收敛而非增长。
+
+## 8. Security 安全
+
+- **PIN**: required for any network-exposed binding. Without it, write/scan
+  endpoints are loopback-only *and only when the server binds loopback*.
+  The built-in demo config is exempt (simulator + mock gateway).
+  网络暴露必设 PIN；无 PIN 时写/扫描端点仅限 loopback 且服务须绑定 loopback。
+- **TLS**: terminate at a reverse proxy; SSE needs `proxy_buffering off`
+  and a read timeout above the task ceiling. Copy-ready nginx/Caddy configs
+  in the [deployment guide](../deploy/README.md#7-tls-termination-required-in-production).
+- **Credential vault**: Fernet-encrypted at rest; key injected via
+  environment, never committed. Losing the key means re-entering
+  credentials — back it up through your key-management process.
+  凭据静态加密；密钥经环境注入、绝不入库。丢密钥 = 重录凭据——按密钥管理
+  流程备份。
+- **SSE tokens in query strings**: EventSource cannot send headers, so
+  stream URLs carry a signed 12 h token. Strip query strings at the proxy
+  if access logs leave the host.
+  SSE URL 携带 12 小时签名 token；访问日志外发时在代理层剥离查询串。
+- **Reporting vulnerabilities**: [SECURITY.md](../SECURITY.md), privately.
