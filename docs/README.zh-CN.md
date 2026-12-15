@@ -2,8 +2,6 @@
 
 <img src="pixel-loop.gif" alt="Oxpecker 车间信任闭环——CNC、窑炉、泵机、传送带分别通过 OPC UA、Modbus TCP、MQTT、REST 向同一个边缘 Agent 输送样本；确定性事实经过信任门禁，本地 LLM 负责解释，答案送达安灯旁的操作员，反馈汇入版本化知识账本，每一步都写入审计流水" width="960"/>
 
-<sub>一个车间、四种协议、一条信任闭环 —— three.js 等距体素渲染。<a href="https://happy-momo.github.io/Oxpecker-Your-shopfloor-Edge-Computing-Agent/hero/">打开可交互版本</a>（拖拽旋转视角，滚轮缩放）。</sub>
-
 <img src="cover.png" alt="Oxpecker 封面——啄牛鸟立于犀牛背上，周围是工厂遥测世界：机械臂、传送带、仪表盘与六边形知识图谱" width="960"/>
 
 # Oxpecker
