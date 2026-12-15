@@ -4,6 +4,8 @@
 
 <sub>One shopfloor, four protocols, one trust loop — an isometric voxel scene rendered with three.js. <a href="https://happy-momo.github.io/Oxpecker-Your-shopfloor-Edge-Computing-Agent/hero/">Open the interactive version</a> (drag to orbit, scroll to zoom).</sub>
 
+<img src="docs/cover.png" alt="Oxpecker cover — the oxpecker perched on a rhino amid factory telemetry: robotic arms, conveyors, dashboards and a knowledge graph of hexagonal cells" width="960"/>
+
 # Oxpecker
 
 <img src="docs/readme-hero-en.svg" alt="Evidence before inference — industrial signals become deterministic numpy facts, pass a trust gate, and reach the LLM only as bounded context; every outcome is recorded for audit" width="1200"/>

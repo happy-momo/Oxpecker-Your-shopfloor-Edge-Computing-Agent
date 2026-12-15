@@ -4,6 +4,8 @@
 
 <sub>一个车间、四种协议、一条信任闭环 —— three.js 等距体素渲染。<a href="https://happy-momo.github.io/Oxpecker-Your-shopfloor-Edge-Computing-Agent/hero/">打开可交互版本</a>（拖拽旋转视角，滚轮缩放）。</sub>
 
+<img src="cover.png" alt="Oxpecker 封面——啄牛鸟立于犀牛背上，周围是工厂遥测世界：机械臂、传送带、仪表盘与六边形知识图谱" width="960"/>
+
 # Oxpecker
 
 <img src="readme-hero-zh-CN.svg" alt="先证据，后推理——工业信号经 numpy 计算为确定性事实，通过信任门禁后才以受限上下文进入 LLM；每一步结果都写入审计" width="1200"/>
