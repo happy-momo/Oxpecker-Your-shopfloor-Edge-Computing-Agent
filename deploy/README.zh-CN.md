@@ -88,10 +88,26 @@ docker compose up -d            # 直接拉取发布镜像（推荐，边缘机�
 
 - compose 默认使用发布镜像 `ghcr.io/happy-momo/oxpecker:<版本>`（amd64/arm64
   双架构，由 `v*` tag 触发的工作流构建发布）；`latest` 跟随最新稳定版。
+  `docker-compose.yml` 钉住的 tag 与最新发布保持一致——要跑未发布的
+  本地提交，用 `--build`。
 - 本地构建为多阶段：Node 编译 HMI 前端 → slim Python 运行时，运行层无 Node。
 - 健康检查用真实 `/api/health`（含调度器心跳）。
 - 数据卷：`./data` ↔ 容器 `/data`，升级镜像不丢数据。
+- 配置挂载有意为**读写**：HMI 在线改阈值（PATCH）会写回 `config.json`
+  并留 runlog 审计行；禁用在线改阈值或需要配置不可变时改为 `:ro`。
 - 资源上限默认 1GB 内存，可按设备调整。
+
+环境变量（写在 shell 或 `deploy/.env` 中——密钥绝不入库）：
+
+| 变量 | 默认 | 用途 |
+|---|---|---|
+| `OXPECKER_PORT` | `8000` | 宿主机发布的 HMI/API 端口 |
+| `OXPECKER_CREDENTIAL_KEY` | 空 | 加密连接器凭据的 Fernet 密钥；HMI 保存凭据后必需。生成：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `OXPECKER_OLLAMA_API_BASE` | 空 | 在工作区副本中重写所有 loopback provider 的 `apiBase`（显式配置的远程网关不受影响）。`llm` profile 用 `http://ollama:11434/v1`；宿主机 Ollama 用 host-gateway 地址 |
+| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` | 须大于 `providers.timeout_s`，保证只有 Oxpecker 客户端超时先生效 |
+
+镜像内已设 `OXPECKER_WORKSPACE=/data`——无论 `config.json` 怎么写，
+所有状态都落在挂载卷上。
 
 不用 compose 的单容器路径（无需 clone 仓库）：
 
@@ -100,8 +116,27 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.0
+  ghcr.io/happy-momo/oxpecker:0.9.2
 ```
+
+不挂配置时镜像用内置 demo 配置兜底（5 台模拟设备、DEMO 标记、**无 PIN**）——
+只适合 loopback 上的首次评估，绝不可暴露局域网。对厂区网络开放端口前，
+务必挂载自己的配置并设好 `hmi_pin`。
+
+### 2.1 可选本地推理（`llm` profile）
+
+```bash
+# 在 docker-compose.yml 旁写 .env —— 网关会在工作区副本中把 loopback
+# apiBase 重写为 ollama 服务主机名
+echo 'OXPECKER_OLLAMA_API_BASE=http://ollama:11434/v1' >> .env
+docker compose --profile llm up -d
+```
+
+profile 追加 Ollama 容器 + 一次性初始化任务（拉取 `nanobot.runtime.json`
+引用的模型；首次下载数 GB，进度看 `docker logs -f oxpecker-ollama-init`）。
+权重持久化在 `deploy/ollama/`；模型就绪前分析优雅降级，采集不受影响。
+一键脚本（`--with-llm`）会自动写好这条 `.env`。修改模型预设时请同步
+`OXPECKER_LLM_MODELS` 与 `nanobot.runtime.json`。
 
 ## 3. systemd 裸机
 

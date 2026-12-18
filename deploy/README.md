@@ -96,14 +96,30 @@ docker compose up -d            # pulls the published image (recommended; no bui
 - Compose defaults to the published image
   `ghcr.io/happy-momo/oxpecker:<version>` (multi-arch amd64/arm64, built and
   published by the workflow triggered on every `v*` tag); `latest` tracks the
-  newest stable release.
+  newest stable release. The pinned tag in `docker-compose.yml` follows the
+  newest release — to run unreleased commits from a checkout, use `--build`.
 - Local builds are multi-stage: Node compiles the HMI frontend → slim Python
   runtime; no Node in the runtime layer.
 - The health check hits the real `/api/health` (includes the scheduler
   heartbeat).
 - Data volume: `./data` ↔ container `/data`; upgrading the image never loses
   data.
+- The config mount is **read-write** on purpose: the HMI's threshold PATCH
+  writes back to `config.json` (with a runlog audit line). Switch to `:ro` if
+  you disable online threshold editing or prefer immutable configuration.
 - Memory limit defaults to 1 GB; adjust per device.
+
+Environment knobs (set in the shell or `deploy/.env` — never commit secrets):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OXPECKER_PORT` | `8000` | Host port published for the HMI/API |
+| `OXPECKER_CREDENTIAL_KEY` | empty | Fernet key encrypting connector credentials; required once the HMI stores credentials. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `OXPECKER_OLLAMA_API_BASE` | empty | Rewrites every loopback provider `apiBase` in a workspace copy of the runtime config (explicit remote gateways are left alone). With the `llm` profile use `http://ollama:11434/v1`; for host-run Ollama use a host-gateway address |
+| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` | Must stay above `providers.timeout_s` so the Oxpecker client timeout is the only deadline that fires |
+
+`OXPECKER_WORKSPACE=/data` is already set inside the image — all state lands
+on the mounted volume regardless of what `config.json` says.
 
 Single-container path without Compose (no repository checkout needed):
 
@@ -112,8 +128,30 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.0
+  ghcr.io/happy-momo/oxpecker:0.9.2
 ```
+
+With no config bind-mount the image boots its built-in demo fleet (5 simulator
+assets, demo banner, **no PIN**) — fine for a first evaluation on loopback,
+never for LAN exposure. Mount your own config with `hmi_pin` set before
+opening the port to the plant network.
+
+### 2.1 Optional local inference (`llm` profile)
+
+```bash
+# .env next to docker-compose.yml — the gateway rewrites loopback apiBase to
+# the ollama service hostname in a workspace copy
+echo 'OXPECKER_OLLAMA_API_BASE=http://ollama:11434/v1' >> .env
+docker compose --profile llm up -d
+```
+
+The profile adds an Ollama container plus a one-shot init job that pulls the
+models referenced by `nanobot.runtime.json` (first run downloads GBs; watch
+progress with `docker logs -f oxpecker-ollama-init`). Weights persist in
+`deploy/ollama/`; until they are ready, analysis degrades gracefully while
+ingestion keeps running. The one-command installer (`--with-llm`) writes the
+`.env` entry for you. Keep `OXPECKER_LLM_MODELS` in sync with
+`nanobot.runtime.json` if you change the model presets.
 
 ## 3. Bare-metal systemd
 
