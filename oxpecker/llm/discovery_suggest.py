@@ -84,19 +84,22 @@ def select_candidates(points: list[Any], intent: str = "",
 
 
 _SYSTEM_PROMPT = """You are an industrial telemetry mapping assistant. You receive
-a list of discovered points from a data source scan (each with a native
-reference, a human-readable path, a value type and a current value) plus the
+a NUMBERED list of discovered points from a data source scan (each with an
+index id, a native reference, a human-readable path, a value type, a current
+value and — when the protocol exposes it — an engineering unit) plus the
 operator's description of the physical asset. Recommend which points should
 become monitoring metrics.
 
 Rules:
 - Output ONLY a JSON object, no prose, no markdown fences.
 - Suggest at most the clearly relevant points; do NOT pad with weak guesses.
+- id: the integer index of the chosen point, copied EXACTLY from the input
+  list (the [#N] prefix). This is how your choice is resolved — an id that
+  is not in the list is discarded.
 - metric_key: short snake_case English identifier such as "temp" or
   "motor_current" — starts with a letter, only letters/digits/_/-.
-- ref: copy EXACTLY from the input list, never invent or reformat.
-- unit: engineering unit of the value (e.g. "degC", "mm/s", "rpm", "A"),
-  empty string when unknown.
+- unit: copy the unit= field when present (it comes from the device itself);
+  otherwise infer from the path, or "" when unknown.
 - description: one short Chinese phrase naming the physical quantity.
 - confidence: 0..1 float, your honest certainty.
 - reason: one short Chinese clause explaining the evidence.
@@ -107,19 +110,30 @@ _PROMPT_TEMPLATE = """Asset context (operator's description): {intent}
 Discovered points ({count}):
 {points}
 
-Recommend metric mappings as JSON:
-{{"suggestions": [{{"ref": "...", "metric_key": "...", "unit": "...", "description": "...", "confidence": 0.0, "reason": "..."}}]}}
+Recommend metric mappings as JSON (id = the [#N] index of the point):
+{{"suggestions": [{{"id": 1, "metric_key": "...", "unit": "...", "description": "...", "confidence": 0.0, "reason": "..."}}]}}
 """
 
 
-def _point_line(point: Any) -> str:
+def _point_unit(data: dict[str, Any]) -> str:
+    evidence = data.get("evidence")
+    if isinstance(evidence, dict):
+        unit = evidence.get("engineering_unit")
+        if isinstance(unit, str):
+            return unit.strip()
+    return ""
+
+
+def _point_line(index: int, point: Any) -> str:
     data = point.to_dict() if hasattr(point, "to_dict") else dict(point)
     value = data.get("current_value")
     value_repr = repr(value)
     if len(value_repr) > 80:
         value_repr = value_repr[:80] + "..."
-    return (f"- ref={data.get('ref')} | path={data.get('path')} | "
-            f"type={data.get('value_type')} | value={value_repr}")
+    unit = _point_unit(data)
+    unit_part = f" | unit={unit}" if unit else ""
+    return (f"[#{index}] ref={data.get('ref')} | path={data.get('path')} | "
+            f"type={data.get('value_type')} | value={value_repr}{unit_part}")
 
 
 def _clean_text(value: Any) -> str:
@@ -142,15 +156,41 @@ def _clean_confidence(value: Any) -> float:
     return number
 
 
-def validate_suggestion(raw: Any, known_refs: set[str]) -> dict[str, Any] | None:
+def validate_suggestion(raw: Any, known_refs: set[str],
+                        ref_by_id: dict[int, str] | None = None) -> dict[str, Any] | None:
     """Fail-closed validation of one LLM suggestion entry.
 
-    Returns the cleaned suggestion dict, or None when the entry references an
-    unknown ref (hallucinated) or an illegal metric key.
+    The model answers with the candidate's integer ``id`` (small models
+    hallucinate long NodeId strings far more often than list indices); the
+    id is resolved back to the scanned ref deterministically. A literal
+    ``ref`` is still accepted for compatibility, but must be a scanned ref.
+    Returns the cleaned suggestion dict, or None when the entry references
+    an unknown id/ref (hallucinated) or an illegal metric key.
     """
     if not isinstance(raw, dict):
         return None
-    ref = raw.get("ref")
+    ref: Any = None
+    raw_id = raw.get("id")
+    if ref_by_id is not None and isinstance(raw_id, int) \
+            and not isinstance(raw_id, bool):
+        ref = ref_by_id.get(raw_id)
+    if ref is None:
+        ref = raw.get("ref")
+    if isinstance(ref, str):
+        # observed small-model failure: the whole input line is echoed back
+        # as the "ref" ("ref=ns=2;i=4 | path=... | type=..."). Recover ONLY
+        # when the embedded ref token matches a scanned ref EXACTLY — this
+        # is format normalization, not guessing; invented refs stay dropped.
+        candidate = ref.strip()
+        if candidate not in known_refs:
+            m = re.search(r"(?:^|[|\s])ref=([^|\s]+)", candidate)
+            if m and m.group(1).strip() in known_refs:
+                candidate = m.group(1).strip()
+            else:
+                m = re.search(r"\bns=\d+;[isgb]=[A-Za-z0-9_.-]+", candidate)
+                if m and m.group(0) in known_refs:
+                    candidate = m.group(0)
+        ref = candidate
     if not isinstance(ref, str) or ref not in known_refs:
         return None
     metric_key = raw.get("metric_key")
@@ -193,10 +233,15 @@ async def suggest_metric_mappings(
         (p.to_dict().get("ref") if hasattr(p, "to_dict") else dict(p).get("ref"))
         for p in points
     }
+    ref_by_id = {
+        i: (p.to_dict().get("ref") if hasattr(p, "to_dict") else dict(p).get("ref"))
+        for i, p in enumerate(candidates, start=1)
+    }
     prompt = _SYSTEM_PROMPT + "\n\n" + _PROMPT_TEMPLATE.format(
         intent=intent or "(not provided)",
         count=len(candidates),
-        points="\n".join(_point_line(point) for point in candidates),
+        points="\n".join(_point_line(i, point)
+                         for i, point in enumerate(candidates, start=1)),
     )
     try:
         result = await gateway.run(prompt, role=role, parse_json=True)
@@ -221,7 +266,7 @@ async def suggest_metric_mappings(
     cleaned: list[dict[str, Any]] = []
     dropped = 0
     for raw in raw_suggestions[:_MAX_SUGGESTIONS * 2]:
-        entry = validate_suggestion(raw, known_refs)
+        entry = validate_suggestion(raw, known_refs, ref_by_id)
         if entry is None:
             dropped += 1
             continue

@@ -10,7 +10,6 @@ _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import pytest  # noqa: E402
 
 from oxpecker.config.model import (  # noqa: E402
     AdviserConfig,
@@ -44,7 +43,6 @@ async def _run_once_with_empty_source(tmp_path: Path) -> tuple[dict, AssetStore]
             pass
 
     from oxpecker.llm.gateway import LLMResult
-    from oxpecker.llm.context import ContextBuilder
 
     class _Gw:
         async def astart(self): pass
@@ -52,7 +50,6 @@ async def _run_once_with_empty_source(tmp_path: Path) -> tuple[dict, AssetStore]
         async def run(self, *a, **k): return LLMResult(content="")
 
     from oxpecker.core.scheduler import Supervisor
-    ctx = ContextBuilder(config, store)
     sup = Supervisor(config=config, store=store, gateway=_Gw(),  # type: ignore
                      report_gen=None, learner=_Learn(),  # type: ignore
                      default_regime=config.analysis_regime)

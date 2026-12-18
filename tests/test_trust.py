@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import pytest  # noqa: E402
 
 from oxpecker.config.model import (  # noqa: E402
     AlertLevel,
@@ -21,10 +20,7 @@ from oxpecker.config.model import (  # noqa: E402
 )
 from oxpecker.analytics.engine import (  # noqa: E402
     analyze,
-    analyze_metric,
     empty_snapshot,
-    _infer_data_state,
-    _trust_from_state,
 )
 from oxpecker.analytics.gates import trust_from_state  # noqa: E402
 
@@ -100,7 +96,7 @@ def test_empty_snapshot_dict() -> None:
 
 
 def _ts(freq_s: float, i: int) -> str:
-    base = datetime.now(timezone.utc) - timedelta(seconds=60)
+    base = datetime.now(UTC) - timedelta(seconds=60)
     return (base + timedelta(seconds=i)).isoformat(timespec="milliseconds")
 
 

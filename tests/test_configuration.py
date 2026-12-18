@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any
 
@@ -215,7 +215,6 @@ def test_remote_writes_require_pin_when_hmi_is_open(tmp_path: Path) -> None:
         if message["type"] == "http.response.start":
             statuses["start"] = message["status"]
 
-    import anyio
     app = client.app
     async def run():
         await app(scope_base, _receive, _send)
@@ -349,7 +348,7 @@ def test_mqtt_connection_test_waits_for_a_live_sample(tmp_path: Path, monkeypatc
     class LiveSource:
         async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
             calls.append((start, end))
-            timestamp = datetime.now(timezone.utc)
+            timestamp = datetime.now(UTC)
             return [{"ts": timestamp.isoformat(), "temp": 63.2}]
 
         async def aclose(self) -> None:
@@ -374,7 +373,7 @@ def test_mqtt_connection_test_waits_for_a_live_sample(tmp_path: Path, monkeypatc
     assert result["total_samples"] == 1
     assert len(calls) == 1
     start, end = calls[0]
-    assert start < datetime.now(timezone.utc) < end
+    assert start < datetime.now(UTC) < end
 
 
 def test_modbus_configuration_and_live_connection_test(
@@ -408,7 +407,7 @@ def test_modbus_configuration_and_live_connection_test(
         async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
             calls.append((start, end))
             return [{
-                "ts": datetime.now(timezone.utc).isoformat(),
+                "ts": datetime.now(UTC).isoformat(),
                 "temp": 63.2,
             }]
 
@@ -427,7 +426,7 @@ def test_modbus_configuration_and_live_connection_test(
     assert result["total_samples"] == 1
     assert len(calls) == 1
     start, end = calls[0]
-    assert start < datetime.now(timezone.utc) < end
+    assert start < datetime.now(UTC) < end
 
     invalid = {
         **payload,
@@ -493,7 +492,7 @@ def test_opcua_configuration_and_live_connection_test(
         async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
             calls.append((start, end))
             return [{
-                "ts": datetime.now(timezone.utc).isoformat(),
+                "ts": datetime.now(UTC).isoformat(),
                 "temp": 63.2,
             }]
 

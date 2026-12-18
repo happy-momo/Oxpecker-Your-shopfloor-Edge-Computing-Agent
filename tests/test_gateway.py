@@ -28,6 +28,7 @@ from oxpecker.llm.gateway import (  # noqa: E402
     _resolve_config_path,
     interactive_llm_scope,
 )
+from datetime import UTC
 
 
 class _FakeBotResult:
@@ -150,7 +151,7 @@ def test_explicit_model_preset_keeps_degradation_chain(tmp_path: Path) -> None:
 def test_explicit_preset_deduplicates_candidates(tmp_path: Path) -> None:
     bot = _FakeBot()
     gw = _gateway(tmp_path, bot)
-    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE, model_preset="online-p"))
+    asyncio.run(gw.run("q", role=ModelRole.ONLINE, model_preset="online-p"))
     assert bot.calls == ["online-p"], "preset equal to primary must not run twice"
 
 
@@ -314,7 +315,7 @@ def test_cron_matches_rejects_malformed() -> None:
 
 def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
     """The cron wiring runs deep_report/learn at most once per matching slot."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     from oxpecker.core.scheduler import Supervisor
 
     asset_cfg = __import__("oxpecker.config.model", fromlist=["AssetSpec"]).AssetSpec(
@@ -359,7 +360,7 @@ def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
     store = AssetStore(tmp_path)
     # the read gate demands a fresh, trusted snapshot before a report may run
     store.save_snapshot("pump1", {
-        "asset_id": "pump1", "window_end": datetime.now(timezone.utc).isoformat(),
+        "asset_id": "pump1", "window_end": datetime.now(UTC).isoformat(),
         "status": "healthy", "overall_level": "info", "sample_count": 10,
         "coverage": 1.0, "metrics": [],
     })
@@ -369,7 +370,7 @@ def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
 
     async def scenario():
         # 06:00 slot: two ticks in the same minute → deep report fires once
-        t = datetime(2026, 11, 19, 6, 0, tzinfo=timezone.utc)
+        t = datetime(2026, 11, 19, 6, 0, tzinfo=UTC)
         await sup.run_due_jobs(asset_cfg, t)
         await sup.run_due_jobs(asset_cfg, t.replace(second=30))
 
@@ -387,7 +388,7 @@ def test_run_due_jobs_fires_deep_report_once_per_slot(tmp_path: Path) -> None:
         await sup.run_due_jobs(asset_cfg, t.replace(day=20))
         # learn cron (03:00) never hit in this timeline
         await sup.run_due_jobs(asset_cfg, datetime(2026, 11, 19, 3, 0,
-                                                   tzinfo=timezone.utc))
+                                                   tzinfo=UTC))
         await drain()
 
     asyncio.run(scenario())
@@ -776,3 +777,108 @@ def test_output_budget_truncates_runaway_content(tmp_path: Path) -> None:
     gw2._bot = bot2
     res2 = asyncio.run(gw2.run("q", role=ModelRole.ONLINE))
     assert res2.content == "short" and res2.truncated is False
+
+
+# --------------------------------------------------------------------------- #
+# B9: document recovery from message() tool delivery — observed live, the
+# model sent the 4k-char report via message(content=...) and the final text
+# was a 101-char chat receipt; archiving the receipt lost the report.
+# --------------------------------------------------------------------------- #
+def _tool_turn(payload: str, final_text: str) -> list[dict]:
+    return [
+        {"role": "user", "content": "write the report"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "c1", "type": "function",
+             "function": {"name": "message",
+                          "arguments": json.dumps({"content": payload})}},
+        ]},
+        {"role": "tool", "content": "Message sent to cli:direct"},
+        {"role": "assistant", "content": final_text},
+    ]
+
+
+class _ToolDeliveryBot(_FakeBot):
+    def __init__(self, messages: list[dict], final_text: str):
+        super().__init__(content=final_text)
+        self._messages = messages
+
+    async def run(self, prompt, *, model_preset=None, **kw):
+        self.calls.append(model_preset or "")
+        res = _FakeBotResult(content=self.content)
+        res.messages = self._messages  # type: ignore[attr-defined]
+        return res
+
+
+def test_tool_delivered_document_recovered_over_receipt(tmp_path: Path) -> None:
+    report = "# 报告\n## Executive Summary\n" + "设备运行正常，关键参数均在正常区间。" * 40
+    bot = _ToolDeliveryBot(_tool_turn(report, "报告已生成并发送。"), "报告已生成并发送。")
+    gw = _gateway(tmp_path, bot)
+    res = asyncio.run(gw.run("write report", role=ModelRole.ONLINE))
+    assert res.content == report          # the document, not the receipt
+    assert res.error is None
+
+
+def test_direct_answer_not_replaced_by_short_tool_note(tmp_path: Path) -> None:
+    """A real direct answer is the longest text — a short message() note must
+    never overwrite it."""
+    answer = "状态良好。" * 200
+    bot = _ToolDeliveryBot(_tool_turn("已通知操作员。", answer), answer)
+    gw = _gateway(tmp_path, bot)
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert res.content == answer
+
+
+def test_last_message_payload_takes_final_revision(tmp_path: Path) -> None:
+    from oxpecker.llm.gateway import _last_message_payload
+    msgs = _tool_turn("draft v1", "") + _tool_turn("final v2 " + "x" * 600, "done")
+    assert _last_message_payload(msgs).startswith("final v2")
+    assert _last_message_payload(None) == ""
+    assert _last_message_payload([{"role": "assistant", "content": "plain"}]) == ""
+    # malformed arguments are skipped, never raised
+    bad = [{"role": "assistant", "tool_calls": [
+        {"function": {"name": "message", "arguments": "{not json"}}]}]
+    assert _last_message_payload(bad) == ""
+
+
+# --------------------------------------------------------------------------- #
+# A2: ephemeral passthrough — stateless single-turn tasks (report/QA) must not
+# persist into the session. Live: 219 accumulated messages, tokens_in 23–27k
+# from history replay, "Memory archive input does not fit" warnings.
+# --------------------------------------------------------------------------- #
+class _EphemeralSpyBot(_FakeBot):
+    def __init__(self):
+        super().__init__()
+        self.ephemeral_flags: list[bool] = []
+
+    async def run(self, prompt, *, session_key="", model_preset=None,
+                  model=None, attributes=None, ephemeral=False, **kw):
+        self.ephemeral_flags.append(ephemeral)
+        return await super().run(prompt, session_key=session_key,
+                                 model_preset=model_preset, model=model,
+                                 attributes=attributes)
+
+
+def test_ephemeral_flag_reaches_bot(tmp_path: Path) -> None:
+    bot = _EphemeralSpyBot()
+    gw = _gateway(tmp_path, bot)
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE, ephemeral=True))
+    assert res.error is None
+    assert bot.ephemeral_flags == [True]
+    # default stays False: stateful callers keep session persistence
+    asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert bot.ephemeral_flags == [True, False]
+
+
+def test_ephemeral_survives_degradation_hop(tmp_path: Path) -> None:
+    """The flag must ride the WHOLE candidate chain, not just the first hop."""
+    class _FailFirstBot(_EphemeralSpyBot):
+        async def run(self, prompt, *, model_preset=None, **kw):
+            if model_preset == "online-p":
+                self.ephemeral_flags.append(kw.get("ephemeral", False))
+                raise RuntimeError("primary down")
+            return await super().run(prompt, model_preset=model_preset, **kw)
+    bot = _FailFirstBot()
+    gw = _gateway(tmp_path, bot)
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE, ephemeral=True))
+    assert res.degraded is True
+    assert bot.ephemeral_flags == [True, True]

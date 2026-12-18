@@ -293,7 +293,7 @@ def test_config_rejects_tiny_max_feedback_rows(tmp_path: Path) -> None:
 # --------------------------------------------------------------------- #
 # M-3: poll_interval_s is a dead knob for REST/MQTT — stop validating it
 # --------------------------------------------------------------------- #
-def _asset_input(source_kind: str, **source_extra) -> "object":
+def _asset_input(source_kind: str, **source_extra) -> object:
     from oxpecker.server.router_configuration import AssetInput
     return AssetInput(
         asset_id="pump1", name="p", window_s=60, sample_freq_s=1.0,

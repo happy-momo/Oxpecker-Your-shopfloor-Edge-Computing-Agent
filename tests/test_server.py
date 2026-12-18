@@ -10,16 +10,14 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from oxpecker.config.model import AdviserConfig, AssetSpec, MetricSpec  # noqa: E402
-from oxpecker.config.loader import asset_from_dict  # noqa: E402
 from oxpecker.server.app import create_app  # noqa: E402
+from datetime import UTC
 
 
 # --------------------------------------------------------------------------- #
@@ -36,7 +34,8 @@ class StubGateway:
         pass
 
     async def run(self, prompt, *, role=None, session_key=None, blocks=None,
-                  parse_json=False, model_preset=None, attributes=None):
+                  parse_json=False, model_preset=None, attributes=None,
+                  ephemeral=False):
         self.calls += 1
         from oxpecker.llm.gateway import LLMResult
         return LLMResult(content="stub answer", used_provider="stub", degraded=False)
@@ -71,8 +70,8 @@ def _write_config(tmp: Path, *, fresh_snapshot: bool, min_samples: int = 30) -> 
 
 def _now_window() -> tuple[str, str]:
     """Now-relative (window_start, window_end) so the freshness gate accepts it."""
-    from datetime import datetime, timedelta, timezone
-    end = datetime.now(timezone.utc)
+    from datetime import datetime, timedelta
+    end = datetime.now(UTC)
     start = end - timedelta(minutes=1)
     fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ")
     return fmt(start), fmt(end)

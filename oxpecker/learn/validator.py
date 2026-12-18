@@ -59,25 +59,22 @@ def build_evidence_pack(
     prev_conclusion: str,
     *,
     max_snapshots: int = 6,
+    max_chars: int = 0,
 ) -> EvidencePack:
     """Assemble the allowed-number set + prompt block for one learn pass.
 
     Numbers from old memory, feedback notes, and the previous conclusion are
     part of the allowed set: carrying them forward is continuity, not
     fabrication — only numbers invented from nowhere are hallucinations.
+
+    ``max_chars`` > 0 budgets the snapshot block: whole windows are dropped
+    oldest-first until the rendered evidence fits (feedback/conclusion stay
+    — operator corrections must never be silently dropped). The allowed set
+    is built from the SAME shown windows, so prompt and validator can never
+    drift apart even after trimming.
     """
     sources: list[str] = []
     allowed: set[float] = set()
-
-    shown = list(snapshots[-max_snapshots:])
-    for snap in shown:
-        allowed.update(evidence_values_from_snapshot(snap))
-    if shown:
-        sources.append("snapshot")
-
-    if old_memory.strip():
-        allowed.update(_numbers_in_text(old_memory))
-        sources.append("memory")
 
     fb_lines: list[str] = []
     for f in feedback:
@@ -91,12 +88,45 @@ def build_evidence_pack(
         allowed.update(_numbers_in_text(prev_conclusion))
         sources.append("conclusion")
 
-    lines = ["## Evidence (machine generated)", ""]
-    lines.extend(_evidence_block(shown))
+    if old_memory.strip():
+        allowed.update(_numbers_in_text(old_memory))
+        sources.append("memory")
+
+    tail: list[str] = []
     if fb_lines:
-        lines += ["", "### 反馈（操作员记录）", *fb_lines]
+        tail += ["", "### 反馈（操作员记录）", *fb_lines]
     if prev_conclusion.strip():
-        lines += ["", "### 上次报告结论", prev_conclusion]
+        tail += ["", "### 上次报告结论", prev_conclusion]
+    tail_text = "\n".join(tail)
+
+    shown = list(snapshots[-max_snapshots:])
+    dropped_windows = 0
+    if max_chars > 0:
+        header_budget = len("## Evidence (machine generated)\n\n") + len(tail_text)
+        while shown:
+            body = "\n".join(_evidence_block(shown))
+            if header_budget + len(body) <= max_chars:
+                break
+            # drop the OLDEST window (evidence renders newest-first); keep at
+            # least one window even if it alone exceeds the budget — the
+            # caller's prompt pre-flight is the final honest guard.
+            if len(shown) == 1:
+                break
+            shown.pop(0)
+            dropped_windows += 1
+
+    for snap in shown:
+        allowed.update(evidence_values_from_snapshot(snap))
+    if shown:
+        sources.append("snapshot")
+
+    lines = ["## Evidence (machine generated)", ""]
+    if dropped_windows:
+        lines.append(f"(预算裁剪：仅展示最近 {len(shown)} 个窗口，"
+                     f"较早 {dropped_windows} 个窗口未注入)")
+        lines.append("")
+    lines.extend(_evidence_block(shown))
+    lines.extend(tail)
     return EvidencePack(allowed=frozenset(allowed), text="\n".join(lines),
                         sources=tuple(sources))
 

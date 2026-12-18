@@ -11,9 +11,8 @@ Each test targets one confirmed defect from the pre-fix code review:
 from __future__ import annotations
 
 import json
-import math
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 # ensure the inner package is importable regardless of CWD
@@ -27,8 +26,6 @@ from oxpecker.config.model import (  # noqa: E402
     AdviserConfig,
     AssetSpec,
     MetricSpec,
-    SourceKind,
-    SourceSpec,
 )
 from oxpecker.core import AssetStore  # noqa: E402
 from oxpecker.analytics import analyze, empty_snapshot  # noqa: E402
@@ -76,7 +73,7 @@ def test_analyze_metric_all_nan_is_unknown() -> None:
 def test_analyze_snapshot_is_strict_json(tmp_path: Path) -> None:
     """Snapshot dicts must serialize under allow_nan=False (Starlette default)."""
     samples = [
-        {"ts": "2026-11-19T10:00:0%d+00:00" % i, "temp": float("nan"), "vibration": 1.0}
+        {"ts": f"2026-11-19T10:00:0{i}+00:00", "temp": float("nan"), "vibration": 1.0}
         for i in range(3)
     ]
     snap = analyze(make_asset(), samples)
@@ -194,15 +191,15 @@ def test_empty_snapshot_is_utc_aware() -> None:
     snap = empty_snapshot(make_asset())
     ts = datetime.fromisoformat(snap["window_end"])
     assert ts.tzinfo is not None
-    age = snapshot_age_s(snap, now=datetime.now(timezone.utc))
+    age = snapshot_age_s(snap, now=datetime.now(UTC))
     assert age < 5.0, "an aware empty snapshot must read as fresh-now, not eternally fresh"
 
 
 def test_empty_snapshot_naive_is_stale_after_freshness() -> None:
     """Legacy naive timestamps are interpreted as UTC (never future-dated)."""
-    snap = {"window_end": (datetime.now(timezone.utc) - timedelta(hours=2))
+    snap = {"window_end": (datetime.now(UTC) - timedelta(hours=2))
             .isoformat(timespec="seconds")}
-    age = snapshot_age_s(snap, now=datetime.now(timezone.utc))
+    age = snapshot_age_s(snap, now=datetime.now(UTC))
     assert age > 7000
 
 

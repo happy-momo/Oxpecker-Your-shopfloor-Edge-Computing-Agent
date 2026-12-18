@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 # ensure the inner package is importable regardless of CWD
@@ -21,7 +21,6 @@ _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import pytest  # noqa: E402
 
 from oxpecker.config.model import (  # noqa: E402
     AdviserConfig,
@@ -46,7 +45,6 @@ def make_asset(asset_id: str = "pump1") -> AssetSpec:
 # --------------------------------------------------------------------------- #
 def test_snapshots_endpoint_returns_oldest_first(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
-    from oxpecker.server.deps import build_state
     from oxpecker.server.app import create_app
 
     cfg = tmp_path / "config.json"
@@ -96,8 +94,11 @@ def test_archive_persists_conclusion(tmp_path: Path) -> None:
             return LLMResult(content="")
 
     gen = ReportGenerator(config, store, _Stub())  # type: ignore
+    # structure gate requires >=200 chars + sections; pad with neutral prose
+    filler = "采集窗口完整，数据链路正常，建议按既定周期继续监控。" * 6
     report_md = ("# Report\n\n## Executive Summary\n"
-                 "Bearing temperature remains nominal; continue monitoring.\n")
+                 "Bearing temperature remains nominal; continue monitoring.\n\n"
+                 "## Assessment\n" + filler + "\n")
     out = gen.archive(asset, {"asset_id": "pump1"}, report_md)
     doc = json.loads((out / "snapshot.json").read_text(encoding="utf-8"))
     assert "nominal" in doc.get("conclusion", "")
@@ -117,8 +118,10 @@ def test_learner_prev_conclusion_reads_archive(tmp_path: Path) -> None:
             return LLMResult(content="")
 
     gen = ReportGenerator(config, store, _Stub())  # type: ignore
+    filler = "采集窗口完整，数据链路正常，建议按既定周期继续监控。" * 6
     gen.archive(asset, {"asset_id": "pump1"},
-                "# R\n\n## Executive Summary\nPump vibration trending upward.\n")
+                "# R\n\n## Executive Summary\nPump vibration trending upward.\n\n"
+                "## Assessment\n" + filler + "\n")
     learner = Learner(config, store, _Stub())  # type: ignore
     assert "vibration" in learner._prev_conclusion("pump1")
 
@@ -235,7 +238,7 @@ def test_task_mark_failed_drives_phase(tmp_path: Path) -> None:
     _State.bus = bus
 
     async def scenario():
-        sub = await bus.subscribe({"task"}, None, include_replay=False, on_event=relay)
+        await bus.subscribe({"task"}, None, include_replay=False, on_event=relay)
         async with _task(_State(), "pump1", "report") as t:
             t.mark_failed()
             # handler returns fail() — no exception raised
@@ -262,8 +265,8 @@ def test_task_success_reports_done(tmp_path: Path) -> None:
     _State.bus = bus
 
     async def scenario():
-        sub = await bus.subscribe({"task"}, None, include_replay=False, on_event=relay)
-        async with _task(_State(), "pump1", "run-now") as t:
+        await bus.subscribe({"task"}, None, include_replay=False, on_event=relay)
+        async with _task(_State(), "pump1", "run-now"):
             pass  # handler returns ok()
         await bus.unsubscribe(relay)
 
@@ -293,14 +296,14 @@ def test_demo_downtime_injected_before_seeded_today(tmp_path: Path) -> None:
         store = _Store()
 
     marker = tmp_path / MARKER
-    marker.write_text(json.dumps({"date": datetime.now(timezone.utc)
+    marker.write_text(json.dumps({"date": datetime.now(UTC)
                                   .strftime("%Y-%m-%d"), "version": 1}),
                       encoding="utf-8")
     # seeded today → the full seed body is skipped, but the window is set
     import asyncio
     asyncio.run(seed_demo_workspace(_State()))
     win = _State.config.assets[0].downtime_windows[0]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = datetime.fromisoformat(win["start"])
     end = datetime.fromisoformat(win["end"])
     assert start < now < end, "downtime window must cover now after restart"

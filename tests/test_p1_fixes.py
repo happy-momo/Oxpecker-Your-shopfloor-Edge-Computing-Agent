@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import sys
 from pathlib import Path
@@ -28,6 +27,7 @@ from oxpecker.config.model import (  # noqa: E402
     MetricSpec,
 )
 from oxpecker.core import AssetStore  # noqa: E402
+from datetime import UTC
 
 
 def make_asset(asset_id: str = "pump1") -> AssetSpec:
@@ -236,8 +236,8 @@ async def test_deep_report_provider_failure_not_archived(tmp_path: Path) -> None
     sup, asset, store, config = _sup(tmp_path)
     # seed a fresh trusted snapshot so the read gate passes (now-relative so the
     # test does not rot as wall-clock advances)
-    from datetime import datetime, timedelta, timezone as _tz
-    fresh_end = (datetime.now(_tz.utc) - timedelta(seconds=30)).isoformat(
+    from datetime import datetime, timedelta
+    fresh_end = (datetime.now(UTC) - timedelta(seconds=30)).isoformat(
         timespec="seconds")
     store.save_snapshot(asset.asset_id, {
         "asset_id": "pump1", "window_end": fresh_end,

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 import pytest
@@ -26,7 +26,7 @@ from oxpecker.core.asset_store import AssetStore
 from oxpecker.core.scheduler import Supervisor
 from oxpecker.core.window_assembly import WindowBuffer, compute_pull_bounds
 
-UTC = timezone.utc
+UTC = UTC
 
 
 def _iso(t: float) -> str:

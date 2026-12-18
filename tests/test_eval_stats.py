@@ -8,7 +8,6 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from oxpecker.config.model import AdviserConfig
 from oxpecker.core.asset_store import AssetStore
 from oxpecker.server.app import create_app
 

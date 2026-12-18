@@ -82,6 +82,7 @@ class MockGateway:
         parse_json: bool = False,
         model_preset: str | None = None,
         attributes: dict[str, Any] | None = None,
+        ephemeral: bool = False,
     ) -> LLMResult:
         # make the UI's busy state visible instead of flashing
         await asyncio.sleep(random.uniform(0.25, 0.7))

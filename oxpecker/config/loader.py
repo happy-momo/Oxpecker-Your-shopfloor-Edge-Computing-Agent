@@ -65,7 +65,7 @@ _KNOWN_TOP_KEYS = frozenset({
     "data_freshness_s", "coverage_threshold", "coverage_full_tol",
     "max_empty_windows", "analysis_regime", "read_gate",
     "report_number_check", "learn_gate", "learn_validation",
-    "learn_evidence_snapshots", "learn_snapshot_limit",
+    "learn_evidence_snapshots", "learn_evidence_max_chars", "learn_snapshot_limit",
     "learn_validate_max_untraceable", "learn_validate_max_untraceable_ratio",
     "learn_validate_max_section_deletion", "learn_validate_max_growth",
     "learn_trace_tol_abs", "learn_trace_tol_rel",
@@ -112,6 +112,7 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
             api_base=spec.get("api_base", ""),
             timeout_s=spec.get("timeout_s", 120.0),
             max_tokens=spec.get("max_tokens", 4096),
+            context_tokens=int(spec.get("context_tokens", 0)),
         )
 
     assets = [asset_from_dict(d) for d in raw.get("assets", [])]
@@ -214,6 +215,7 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
         learn_gate=raw.get("learn_gate", "soft"),
         learn_validation=raw.get("learn_validation", "on"),
         learn_evidence_snapshots=int(raw.get("learn_evidence_snapshots", 6)),
+        learn_evidence_max_chars=int(raw.get("learn_evidence_max_chars", 12000)),
         learn_snapshot_limit=int(raw.get("learn_snapshot_limit", 12)),
         learn_validate_max_untraceable=int(
             raw.get("learn_validate_max_untraceable", 3)),

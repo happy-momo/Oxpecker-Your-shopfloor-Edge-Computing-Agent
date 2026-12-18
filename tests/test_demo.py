@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
@@ -160,7 +159,7 @@ def test_demo_seeding_creates_rich_workspace(tmp_path: Path) -> None:
 
     feeder = c.get("/api/assets/feeder1/snapshots").json()["data"]
     assert len(feeder) == 1
-    age = datetime.now(timezone.utc) - datetime.fromisoformat(
+    age = datetime.now(UTC) - datetime.fromisoformat(
         feeder[0]["window_end"].replace("Z", "+00:00"))
     assert age > timedelta(hours=2)  # deliberately stale
 

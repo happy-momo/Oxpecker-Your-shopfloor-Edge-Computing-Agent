@@ -61,6 +61,23 @@ def test_frontmatter_comment_is_stripped() -> None:
     assert "正文" in out
 
 
+def test_scope_semantics_are_labelled() -> None:
+    """sample_count (sum over metrics) vs expected_samples (time frames) must
+    be distinguishable in both the markdown front-matter and the HTML table
+    — readers otherwise compute a bogus 3000% coverage."""
+    from oxpecker.report.badge import build_badge, render_frontmatter
+    snap = {"asset_id": "cell1", "status": "healthy", "sample_count": 1800,
+            "expected_samples": 60, "coverage": 1.0}
+    front = render_frontmatter(build_badge(snap))
+    assert "scope_note:" in front
+    assert "sum of per-metric samples" in front
+    assert "time frames" in front
+    out = render_report_html("# t", {"sample_count": 1800, "expected_samples": 60,
+                                     "coverage": 1.0}, asset_id="a", date="d")
+    assert "Samples (sum over metrics)" in out
+    assert "Expected time frames" in out
+
+
 class _Stub:
     async def astart(self): pass
     async def aclose(self): pass

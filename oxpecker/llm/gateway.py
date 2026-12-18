@@ -270,6 +270,7 @@ class LLMGateway:
         parse_json: bool = False,
         model_preset: str | None = None,
         attributes: dict[str, Any] | None = None,
+        ephemeral: bool = False,
     ) -> LLMResult:
         """Run the agent with automatic degradation.
 
@@ -279,6 +280,10 @@ class LLMGateway:
         v0.8.4: providers sitting in breaker cooldown are skipped without
         paying their timeout; the whole candidate loop holds one gateway
         permit, and callers inside `interactive_llm_scope()` jump the queue.
+
+        A2: `ephemeral=True` marks a stateless single-turn task — the SDK then
+        neither persists the turn nor compacts session history, so batch
+        report/QA prompts cannot bloat the session or replay stale turns.
         """
         candidates = self._role_for(role)
         if model_preset:
@@ -318,7 +323,8 @@ class LLMGateway:
                     continue
                 try:
                     res = await self._run_once(prompt, spec, session_key,
-                                               parse_json=parse_json, attributes=attrs)
+                                               parse_json=parse_json, attributes=attrs,
+                                               ephemeral=ephemeral)
                     if res.error:
                         raise RuntimeError(res.error)
                     # An EMPTY reply is a provider failure, not a success — the
@@ -361,6 +367,7 @@ class LLMGateway:
         *,
         parse_json: bool,
         attributes: dict[str, Any],
+        ephemeral: bool = False,
     ) -> LLMResult:
         bot = self._bot
         if bot is None:
@@ -375,6 +382,7 @@ class LLMGateway:
                     model_preset=spec.model_preset or None,
                     model=spec.model or None,
                     attributes=attributes,
+                    ephemeral=ephemeral,
                 ),
                 timeout=spec.timeout_s,
             )
@@ -387,6 +395,16 @@ class LLMGateway:
             raise ProviderUnavailable(result.error)
 
         content = result.content or ""
+        # B9: agents deliver documents through the message() tool — the final
+        # assistant text is then a chat acknowledgement ("报告已生成并发送。")
+        # while the real document sits in the tool-call arguments. Archiving
+        # the acknowledgement loses the report (observed live: 4k-char report
+        # in message(), 101-char receipt returned). Recover the LAST document
+        # payload when it is substantially larger than the final text; a
+        # genuinely direct answer stays untouched because it is the longest.
+        delivered = _last_message_payload(getattr(result, "messages", None))
+        if delivered and len(delivered) > max(len(content) * 2, 500):
+            content = delivered
         # Output budget enforcement. nanobot's SDK takes no per-call
         # max_tokens (generation settings come from the model preset), so the
         # configured spec.max_tokens cannot be plumbed into the wire call.
@@ -492,6 +510,37 @@ def _json_prompt(prompt: str) -> str:
         "do not add commentary. Follow the schema described in the task.\n\n"
         f"{prompt}"
     )
+
+
+def _last_message_payload(messages: Any) -> str:
+    """The content of the LAST message() tool call in a captured turn (B9).
+
+    nanobot's SDKCaptureHook records the turn's message list; a document the
+    model delivered via message(content=...) lives in the assistant message's
+    tool_calls arguments, not in the final text. Only the last call counts —
+    earlier ones may be drafts the model revised. Defensive parsing: any
+    malformed record is skipped, never raised.
+    """
+    if not messages:
+        return ""
+    for m in reversed(messages):
+        if not isinstance(m, dict) or m.get("role") != "assistant":
+            continue
+        for tc in reversed(m.get("tool_calls") or []):
+            fn = tc.get("function") if isinstance(tc, dict) else None
+            if not isinstance(fn, dict) or fn.get("name") != "message":
+                continue
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    continue
+            if isinstance(args, dict):
+                text = args.get("content")
+                if isinstance(text, str) and text.strip():
+                    return text
+    return ""
 
 
 def _parse_json(content: str) -> Any:

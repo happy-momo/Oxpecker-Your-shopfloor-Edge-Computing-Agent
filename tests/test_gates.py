@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import pytest  # noqa: E402
 
 from oxpecker.config.model import (  # noqa: E402
     AdviserConfig,
@@ -62,7 +61,7 @@ def test_freshness_gate_stale(tmp_path: Path) -> None:
     config = make_config(data_freshness_s=100)
     # write an old snapshot
     old = empty_snapshot(asset, state=AssetState.OFFLINE)
-    old["window_end"] = (datetime.now(timezone.utc) - timedelta(seconds=5000)).isoformat()
+    old["window_end"] = (datetime.now(UTC) - timedelta(seconds=5000)).isoformat()
     old["status"] = "healthy"
     store.save_snapshot(asset.asset_id, old)
     g = gate_snapshot_for_read(store, asset, config)
@@ -112,7 +111,7 @@ def test_qa_ask_degraded_pass_annotates_answer(tmp_path: Path) -> None:
                            read_gate="strict", coverage_threshold=0.8,
                            data_freshness_s=3600)
     store.save_snapshot(asset.asset_id, {
-        "window_end": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "window_end": datetime.now(UTC).isoformat(timespec="seconds"),
         "status": "insufficient",
         "trust": "low",
         "coverage": 0.2,
@@ -138,7 +137,7 @@ def test_qa_ask_degraded_pass_annotates_answer(tmp_path: Path) -> None:
 def test_classify_offline_after_empty_windows() -> None:
     asset = make_asset()
     config = make_config(max_empty_windows=3)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     empty = {"sample_count": 0}
     assert classify_snapshot_state(asset, empty, 1, now, config) == AssetState.INSUFFICIENT
     assert classify_snapshot_state(asset, empty, 2, now, config) == AssetState.INSUFFICIENT
@@ -146,7 +145,7 @@ def test_classify_offline_after_empty_windows() -> None:
 
 
 def test_classify_planned_downtime() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     asset = AssetSpec(
         asset_id="pump1", name="p", window_s=60, sample_freq_s=1.0,
         metrics=[], downtime_windows=[
@@ -167,14 +166,9 @@ async def _regime_injected_once(tmp_path: Path) -> str:
                             params={"regime": "clean"})],
     )
     store = AssetStore(tmp_path)
-    from oxpecker.core.runlog import log_run_event
     class _Learn:
         def buffer_snapshot(self, *a, **k):
             pass
-    from oxpecker.report.generator import ReportGenerator
-    from oxpecker.llm.gateway import LLMGateway
-    from oxpecker.llm.context import ContextBuilder
-    ctx = ContextBuilder(config, store)
 
     class _Gw:
         async def astart(self): pass
@@ -193,3 +187,96 @@ async def _regime_injected_once(tmp_path: Path) -> str:
 def test_regime_injected() -> None:
     regime = asyncio.run(_regime_injected_once(Path(__file__).resolve().parent / "_tmp_regime"))
     assert regime == "clean"  # not the legacy hardcoded "degrade"
+
+
+def test_qa_prompt_carries_interpretation_discipline(tmp_path: Path) -> None:
+    """Observed live (B2 probe): without the discipline block the 4b model read
+    R²=0.04 as '统计显著', a scheduled dress-count +1 as '明显磨损', and an
+    in-band maximum as '超出正常范围'. The report prompt got this contract in
+    P6; QA must carry the same rules."""
+    store = AssetStore(tmp_path)
+    asset = make_asset()
+    config = make_config(workspace=tmp_path, data_freshness_s=3600)
+    snap = empty_snapshot(asset, state=AssetState.HEALTHY)
+    store.save_snapshot(asset.asset_id, snap)
+    prompts: list[str] = []
+
+    class _Capture:
+        async def astart(self):
+            pass
+
+        async def run(self, prompt, *a, **k):
+            prompts.append(prompt)
+            return LLMResult(content="ok")
+
+    qa = QAEngine(config, store, _Capture())  # type: ignore
+    asyncio.run(qa.ask(asset, "状态如何？"))
+    assert prompts, "model was never called"
+    p = prompts[0]
+    assert "Interpretation discipline" in p
+    assert "slope_r2 >= 0.5" in p          # trend significance rule
+    assert "COUNTERS" in p                 # scheduled counter steps are normal
+    assert "LEVEL vs BAND" in p            # in-band max is not an exceedance
+    assert "trend_word" in p               # B4: quote the machine direction word
+
+
+# --------------------------------------------------------------------------- #
+# A1/A2: QA shares the report/learn context pre-flight and runs ephemeral —
+# a growing MEMORY.md must not silently push QA past the provider's window.
+# --------------------------------------------------------------------------- #
+class _QaCaptureGw:
+    def __init__(self):
+        self.calls = 0
+        self.kwargs: dict = {}
+
+    async def astart(self):
+        pass
+
+    async def run(self, prompt, *a, **k):
+        self.calls += 1
+        self.kwargs = k
+        return LLMResult(content="运行正常。")
+
+
+def _qa_preflight_env(tmp_path: Path, context_tokens: int):
+    from oxpecker.config.model import ModelRole, ProviderSpec
+    store = AssetStore(tmp_path)
+    asset = make_asset()
+    store.ensure_asset(asset)
+    cfg = AdviserConfig(workspace=tmp_path, assets=[asset], providers={
+        "routine": ProviderSpec(role=ModelRole.ROUTINE, max_tokens=1024,
+                                context_tokens=context_tokens),
+    })
+    gw = _QaCaptureGw()
+    return asset, store, cfg, gw, QAEngine(cfg, store, gw)  # type: ignore
+
+
+def test_qa_preflight_prompt_too_large_never_calls_provider(tmp_path: Path) -> None:
+    asset, store, cfg, gw, qa = _qa_preflight_env(tmp_path, 1500)  # absurd window
+    snap = empty_snapshot(asset, state=AssetState.HEALTHY)
+    res = asyncio.run(qa.ask_with_snapshot(asset, "状态如何？", snap))
+    assert res.error and res.error.startswith("prompt_too_large")
+    assert gw.calls == 0
+    rows = store.read_runlog("pump1")
+    assert any(r.get("kind") == "qa" and r.get("outcome") == "prompt_too_large"
+               for r in rows)
+
+
+def test_qa_preflight_trims_knowledge_but_keeps_facts(tmp_path: Path) -> None:
+    asset, store, cfg, gw, qa = _qa_preflight_env(tmp_path, 16384)
+    store.write_memory_md("pump1", "# 运行记忆\n\n## 运行洞察\n\n"
+                          + "- 历史观察记录，供趋势参考。" * 2000)
+    snap = empty_snapshot(asset, state=AssetState.HEALTHY)
+    res = asyncio.run(qa.ask_with_snapshot(asset, "状态如何？", snap))
+    assert not res.error
+    assert gw.calls == 1                       # fittable prompt is NOT refused
+    sources = [b.source for b in gw.kwargs.get("blocks") or []]
+    assert "analytics-snapshot" in sources     # facts never dropped
+
+
+def test_qa_runs_ephemeral(tmp_path: Path) -> None:
+    asset, store, cfg, gw, qa = _qa_preflight_env(tmp_path, 16384)
+    snap = empty_snapshot(asset, state=AssetState.HEALTHY)
+    res = asyncio.run(qa.ask_with_snapshot(asset, "状态如何？", snap))
+    assert not res.error
+    assert gw.kwargs.get("ephemeral") is True  # A2: no session persistence

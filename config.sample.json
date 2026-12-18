@@ -34,17 +34,17 @@
   "providers": {
     "online": {
       "model_preset": "primary",
-      "timeout_s": 120,
+      "timeout_s": 240,
       "max_tokens": 4096
     },
     "offline": {
       "model_preset": "ollama-qwen",
-      "timeout_s": 180,
+      "timeout_s": 240,
       "max_tokens": 2048
     },
     "routine": {
       "model_preset": "ollama-qwen",
-      "timeout_s": 90,
+      "timeout_s": 120,
       "max_tokens": 1024
     }
   },

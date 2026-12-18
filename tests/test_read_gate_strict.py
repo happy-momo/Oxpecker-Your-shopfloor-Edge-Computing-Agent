@@ -1,6 +1,6 @@
 """Strict read-gate tests for v0.8."""
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from oxpecker.analytics.gates import gate_snapshot_for_read, has_real_alert
@@ -26,7 +26,7 @@ def save_snapshot(tmp_path: Path, snapshot: dict) -> tuple[AssetStore, AdviserCo
 
 def test_strict_gate_rejects_offline(tmp_path: Path) -> None:
     snap = {
-        "window_end": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "window_end": datetime.now(UTC).isoformat(timespec="seconds"),
         "status": "offline",
         "coverage": 0.0,
     }
@@ -38,7 +38,7 @@ def test_strict_gate_rejects_offline(tmp_path: Path) -> None:
 
 def test_strict_gate_rejects_low_coverage(tmp_path: Path) -> None:
     snap = {
-        "window_end": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "window_end": datetime.now(UTC).isoformat(timespec="seconds"),
         "status": "healthy",
         "coverage": 0.3,
     }
@@ -50,7 +50,7 @@ def test_strict_gate_rejects_low_coverage(tmp_path: Path) -> None:
 
 def test_read_gate_off_preserves_freshness_only(tmp_path: Path) -> None:
     snap = {
-        "window_end": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "window_end": datetime.now(UTC).isoformat(timespec="seconds"),
         "status": "offline",
         "coverage": 0.0,
     }
@@ -67,7 +67,7 @@ def test_read_gate_off_preserves_freshness_only(tmp_path: Path) -> None:
 def _now_snap(status: str, coverage: float,
               metrics: list[dict] | None = None) -> dict:
     return {
-        "window_end": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "window_end": datetime.now(UTC).isoformat(timespec="seconds"),
         "status": status,
         "trust": "low",
         "coverage": coverage,

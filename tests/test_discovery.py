@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
-import json
 import re
-import time
 from typing import Any
 
 import pytest
@@ -191,6 +188,73 @@ async def test_suggest_dedupes_metric_keys_by_confidence() -> None:
     assert result["suggestions"][0]["ref"] == "ns=2;i=95"
 
 
+@pytest.mark.asyncio
+async def test_suggest_resolves_index_ids_and_drops_unknown() -> None:
+    """The numbered-candidate contract: the model answers with [#N] indices;
+    ids resolve to scanned refs, out-of-range/bool ids are dropped."""
+    points = [_point("ns=2;i=94", "Motor/Temperature"),
+              _point("ns=2;i=95", "Motor/Vibration")]
+    payload = {"suggestions": [
+        {"id": 1, "metric_key": "temp", "unit": "degC",
+         "description": "温度", "confidence": 0.9, "reason": "路径匹配"},
+        {"id": 99, "metric_key": "ghost", "confidence": 0.5},   # out of range
+        {"id": True, "metric_key": "bool_id", "confidence": 0.5},  # bool ≠ int
+        {"id": "2", "metric_key": "str_id", "confidence": 0.5},   # str ≠ int
+    ]}
+    gateway = _FakeGateway(payload=payload)
+    result = await suggest_metric_mappings("opcua", points, "电机", gateway)
+    assert result["dropped"] == 3
+    assert len(result["suggestions"]) == 1
+    assert result["suggestions"][0]["ref"] == "ns=2;i=94"
+    # the prompt itself must carry the numbered list
+    assert "[#1] ref=ns=2;i=94" in gateway.calls[0]
+    assert "[#2] ref=ns=2;i=95" in gateway.calls[0]
+
+
+@pytest.mark.asyncio
+async def test_suggest_prompt_includes_engineering_unit() -> None:
+    point = _point("ns=2;i=94", "Motor/Temperature")
+    point.evidence["engineering_unit"] = "degC"
+    plain = _point("ns=2;i=95", "Motor/Counter")
+    gateway = _FakeGateway(payload={"suggestions": []})
+    await suggest_metric_mappings("opcua", [point, plain], "", gateway)
+    assert "unit=degC" in gateway.calls[0]
+    # a point without a unit must not grow a bogus unit= field
+    line2 = [l for l in gateway.calls[0].splitlines() if "[#2]" in l][0]
+    assert "unit=" not in line2
+
+
+def test_validate_suggestion_id_resolution_fail_closed() -> None:
+    known = {"ns=2;i=94"}
+    by_id = {1: "ns=2;i=94"}
+    good = {"id": 1, "metric_key": "temp", "confidence": 0.9}
+    assert validate_suggestion(good, known, by_id)["ref"] == "ns=2;i=94"
+    assert validate_suggestion({**good, "id": 2}, known, by_id) is None
+    # unknown id must NOT fall back to a hallucinated ref
+    assert validate_suggestion({**good, "id": 2, "ref": "ns=9;i=1"},
+                               known, by_id) is None
+    # legacy literal-ref replies still work without an id map
+    assert validate_suggestion({"ref": "ns=2;i=94", "metric_key": "temp"},
+                               known) is not None
+
+
+def test_validate_suggestion_recovers_echoed_line_only_when_exact() -> None:
+    """Observed 4b failure: the model echoes the WHOLE input line as ref.
+    Normalization may recover it only when the embedded ref was scanned;
+    an echoed line carrying an invented NodeId stays dropped."""
+    known = {"ns=2;i=94"}
+    echoed = ("ref=ns=2;i=94 | path=Motor/Temperature | type=float | "
+              "value=21.5")
+    ok = validate_suggestion({"ref": echoed, "metric_key": "temp"}, known)
+    assert ok is not None and ok["ref"] == "ns=2;i=94"
+    ghost = echoed.replace("i=94", "i=999")
+    assert validate_suggestion({"ref": ghost, "metric_key": "temp"}, known) is None
+    # bare NodeId embedded in prose, scanned → recovered
+    ok2 = validate_suggestion({"ref": "the point ns=2;i=94 seems right",
+                               "metric_key": "temp"}, known)
+    assert ok2 is not None and ok2["ref"] == "ns=2;i=94"
+
+
 # --------------------------------------------------------------------------- #
 # OPC UA scan against a real in-process asyncua server
 # --------------------------------------------------------------------------- #
@@ -205,8 +269,15 @@ async def opcua_server():
     idx = await server.register_namespace("http://test.local/oxpecker")
     objects = server.nodes.objects
     folder = await objects.add_folder(idx, "MotorA")
-    await folder.add_variable(idx, "Temperature", 21.5)
-    await folder.add_variable(idx, "Vibration", 1.2)
+    temp = await folder.add_variable(idx, "Temperature", 21.5)
+    # standard-style EngineeringUnit property (EUInformation), plus a plain
+    # string variant as many simulators expose it
+    await temp.add_property(
+        idx, "EngineeringUnit",
+        ua.EUInformation(DisplayName=ua.LocalizedText("degC")),
+        varianttype=ua.VariantType.ExtensionObject)
+    vib = await folder.add_variable(idx, "Vibration", 1.2)
+    await vib.add_property(idx, "EngineeringUnit", "mm/s")
     await folder.add_variable(idx, "StatusText", "running")  # non-numeric
     await server.start()
     try:
@@ -219,7 +290,6 @@ async def opcua_server():
 async def test_scan_opcua_browses_numeric_variables(opcua_server) -> None:
     points = await scan_opcua(
         opcua_server, {"timeout_s": 5}, {}, max_points=100, timeout_s=5)
-    refs = {p.ref for p in points}
     paths = {p.path for p in points}
     assert any("Temperature" in path for path in paths)
     assert any("Vibration" in path for path in paths)
@@ -229,6 +299,19 @@ async def test_scan_opcua_browses_numeric_variables(opcua_server) -> None:
     for point in points:
         assert isinstance(point.current_value, (int, float))
         assert point.evidence["display_name"]
+
+
+@pytest.mark.asyncio
+async def test_scan_opcua_reads_engineering_unit(opcua_server) -> None:
+    """Units attached as EngineeringUnit reach the scan evidence (both the
+    EUInformation and plain-string shapes); a node without one stays ""."""
+    points = await scan_opcua(
+        opcua_server, {"timeout_s": 5}, {}, max_points=100, timeout_s=5)
+    by_name = {p.evidence["display_name"]: p for p in points}
+    assert by_name["Temperature"].evidence["engineering_unit"] == "degC"
+    assert by_name["Vibration"].evidence["engineering_unit"] == "mm/s"
+    # every scanned point carries the key (empty when the server has none)
+    assert all("engineering_unit" in p.evidence for p in points)
 
 
 @pytest.mark.asyncio

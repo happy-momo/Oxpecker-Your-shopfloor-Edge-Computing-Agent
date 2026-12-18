@@ -185,6 +185,12 @@ async def learn(request: Request, asset_id: str,
                         state.supervisor.run_learn(asset), timeout=TASK_TIMEOUT_S)
                     from ..core.runlog import log_run_event
                     if res.error:
+                        # A1: a context-budget refusal was already audited as
+                        # prompt_too_large by the learner — pass the code through
+                        # untouched instead of mislabelling it a provider fault.
+                        if res.error.startswith("prompt_too_large"):
+                            task.mark_failed(res.error)
+                            return
                         err = res.error if res.error.startswith(("no_", "insufficient_data")) \
                             else f"provider_failed: {res.error}"
                         log_run_event(state.store, asset_id, "learn", "gated",
@@ -242,13 +248,17 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
     if res.error:
         # audit the refusal too: a spike of gate refusals is an ops signal
         from ..core.runlog import log_run_event
-        log_run_event(state.store, asset_id, "qa", "gated",
-                      reason=res.error[:200], actor="hmi", elapsed_s=elapsed,
-                      detail=body.question[:150])
+        # A1: prompt_too_large was already audited by QAEngine's pre-flight —
+        # don't double-log it as "gated", and pass the code through untouched
+        # so the UI can tell "prompt over budget" from "model unavailable".
+        if not res.error.startswith("prompt_too_large"):
+            log_run_event(state.store, asset_id, "qa", "gated",
+                          reason=res.error[:200], actor="hmi", elapsed_s=elapsed,
+                          detail=body.question[:150])
         # QAEngine returns error="no_fresh_snapshot: ..." for gate refusals;
         # anything else is a provider outage. Pass the code through untouched so
         # the UI can distinguish "no data to assess" from "model unavailable".
-        return fail(res.error if res.error.startswith("no_fresh_snapshot")
+        return fail(res.error if res.error.startswith(("no_fresh_snapshot", "prompt_too_large"))
                     else f"provider_failed: {res.error}")
     # audit every QA call: without this row, "who asked what and what did the
     # system answer" is unanswerable — a core requirement for an audited HMI.

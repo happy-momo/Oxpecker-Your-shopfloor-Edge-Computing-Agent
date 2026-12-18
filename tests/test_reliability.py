@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
@@ -157,7 +157,7 @@ def test_latest_snapshot_cache_hit_and_invalidate(tmp_path: Path) -> None:
     # invalidates naturally even within the same mtime second. window_end is
     # derived from wall clock so the name always sorts after the wall-clock
     # named first file regardless of when the test runs.
-    later_we = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds")
+    later_we = (datetime.now(UTC) + timedelta(hours=1)).isoformat(timespec="seconds")
     store.save_snapshot("pump1", {"asset_id": "pump1", "v": 2,
                                    "window_end": later_we})
     third = store.latest_snapshot("pump1")

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from oxpecker.config.model import AssetSpec
@@ -113,5 +112,5 @@ def test_load_candidates_ignores_corrupt_files(tmp_path: Path) -> None:
 
 
 def test_eval_date_key_utc() -> None:
-    dt = datetime(2026, 11, 26, 23, 30, tzinfo=timezone.utc)
+    dt = datetime(2026, 11, 26, 23, 30, tzinfo=UTC)
     assert eval_date_key(dt) == "2026-11-26"

@@ -125,13 +125,19 @@ function closeAll(): void {
   closeStream = null
 }
 
+/** Physical unit carried by the scan itself (OPC UA EngineeringUnit property). */
+function scanUnit(point: DiscoveredPoint): string {
+  const raw = point.evidence?.engineering_unit
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
 function draftFor(point: DiscoveredPoint) {
   const existing = rowDraft.value[point.ref]
   if (existing) return existing
   const hint = suggestionByRef.value[point.ref]
   const draft = {
     metric_key: hint?.metric_key ?? '',
-    unit: hint?.unit ?? '',
+    unit: hint?.unit || scanUnit(point),
     description: hint?.description ?? '',
   }
   rowDraft.value[point.ref] = draft
@@ -139,7 +145,8 @@ function draftFor(point: DiscoveredPoint) {
 }
 
 /** Auto-fill a row's metric_key from scan data — LLM suggestion first, then
- *  the last path segment — without clobbering operator-typed values. Used
+ *  the last path segment — and its unit from the suggestion or the scan's
+ *  EngineeringUnit, without clobbering operator-typed values. Used
  *  when a row gets selected (checkbox, page toggle, select-all) so keys are
  *  always ready to review and still freely editable by hand. */
 function prefillRow(ref: string): void {
@@ -148,12 +155,13 @@ function prefillRow(ref: string): void {
   const hint = suggestionByRef.value[ref]
   const draft = rowDraft.value[ref]
     ?? { metric_key: '', unit: '', description: '' }
-  if (draft.metric_key.trim()) return  // operator already typed a key
   rowDraft.value = {
     ...rowDraft.value,
     [ref]: {
       ...draft,
-      metric_key: hint?.metric_key || slugifyKey(point.path),
+      metric_key: draft.metric_key.trim()
+        ? draft.metric_key : (hint?.metric_key || slugifyKey(point.path)),
+      unit: draft.unit.trim() ? draft.unit : (hint?.unit || scanUnit(point)),
       description: draft.description.trim()
         ? draft.description : (hint?.description || point.path),
     },

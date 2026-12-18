@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
-import pytest
 
 from oxpecker.config.model import AdviserConfig, AssetSpec, MetricSpec
 from oxpecker.core.asset_store import AssetStore
@@ -61,7 +60,7 @@ def _sup(tmp_path: Path, eval_engine, eval_cron: str = "0 4 * * *") -> Superviso
                            eval_cron=eval_cron)
     store = AssetStore(tmp_path)
     store.save_snapshot("pump1", {
-        "asset_id": "pump1", "window_end": datetime.now(timezone.utc).isoformat(),
+        "asset_id": "pump1", "window_end": datetime.now(UTC).isoformat(),
         "status": "healthy", "overall_level": "info", "sample_count": 10,
         "coverage": 1.0, "metrics": [],
     })
@@ -74,7 +73,7 @@ def test_eval_fires_once_per_slot(tmp_path: Path) -> None:
     engine = StubEvalEngine()
     sup = _sup(tmp_path, engine)
     asset = sup.config.assets[0]
-    t = datetime(2026, 11, 26, 4, 0, tzinfo=timezone.utc)
+    t = datetime(2026, 11, 26, 4, 0, tzinfo=UTC)
     import asyncio
 
     async def scenario():
@@ -106,7 +105,7 @@ def test_eval_disabled_without_cron(tmp_path: Path) -> None:
     asset = sup.config.assets[0]
     import asyncio
     asyncio.run(sup.run_due_jobs(asset, datetime(2026, 11, 26, 4, 0,
-                                                 tzinfo=timezone.utc)))
+                                                 tzinfo=UTC)))
     assert engine.calls == []
 
 
@@ -119,7 +118,7 @@ def test_eval_exception_isolated_and_audited(tmp_path: Path) -> None:
     async def scenario():
         # must not raise into the calling loop
         await sup.run_due_jobs(asset, datetime(2026, 11, 26, 4, 0,
-                                               tzinfo=timezone.utc))
+                                               tzinfo=UTC))
         for _ in range(200):
             if not sup._bg_tasks:
                 break
@@ -141,5 +140,5 @@ def test_eval_unwired_engine_is_noop(tmp_path: Path) -> None:
     asset = sup.config.assets[0]
     import asyncio
     asyncio.run(sup.run_due_jobs(asset, datetime(2026, 11, 26, 4, 0,
-                                                 tzinfo=timezone.utc)))
+                                                 tzinfo=UTC)))
     assert engine.calls == []

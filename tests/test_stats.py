@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
@@ -61,7 +60,6 @@ def _client(tmp: Path):
 
 def test_stats_provider_success_and_latency(tmp_path: Path) -> None:
     store = AssetStore(tmp_path / "ws")
-    now = time.time()
     _seed_runlog(store, "pump1", [
         {"timestamp": "2026-11-23T10:00:00+00:00", "date": "2026-11-23",
          "kind": "qa", "outcome": "ok", "elapsed_s": 1.2, "actor": "hmi"},

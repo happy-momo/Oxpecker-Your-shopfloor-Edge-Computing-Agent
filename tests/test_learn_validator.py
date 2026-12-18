@@ -238,3 +238,58 @@ def test_carried_over_sections_not_policed_by_r7() -> None:
                         max_untraceable=3, max_untraceable_ratio=0.15,
                         max_section_deletion=0.0, max_growth=3.0)
     assert r.ok, r.issues
+
+
+# --------------------------------------------------------------------------- #
+# evidence-pack context budget: prompt and allowed set trim together
+# --------------------------------------------------------------------------- #
+def _fleet_snapshots(n: int, metrics: int = 30) -> list[dict]:
+    snaps = []
+    for i in range(n):
+        s = _snapshot(mean=60.0 + i)
+        s["window_start"] = f"2026-12-{10 + i:02d}T02:00:00+00:00"
+        s["window_end"] = f"2026-12-{10 + i:02d}T02:01:00+00:00"
+        s["metrics"] = [
+            {"key": f"m{j:02d}", "unit": "A", "n": 60, "mean": 100.0 + j + i,
+             "std": 1.0, "min": 90.0 + j, "max": 110.0 + j, "p50": 100.0 + j,
+             "p95": 108.0 + j, "slope": 0.5, "level": "info"}
+            for j in range(metrics)
+        ]
+        snaps.append(s)
+    return snaps
+
+
+def test_pack_budget_drops_oldest_windows_and_keeps_feedback() -> None:
+    snaps = _fleet_snapshots(6)
+    feedback = [{"timestamp": "2026-12-17T10:00:00+00:00", "note": "压力已校准到 5.8 bar"}]
+    full = build_evidence_pack(snaps, "", feedback, "", max_snapshots=6)
+    budgeted = build_evidence_pack(snaps, "", feedback, "",
+                                   max_snapshots=6, max_chars=len(full.text) // 4)
+    assert len(budgeted.text) < len(full.text)
+    assert "预算裁剪" in budgeted.text
+    # only the newest window survives, older ones are gone
+    assert "2026-12-15" in budgeted.text
+    assert "2026-12-14" not in budgeted.text
+    assert "2026-12-10" not in budgeted.text
+    # operator feedback is never trimmed away
+    assert "压力已校准到 5.8 bar" in budgeted.text
+    # allowed set is built from the SAME trimmed windows: an oldest-only
+    # value (m00 mean of window 0 = 100.0) is no longer allowed via snapshot
+    newest_only = build_evidence_pack(snaps[-1:], "", feedback, "", max_snapshots=6)
+    assert budgeted.allowed == newest_only.allowed
+
+
+def test_pack_budget_zero_is_legacy_unbounded() -> None:
+    snaps = _fleet_snapshots(6)
+    a = build_evidence_pack(snaps, "", [], "", max_snapshots=6)
+    b = build_evidence_pack(snaps, "", [], "", max_snapshots=6, max_chars=0)
+    assert a.text == b.text and a.allowed == b.allowed
+    assert "预算裁剪" not in a.text
+
+
+def test_pack_budget_keeps_single_window_even_if_oversized() -> None:
+    snaps = _fleet_snapshots(2, metrics=60)
+    pack = build_evidence_pack(snaps, "", [], "", max_snapshots=6, max_chars=100)
+    # one window always survives — the caller's pre-flight is the final guard
+    assert pack.text.count("### 窗口") == 1
+    assert "2026-12-11" in pack.text

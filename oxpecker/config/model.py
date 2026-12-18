@@ -214,8 +214,18 @@ class ProviderSpec:
     model_preset: str = ""
     model: str = ""
     api_base: str = ""
-    timeout_s: float = 120.0
+    # A3: 120 s was too tight for deep reports on a small local model — live
+    # 30-metric reports ran 90–135 s (200 s+ under contention), and a client
+    # timeout does NOT stop the provider generating: the compute is burned
+    # anyway and the retry chain then trips freshness gates. 240 s covers the
+    # observed tail; stagger report/learn crons to avoid contention.
+    timeout_s: float = 240.0
     max_tokens: int = 4096
+    # total context window (input + output tokens) the provider accepts.
+    # Used to budget large prompts (e.g. the learn evidence pack) BEFORE the
+    # call, so an oversized prompt fails honestly instead of burning a
+    # provider round-trip and tripping the circuit breaker. 0 = unknown.
+    context_tokens: int = 0
 
 
 # --------------------------------------------------------------------------- #
@@ -329,6 +339,12 @@ class AdviserConfig:
     # how many recent snapshot windows are rendered into the learner's
     # evidence block (and form the allowed-number set for validation)
     learn_evidence_snapshots: int = 6
+    # character budget for the learn evidence block. The pack is trimmed
+    # newest-window-first down to this size BEFORE prompting, and the
+    # validator's allowed-number set is built from the SAME trimmed pack —
+    # a fleet of 30+ metrics x 6 windows otherwise overruns small-model
+    # context windows (measured 19k-27k tokens vs 16384 available).
+    learn_evidence_max_chars: int = 12000
     # disk-fallback depth when the in-memory snapshot buffer is empty
     learn_snapshot_limit: int = 12
     # validation caps: numbers not traceable to injected evidence

@@ -466,10 +466,16 @@ class Supervisor:
         # instead so "no report" stays traceable (P2) without polluting the
         # report archive.
         if result.error and not result.content.strip():
-            log_run_event(self.store, asset.asset_id, "deep_report", "provider_failed",
+            # B8: a context-budget refusal is a prompt-size problem, not a
+            # provider fault — the generator already audited prompt_too_large
+            # before the call; don't double-count it as provider_failed here.
+            outcome = ("prompt_too_large"
+                       if result.error.startswith("prompt_too_large")
+                       else "provider_failed")
+            log_run_event(self.store, asset.asset_id, "deep_report", outcome,
                           reason=result.error)
             return {"asset_id": asset.asset_id,
-                    "error": f"provider_failed: {result.error}",
+                    "error": f"{outcome}: {result.error}",
                     "state": gate.state.value}
         outdir = self.report_gen.archive(
             asset, snap, result.content or "(empty)",

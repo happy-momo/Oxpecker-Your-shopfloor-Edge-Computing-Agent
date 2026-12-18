@@ -4,7 +4,6 @@ validation gate, deterministic confidence stamp, feedback consumption cursor."""
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 
 from oxpecker.config.model import AdviserConfig, AssetSpec, ModelRole
@@ -34,7 +33,7 @@ class CaptureGateway:
 
     async def run(self, prompt, *, role=ModelRole.ONLINE, session_key="",
                   blocks=None, parse_json=False, model_preset=None,
-                  attributes=None):
+                  attributes=None, ephemeral=False):
         self.calls += 1
         self.prompts.append(prompt)
         return LLMResult(content=self.content, used_provider="stub",
@@ -280,3 +279,137 @@ def test_feedback_not_a_standalone_prompt_section(tmp_path: Path) -> None:
     assert "## Recent operator feedback" not in prompt   # no standalone slot
     assert "操作员记录" in prompt                        # via evidence block
     assert "55 度" in prompt                             # content still there
+
+
+# --------------------------------------------------------------------------- #
+# context budget: evidence pack trimmed to config; oversized prompt fails
+# honestly BEFORE the provider call (no circuit-breaker collateral)
+# --------------------------------------------------------------------------- #
+def test_learn_prompt_respects_evidence_char_budget(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=12)
+    cfg = make_config(tmp_path, learn_evidence_max_chars=1200)
+    gw = CaptureGateway(content=_GOOD_MEMORY)
+    learner = Learner(cfg, store, gw)
+    res = _learn(learner, make_asset())
+    assert not res.error
+    prompt = gw.prompts[0]
+    # newest window kept, budget note present, prompt bounded near the budget
+    assert "预算裁剪" in prompt
+    assert "2026-11-21" in prompt          # newest of the 12 seeded windows
+    assert len(prompt) < 1200 + 2600       # budget + fixed template/memory
+    # (B4 added ~200 chars of direction-word discipline to the template)
+
+
+def test_learn_preflight_skips_provider_when_prompt_exceeds_context(tmp_path: Path) -> None:
+    from oxpecker.config.model import ProviderSpec
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=3)
+    cfg = make_config(tmp_path, providers={
+        "online": ProviderSpec(role=ModelRole.ONLINE, max_tokens=4096,
+                               context_tokens=100),   # absurdly small window
+    })
+    gw = CaptureGateway(content=_GOOD_MEMORY)
+    learner = Learner(cfg, store, gw)
+    res = _learn(learner, make_asset())
+    assert res.error and res.error.startswith("prompt_too_large")
+    assert gw.calls == 0                   # provider never called
+    assert not store.read_memory_md("pump1").strip()
+    rows = store.read_runlog("pump1")
+    assert any(r.get("kind") == "learn" and r.get("outcome") == "prompt_too_large"
+               for r in rows)
+
+
+def test_learn_preflight_inactive_without_context_config(tmp_path: Path) -> None:
+    from oxpecker.config.model import ProviderSpec
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=3)
+    cfg = make_config(tmp_path, providers={
+        "online": ProviderSpec(role=ModelRole.ONLINE, max_tokens=4096),
+    })
+    gw = CaptureGateway(content=_GOOD_MEMORY)
+    learner = Learner(cfg, store, gw)
+    res = _learn(learner, make_asset())
+    assert not res.error                   # context_tokens=0 → legacy behavior
+    assert gw.calls == 1
+
+
+def test_learn_preflight_no_longer_overrefuses_ascii_prompts(tmp_path: Path) -> None:
+    """A1: the old 1 tok/char estimate + full max_tokens reserve refused
+    prompts the provider accepts. With the shared script-aware estimate and
+    the capped output reserve, the same prompt must go through."""
+    from oxpecker.config.model import ProviderSpec
+    from oxpecker.llm.context import estimate_tokens
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=3)
+    ctx = 5000
+    cfg = make_config(tmp_path, providers={
+        "online": ProviderSpec(role=ModelRole.ONLINE, max_tokens=4096,
+                               context_tokens=ctx),
+    })
+    gw = CaptureGateway(content=_GOOD_MEMORY)
+    learner = Learner(cfg, store, gw)
+    res = _learn(learner, make_asset())
+    assert gw.calls == 1                           # admitted, provider called
+    assert not (res.error or "").startswith("prompt_too_large")
+    prompt = gw.prompts[0]
+    # the sizing is honest: the OLD check would have refused this very prompt
+    assert len(prompt) + 4096 > ctx
+    # …while the NEW estimate + capped reserve fits
+    assert estimate_tokens(prompt) + 2048 <= ctx
+
+
+# --------------------------------------------------------------------------- #
+# P9 follow-up: confidence stamps are system bookkeeping, never model-facing
+# knowledge — observed live, the model preserved a stale stamped claim forever
+# --------------------------------------------------------------------------- #
+def test_learn_prompt_strips_confidence_stamps_from_existing_memory(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=3)
+    polluted = ("[confidence: low]\n# 泵1 运行记忆\n\n## 运行洞察\n\n"
+                "- 轴承温度均值 62.1 度。\n"
+                "[confidence: low] 焊缝持续时间出现明显下降趋势。\n")
+    store.write_memory_md("pump1", polluted)
+    cfg = make_config(tmp_path)
+    gw = CaptureGateway(content=_GOOD_MEMORY)
+    learner = Learner(cfg, store, gw)
+    _learn(learner, make_asset())
+    prompt = gw.prompts[0]
+    assert "[confidence: low]" not in prompt.split("## Existing MEMORY.md")[1] \
+        .split("## Evidence")[0]           # model never sees the stamps
+    assert "轴承温度均值 62.1" in prompt    # knowledge itself survives
+
+
+def test_learn_strips_model_imitated_stamp_and_restamps_once(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    # thin window → soft gate stamps (full-coverage windows never stamp)
+    snap = {
+        "window_start": "2026-11-20T01:00:00+00:00",
+        "window_end": "2026-11-20T02:00:00+00:00",
+        "status": "healthy", "overall_level": "info",
+        "coverage": 0.3, "sample_count": 18, "expected_samples": 60,
+        "metrics": [{"key": "temp", "unit": "degC", "n": 18, "mean": 62.1,
+                     "std": 1.2, "min": 59.9, "max": 64.0, "p50": 62.0,
+                     "p95": 63.5, "slope": 1.5, "level": "info"}],
+    }
+    store.save_snapshot("pump1", snap)
+    imitated = ("[confidence: low]\n" + _GOOD_MEMORY
+                + "[confidence: low] 额外低置信度备注。\n"
+                + "- 行内模仿盖章的条目。[confidence: low]\n")
+    cfg = make_config(tmp_path, learn_gate="soft")
+    gw = CaptureGateway(content=imitated)
+    learner = Learner(cfg, store, gw)
+    res = _learn(learner, make_asset())
+    assert not res.error
+    mem = store.read_memory_md("pump1")
+    # exactly ONE stamp: the deterministic header — model copies removed
+    assert mem.count("[confidence: low]") == 1
+    assert mem.startswith("[confidence: low]\n")
+    assert "额外低置信度备注" in mem        # the prose itself is kept
+    assert "行内模仿盖章的条目" in mem      # inline stamp stripped, entry kept

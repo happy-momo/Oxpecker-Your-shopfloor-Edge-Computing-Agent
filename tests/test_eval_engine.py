@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
 from oxpecker.config.model import AdviserConfig, AssetSpec, MetricSpec, ModelRole
 from oxpecker.core.asset_store import AssetStore
@@ -60,7 +59,7 @@ class ScriptedGateway:
 
     async def run(self, prompt, *, role=ModelRole.ROUTINE, session_key="",
                   blocks=None, parse_json=False, model_preset=None,
-                  attributes=None):
+                  attributes=None, ephemeral=False):
         self.calls.append((session_key, prompt[:80]))
         if ":eval" in session_key and self.fail_answer:
             return LLMResult(content="", error="answerer outage",

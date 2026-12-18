@@ -479,6 +479,7 @@ class AssetStore:
                 "conclusion": "",
                 "numbers_verified": True,
                 "conclusion_verified": True,
+                "structure_warnings": [],
             }
             if day_md.exists():
                 entry["report_md"] = day_md.read_text(encoding="utf-8")
@@ -494,6 +495,9 @@ class AssetStore:
                         entry["numbers_verified"] = bool(doc["numbers_verified"])
                     if "conclusion_verified" in doc:
                         entry["conclusion_verified"] = bool(doc["conclusion_verified"])
+                    # B5: structural-discipline warnings ride with the summary
+                    # so the HMI/API can surface drift without re-parsing md
+                    entry["structure_warnings"] = list(doc.get("structure_warnings") or [])
                 except json.JSONDecodeError:
                     pass
             out.append(entry)

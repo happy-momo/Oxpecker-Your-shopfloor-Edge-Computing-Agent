@@ -90,8 +90,9 @@ def _render_body(md: str) -> str:
 
 
 _PROV_KEYS = [
-    ("status", "Status"), ("trust", "Trust"), ("sample_count", "Samples"),
-    ("expected_samples", "Expected samples"), ("coverage", "Coverage"),
+    ("status", "Status"), ("trust", "Trust"),
+    ("sample_count", "Samples (sum over metrics)"),
+    ("expected_samples", "Expected time frames"), ("coverage", "Coverage (per frame)"),
     ("window_start", "Window start"), ("window_end", "Window end"),
     ("provider", "Provider"), ("degraded", "Degraded"),
 ]

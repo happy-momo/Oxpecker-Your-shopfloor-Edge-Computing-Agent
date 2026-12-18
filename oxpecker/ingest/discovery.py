@@ -167,6 +167,31 @@ async def connect_opcua_client(url: str, params: dict[str, Any],
     return client
 
 
+async def _read_engineering_unit(child: Any) -> str:
+    """Best-effort read of the standard OPC UA ``EngineeringUnit`` property.
+
+    Servers commonly attach an EUInformation (or a plain string, as many
+    simulators do) carrying the physical unit. The property lives in the
+    server's own namespace, so resolve it via the QualifiedName instead of
+    guessing a namespace index. Missing/malformed → empty string: the unit
+    is a hint, never a reason to drop an otherwise readable point.
+    """
+    try:
+        for prop in await child.get_properties():
+            qname = await prop.read_browse_name()
+            if qname.Name != "EngineeringUnit":
+                continue
+            value = await prop.read_value()
+            display = getattr(value, "DisplayName", None)
+            text = getattr(display, "Text", None)
+            if text is None and isinstance(value, str):
+                text = value
+            return str(text).strip()[:32] if text else ""
+    except Exception:
+        pass
+    return ""
+
+
 async def scan_opcua(url: str, params: dict[str, Any],
                      credentials: dict[str, str],
                      *, max_points: int = DEFAULT_MAX_POINTS,
@@ -248,6 +273,7 @@ async def scan_opcua(url: str, params: dict[str, Any],
                     except (TypeError, ValueError):
                         writable = False
                     name = display_name.Text or browse_name.Name or child_id
+                    engineering_unit = await _read_engineering_unit(child)
                     points.append(DiscoveredPoint(
                         ref=child_id,
                         path=f"{path}/{name}",
@@ -259,6 +285,7 @@ async def scan_opcua(url: str, params: dict[str, Any],
                             "browse_name": str(browse_name),
                             "data_type": value_type,
                             "status_code": str(data_value.StatusCode),
+                            "engineering_unit": engineering_unit,
                         },
                     ))
                     if len(points) >= max_points:

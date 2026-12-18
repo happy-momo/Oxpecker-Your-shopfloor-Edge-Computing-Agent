@@ -11,9 +11,8 @@ Covers the three P0 "lying system" defects found in the 0.4.1 audit:
 
 from __future__ import annotations
 
-import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
@@ -24,7 +23,6 @@ import pytest  # noqa: E402
 
 from oxpecker.config.model import (  # noqa: E402
     AdviserConfig,
-    AlertLevel,
     AssetSpec,
     AssetState,
     MetricSpec,
@@ -49,7 +47,7 @@ def make_asset() -> AssetSpec:
 
 
 def _iso(offset_s: float, base: datetime | None = None) -> str:
-    base = base or datetime.now(timezone.utc) - timedelta(seconds=60)
+    base = base or datetime.now(UTC) - timedelta(seconds=60)
     return (base + timedelta(seconds=offset_s)).isoformat(timespec="milliseconds")
 
 
@@ -58,7 +56,7 @@ def _iso(offset_s: float, base: datetime | None = None) -> str:
 # --------------------------------------------------------------------------- #
 def test_duplicate_timestamps_do_not_inflate_coverage() -> None:
     """60 copies of one row must NOT read as coverage=1.0 / healthy."""
-    base = datetime.now(timezone.utc) - timedelta(seconds=60)
+    base = datetime.now(UTC) - timedelta(seconds=60)
     one = {"ts": _iso(30.0, base), "temp": 65.0}
     samples = [dict(one) for _ in range(60)]
     snap = analyze(make_asset(), samples)
@@ -69,7 +67,7 @@ def test_duplicate_timestamps_do_not_inflate_coverage() -> None:
 
 def test_out_of_window_samples_are_clipped() -> None:
     """Rows outside [start, end) are dropped, not counted toward coverage."""
-    base = (datetime.now(timezone.utc) - timedelta(seconds=60)).replace(
+    base = (datetime.now(UTC) - timedelta(seconds=60)).replace(
         microsecond=0)
     start, end = base, base + timedelta(seconds=60)
     in_window = [_iso(float(i) + 1, base) for i in range(30)]     # start+1s .. +30s
@@ -84,7 +82,7 @@ def test_out_of_window_samples_are_clipped() -> None:
 
 def test_unordered_samples_are_sorted() -> None:
     """First/last window bounds and persistence runs need chronological order."""
-    base = datetime.now(timezone.utc) - timedelta(seconds=60)
+    base = datetime.now(UTC) - timedelta(seconds=60)
     samples = [{"ts": _iso(float(59 - i), base), "temp": 60.0 + (59 - i)}
                for i in range(60)]  # reversed
     snap = analyze(make_asset(), samples)
@@ -102,7 +100,7 @@ def test_unparseable_ts_dropped_not_crash() -> None:
 
 
 def test_hygiene_dropped_is_audited_in_state_reason() -> None:
-    base = datetime.now(timezone.utc) - timedelta(seconds=60)
+    base = datetime.now(UTC) - timedelta(seconds=60)
     samples = [{"ts": _iso(1.0, base), "temp": 60.0},
                {"ts": "bad", "temp": 61.0}]
     snap = analyze(make_asset(), samples)
@@ -114,7 +112,7 @@ def test_hygiene_dropped_is_audited_in_state_reason() -> None:
 # --------------------------------------------------------------------------- #
 def test_slope_uses_real_time_not_sample_index() -> None:
     """3 samples at 0/30/60 s: index-fit would inflate the slope 30x."""
-    base = datetime.now(timezone.utc) - timedelta(seconds=90)
+    base = datetime.now(UTC) - timedelta(seconds=90)
     samples = [
         {"ts": _iso(0.0, base), "temp": 50.0},
         {"ts": _iso(30.0, base), "temp": 55.0},
@@ -129,7 +127,7 @@ def test_slope_uses_real_time_not_sample_index() -> None:
 
 def test_slope_nan_filter_keeps_time_alignment() -> None:
     """analyze() must drop a NaN value AND its timestamp together."""
-    base = datetime.now(timezone.utc) - timedelta(seconds=90)
+    base = datetime.now(UTC) - timedelta(seconds=90)
     samples = [
         {"ts": _iso(0.0, base), "temp": 50.0},
         {"ts": _iso(10.0, base), "temp": float("nan")},
@@ -150,11 +148,11 @@ def test_slope_nan_filter_keeps_time_alignment() -> None:
 # --------------------------------------------------------------------------- #
 def test_future_window_end_is_not_fresh() -> None:
     """A future-dated snapshot must be treated as stale, not eternally fresh."""
-    future = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(
+    future = (datetime.now(UTC) + timedelta(hours=24)).isoformat(
         timespec="seconds")
     snap = {"window_end": future}
     assert snapshot_age_s(snap) == float("inf")
-    assert not is_fresh(snap, datetime.now(timezone.utc), 3600)
+    assert not is_fresh(snap, datetime.now(UTC), 3600)
 
 
 def test_gate_refuses_future_dated_snapshot(tmp_path: Path) -> None:
@@ -163,7 +161,7 @@ def test_gate_refuses_future_dated_snapshot(tmp_path: Path) -> None:
     config = AdviserConfig(workspace=tmp_path, assets=[asset])
     store.save_snapshot(asset.asset_id, {
         "asset_id": "pump1",
-        "window_end": (datetime.now(timezone.utc) + timedelta(hours=1))
+        "window_end": (datetime.now(UTC) + timedelta(hours=1))
         .isoformat(timespec="seconds"),
         "status": "healthy", "coverage": 1.0, "sample_count": 10,
     })
@@ -175,7 +173,7 @@ def test_gate_refuses_future_dated_snapshot(tmp_path: Path) -> None:
 def test_unknown_status_fails_closed_in_classify() -> None:
     asset = make_asset()
     config = AdviserConfig(workspace=Path("."), assets=[asset])
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     snap = {"window_end": now.isoformat(timespec="seconds"),
             "sample_count": 10, "status": "insufficent"}  # typo'd status
     assert classify_snapshot_state(asset, snap, 0, now, config) == AssetState.UNKNOWN
@@ -187,7 +185,7 @@ def test_missing_status_fails_closed_in_gate(tmp_path: Path) -> None:
     config = AdviserConfig(workspace=tmp_path, assets=[asset])
     store.save_snapshot(asset.asset_id, {
         "asset_id": "pump1",
-        "window_end": (datetime.now(timezone.utc) - timedelta(seconds=30))
+        "window_end": (datetime.now(UTC) - timedelta(seconds=30))
         .isoformat(timespec="seconds"),
         "coverage": 1.0, "sample_count": 10,  # no status at all
     })

@@ -7,9 +7,8 @@ configured-but-unwired sources fail loudly instead of silently collecting nothin
 
 from __future__ import annotations
 
-import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
@@ -30,7 +29,6 @@ def _spec(**kw) -> SourceSpec:
 # factory: configured sources fail loudly when they are invalid
 # --------------------------------------------------------------------------- #
 def test_modbus_source_reads_and_decodes_mapped_registers(monkeypatch) -> None:
-    import asyncio
     import struct
 
     from oxpecker.config.model import SourceKind, SourceSpec
@@ -102,7 +100,6 @@ def test_modbus_source_reads_and_decodes_mapped_registers(monkeypatch) -> None:
     ))
 
     async def run() -> None:
-        now = datetime.now(timezone.utc)
         # P3: pulls now drain the background poll loop's buffer — read once
         # via the session hooks directly (decode mapping), then via pull
         # (loop lifecycle). Both go through the mocked client.
@@ -156,7 +153,6 @@ def test_modbus_single_register_failure_is_isolated_not_fatal() -> None:
     """P1 (v0.8.7): one failed register no longer aborts the whole sample —
     it is skipped and listed in sample["metric_errors"]; all-fail still
     raises so the poll loop reconnects."""
-    import asyncio
 
     from oxpecker.ingest import modbus as modbus_module
 
@@ -262,7 +258,7 @@ def test_modbus_read_error_closes_client(monkeypatch) -> None:
         assert captured["closed"] is True
         # pull must NOT crash on a dead server — it times out waiting for
         # the first sample (backoff loop) instead of raising into the tick
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(
                 source.pull(now - timedelta(seconds=1),
@@ -317,11 +313,11 @@ def test_modbus_source_reads_from_local_tcp_server() -> None:
             # P3: samples accumulate in the background loop's buffer; pull
             # starts the loop lazily. Kick a pull first (it waits for the
             # first sample), let the 0.1 s loop run, then drain a 1 s window.
-            end0 = datetime.now(timezone.utc)
+            end0 = datetime.now(UTC)
             warmup = asyncio.create_task(source.pull(end0 - timedelta(seconds=1), end0))
             await asyncio.wait_for(asyncio.shield(warmup), timeout=3)
             await asyncio.sleep(0.35)
-            end = datetime.now(timezone.utc)
+            end = datetime.now(UTC)
             start = end - timedelta(seconds=1)
             rows = await asyncio.wait_for(
                 source.pull(start, end),
@@ -419,7 +415,7 @@ def test_mqtt_source_subscribes_maps_and_returns_window_samples(monkeypatch) -> 
     source = create_source(spec)
 
     async def run() -> None:
-        start = datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc)
+        start = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
         end = start + timedelta(seconds=5)
         first_pull = asyncio.create_task(source.pull(start, end))
         await asyncio.wait_for(source._connected.wait(), timeout=1)
@@ -519,7 +515,7 @@ def test_opcua_source_reads_mapped_nodes_and_closes(monkeypatch, tmp_path: Path)
             return type("DataValue", (), {
                 "StatusCode": _Status(),
                 "Value": type("Variant", (), {"Value": self.value})(),
-                "SourceTimestamp": datetime.now(timezone.utc),
+                "SourceTimestamp": datetime.now(UTC),
             })()
 
     class _Client:
@@ -589,7 +585,7 @@ def test_opcua_source_reads_mapped_nodes_and_closes(monkeypatch, tmp_path: Path)
     source = create_source(spec)
 
     async def run() -> None:
-        end = datetime.now(timezone.utc) + timedelta(seconds=1)
+        end = datetime.now(UTC) + timedelta(seconds=1)
         start = end - timedelta(seconds=10)
         first_pull = asyncio.create_task(source.pull(start, end))
         await asyncio.wait_for(source._connected.wait(), timeout=1)
@@ -617,7 +613,6 @@ def test_opcua_single_node_failure_is_isolated_not_fatal() -> None:
     empty even though the other node answered fine. Now the failing node is
     skipped and reported in sample["metric_errors"]; only an all-node failure
     still raises (a real outage must reach the reconnect machinery)."""
-    import asyncio
 
     from oxpecker.ingest import opcua as opcua_module
 
@@ -643,7 +638,7 @@ def test_opcua_single_node_failure_is_isolated_not_fatal() -> None:
             return type("DataValue", (), {
                 "StatusCode": status,
                 "Value": type("Variant", (), {"Value": 63.2})(),
-                "SourceTimestamp": datetime.now(timezone.utc),
+                "SourceTimestamp": datetime.now(UTC),
             })()
 
     class _Client:
@@ -741,7 +736,7 @@ def test_opcua_source_reads_from_local_asyncua_server() -> None:
             params={"node_map": {"temp": node_id.to_string()}},
         ))
         try:
-            end = datetime.now(timezone.utc) + timedelta(seconds=1)
+            end = datetime.now(UTC) + timedelta(seconds=1)
             rows = await asyncio.wait_for(
                 source.pull(end - timedelta(seconds=10), end),
                 timeout=10,
@@ -791,7 +786,7 @@ def test_rest_pull_passes_window_and_returns_samples() -> None:
 
     src = RestSource(_spec())
     src._session = _Session()  # type: ignore[assignment] — inject, skip aiohttp
-    start = datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc)
+    start = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
     end = start + timedelta(seconds=60)
     rows = _run(src.pull(start, end))
 
@@ -824,7 +819,7 @@ def test_rest_pull_http_error_raises() -> None:
 
     src = RestSource(spec)
     src._session = _Session()  # type: ignore[assignment]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with pytest.raises(RuntimeError) as exc_info:
         _run(src.pull(now - timedelta(seconds=60), now))
     assert "do-not-log" not in str(exc_info.value)
@@ -850,7 +845,7 @@ def test_rest_pull_non_list_payload_raises() -> None:
 
     src = RestSource(_spec())
     src._session = _Session()  # type: ignore[assignment]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with pytest.raises(ValueError):
         _run(src.pull(now - timedelta(seconds=60), now))
 

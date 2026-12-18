@@ -260,6 +260,20 @@ Provider/模型**。可直接复制的配置见 [llm-setup.md](llm-setup.md)。
 | `offline` | fallback for any role; routine work | local Ollama 本地模型 |
 | `online` | deep reports, complex Q&A | hosted API 在线强模型 |
 
+Per-provider keys 每个 Provider 的可配键：
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `model_preset` / `model` | — | Runtime preset name, or a direct model override 预设名或直接指定模型 |
+| `timeout_s` | `240` | Per-call client timeout. A deep report on a small local model can take 90–135 s (longer under contention); setting this too low burns the generation anyway — the provider keeps producing after the client leaves. 客户端超时不会停止模型生成，过小只会白烧算力 |
+| `max_tokens` | `4096` | Output budget; runaway output is hard-truncated and flagged 输出预算，超出截断并标记 |
+| `context_tokens` | `0` (unknown) | Declared total context window (input+output). When set, report/QA/learn share one pre-flight: auxiliary blocks are trimmed to fit, and a prompt whose facts alone cannot fit is refused BEFORE the call and audited as `prompt_too_large`. `0` keeps the legacy no-budget behavior. 声明后三路共用同一预算预检，超限先拒后审，不烧 Provider |
+
+Scheduling advice 调度建议: stagger `deep_report_cron` and `learn_cron`
+(e.g. `*/5` vs `3-59/7`) so two LLM jobs never compete for the same local
+model — contention doubles report latency and can push calls past
+`timeout_s`. 错峰两条 cron，避免本地模型争用拉长报告耗时。
+
 Behavior guarantees 行为保证:
 
 - Fallback stamps `degraded: true` and the provider actually used — every
@@ -271,6 +285,12 @@ Behavior guarantees 行为保证:
   queue behind batch jobs. 操作员请求走交互优先通道。
 - Context is bounded: compressed snapshot + asset profile + capped knowledge
   slice. Raw series never enter a prompt. 上下文有界，原始时序不进提示词。
+- Report and Q&A turns are stateless (`ephemeral`): they never persist into
+  the model session, so history cannot replay stale conclusions into later
+  answers or inflate token usage. 报告/问答单轮无状态，会话历史不回灌。
+- Trend direction words (上升/下降/波动（拟合弱）) are machine-decided from
+  slope fit quality and injected into prompts; the model quotes them instead
+  of re-deriving direction from raw numbers. 趋势方向词由机器判定注入。
 
 ## 5. Daily operations 日常运维
 
@@ -322,12 +342,12 @@ row in the audit page.
 
 **Runlog.** One append-only row per task: `kind` (run_once / monitor /
 deep_report / learn / qa / ack / feedback / eval), `outcome` (ok / no_data /
-provider_failed / exception / gated / skipped), `reason`, `actor`
-(cron / hmi), `elapsed_s`, `tokens_in/out`. Refusals are rows, not silence —
-a missing report day is traceable.
-
-每任务一行追加式记录：类型、结果、原因、触发者、耗时、token 用量。拒绝也是
-记录而非沉默——缺报告的日子可追溯。
+provider_failed / prompt_too_large / exception / gated / skipped), `reason`,
+`actor` (cron / hmi), `elapsed_s`, `tokens_in/out`. Refusals are rows, not
+silence — a missing report day is traceable. `prompt_too_large` means the
+context pre-flight refused BEFORE any provider call (prompt-size problem,
+not a provider fault). 拒绝也是记录而非沉默；`prompt_too_large` 是预检拒绝，
+非 Provider 故障。
 
 **Feedback loop.** Alert acknowledgements and free-text notes land in
 `feedback.jsonl` and feed the next learning pass. 告警确认与备注进入反馈账本，

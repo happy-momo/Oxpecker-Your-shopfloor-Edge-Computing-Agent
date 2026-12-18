@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 # ensure the inner package is importable regardless of CWD
@@ -24,7 +24,6 @@ import pytest  # noqa: E402
 from oxpecker.config.model import (  # noqa: E402
     AssetSpec,
     MetricSpec,
-    ProviderSpec,
     SourceKind,
     SourceSpec,
 )
@@ -54,7 +53,7 @@ def test_analytics_detects_regimes(regime: str) -> None:
         kind=SourceKind.SIMULATOR, asset_id="pump1",
         params={"regime": regime, "sample_freq_s": 1.0, "uptime_h": 200},
     ))
-    end = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(seconds=60)
     samples = asyncio.run(src.pull(start, end))
     assert len(samples) == 60
@@ -74,7 +73,7 @@ def test_snapshot_json_roundtrip() -> None:
     src = create_source(SourceSpec(
         kind=SourceKind.SIMULATOR, asset_id="pump1", params={"regime": "clean"},
     ))
-    end = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(seconds=60)
     samples = asyncio.run(src.pull(start, end))
     snap = analyze(asset, samples, source="sim", regime="clean")

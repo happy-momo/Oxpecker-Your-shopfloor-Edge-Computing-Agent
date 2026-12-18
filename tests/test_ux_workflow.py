@@ -16,8 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
@@ -27,7 +27,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from oxpecker.config.model import AdviserConfig, AssetSpec, MetricSpec  # noqa: E402
-from oxpecker.server.alerts import acknowledge, acknowledge_many, derive_alert  # noqa: E402
+from oxpecker.server.alerts import acknowledge_many  # noqa: E402
 from oxpecker.llm.mock import MockGateway  # noqa: E402
 from oxpecker.config.model import ModelRole  # noqa: E402
 

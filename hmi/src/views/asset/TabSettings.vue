@@ -35,6 +35,7 @@ import EmptyState from '../../components/EmptyState.vue'
 import MetricBand from '../../components/MetricBand.vue'
 import type { ThresholdBands } from '../../api'
 import type { MetricSpecMeta } from '../../theme/meta'
+import { parseThresholdField as parseField } from './thresholdField'
 
 const props = defineProps<{ assetId: string }>()
 
@@ -198,14 +199,6 @@ const editSpec = computed<MetricSpecMeta | null>(() =>
   specs.value.find((m) => m.key === editKey.value) || null)
 
 /** one field's parse: '' = keep current (null), else finite number | invalid */
-type Parsed = { kind: 'empty' } | { kind: 'ok'; v: number } | { kind: 'bad' }
-function parseField(raw: string): Parsed {
-  const s = raw.trim()
-  if (!s) return { kind: 'empty' }
-  const v = Number(s)
-  if (!Number.isFinite(v)) return { kind: 'bad' }
-  return { kind: 'ok', v }
-}
 
 /** per-field inline error (finite check is per-field) */
 function fieldError(f: keyof EditForm): string {

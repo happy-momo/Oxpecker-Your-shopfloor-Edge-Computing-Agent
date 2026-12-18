@@ -91,7 +91,12 @@
   },
   "tasks": {
     "phase": {
-      "idle": "Idle"
+      "idle": "Idle",
+      "queued": "Queued",
+      "running": "Running",
+      "done": "Done",
+      "failed": "Failed",
+      "timeout": "Timed out"
     },
     "kind": {
       "report": "Deep report",
@@ -216,6 +221,7 @@
     "partialFailureHint": "Alert queries failed for some assets; this list may be incomplete (refresh to retry)",
     "emptyHint": "Alerts fire only on real state changes; planned downtime and insufficient-data states are exempt server-side",
     "actions": "Actions",
+    "ackAlert": "Ack alert",
     "viewAlert": "View alert {headline}",
     "ackAria": "Acknowledge alert {headline}",
     "unackedCount": "{n} unacknowledged alerts",

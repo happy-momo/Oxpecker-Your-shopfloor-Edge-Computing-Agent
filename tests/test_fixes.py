@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 import pytest
@@ -29,7 +29,7 @@ def _spec(params: dict) -> SourceSpec:
 
 def test_simulator_pull_anchored_to_window() -> None:
     src = SimulatorSource(_spec({"sample_freq_s": 1.0}))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     b1 = asyncio.run(src.pull(now - timedelta(seconds=60), now))
     later = now + timedelta(seconds=5)
     b2 = asyncio.run(src.pull(later - timedelta(seconds=60), later))
@@ -41,7 +41,7 @@ def test_simulator_pull_anchored_to_window() -> None:
 
 def test_simulator_offline_and_fault_regimes() -> None:
     off = SimulatorSource(_spec({"regime": "offline"}))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert asyncio.run(off.pull(now - timedelta(seconds=60), now)) == []
 
     bad = SimulatorSource(_spec({"regime": "fault"}))
@@ -50,7 +50,7 @@ def test_simulator_offline_and_fault_regimes() -> None:
 
 
 def test_simulator_seed_param_varies_noise() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     a = asyncio.run(SimulatorSource(_spec({"seed": 11})).pull(
         now - timedelta(seconds=60), now))
     b = asyncio.run(SimulatorSource(_spec({"seed": 99})).pull(
@@ -84,7 +84,7 @@ def _write_config(tmp: Path, *, warn_bands: bool = False, pin: str = "none") -> 
 
 
 def _seed_snapshot(ws: Path, asset_id: str, mean: float = 62.0) -> None:
-    end = datetime.now(timezone.utc)
+    end = datetime.now(UTC)
     start = end - timedelta(minutes=1)
     snap = {
         "asset_id": asset_id,
@@ -323,14 +323,13 @@ def test_snapshot_and_memory_writes_are_atomic(tmp_path: Path) -> None:
 #  0.5.1: headless serve mode derives alerts (parity with the web loop)
 # --------------------------------------------------------------------------- #
 def test_serve_mode_ingests_alerts(tmp_path: Path) -> None:
-    import asyncio
     from oxpecker.core.asset_store import AssetStore
     from oxpecker.cli import _ServeAlertSink
     from oxpecker.server.alerts import ingest_alert
 
     store = AssetStore(tmp_path)
     sink = _ServeAlertSink(store)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # a critical snapshot must produce exactly one alert (dedup on subject)
     snap = {"asset_id": "pump1", "status": "healthy", "overall_level": "critical",
             "state_reason": "over crit band", "headline": "temp critical",

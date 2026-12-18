@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from loguru import logger
+
 from ..config.model import AdviserConfig, AssetSpec, ModelRole
 from ..analytics.gates import gate_snapshot_for_read
 from ..core.asset_store import AssetStore
-from ..llm.context import ContextBuilder
+from ..core.runlog import log_run_event
+from ..llm.context import ContextBuilder, preflight_prompt
 from ..llm.gateway import LLMGateway, LLMResult
 from ..llm.providers import asset_session
 from ..errors import _MSG
@@ -22,6 +25,26 @@ of a piece of equipment. Use ONLY the provided snapshot and knowledge; do not
 invent numbers. Answer in the user's language, be concise but technical, and if
 the user asks for a recommendation, give a prioritized action list grounded in
 the data.
+
+Interpretation discipline (violations make the answer misleading):
+- TREND CLAIMS: a slope alone is not a trend. Every snapshot metric carries a
+  machine-decided "trend_word" (上升/下降/波动（拟合弱）/趋势未知). Quote that
+  word verbatim for direction claims — never derive your own direction from
+  raw slope/min/max numbers. The machine already applied the significance
+  rule (slope_r2 >= 0.5 AND change material versus the metric's noise std):
+  only call a rise/fall "明显/显著" when trend_word is 上升/下降. With
+  波动（拟合弱）, say "波动/基本平稳，拟合趋势不显著" and cite the r2. A low
+  r2 NEVER indicates statistical significance — it indicates the opposite.
+- COUNTERS: monotonically increasing counters (cycle/dress/part counts) tick
+  as part of NORMAL scheduled operation. A small step (e.g. +1) within one
+  window is expected behaviour, not wear or a fault; only an unusual RATE
+  versus the documented cadence is noteworthy.
+- LEVEL vs BAND: a value is "超出正常范围" ONLY when it actually crosses the
+  asset profile's warn/critical bands. A high in-window maximum inside the
+  normal band is load variation, not an exceedance.
+- Cross-machine differences within one window may be design constants
+  (station offsets); without a per-machine baseline, report the difference
+  as an observation, not a fault.
 """
 
 _QA_PROMPT = """Question: {question}
@@ -112,11 +135,27 @@ class QAEngine:
             blocks.append(cb)
 
         prompt = _QA_SYSTEM + "\n\n" + _QA_PROMPT.format(question=question)
+        # A1: the QA path shares the report/learn context pre-flight. Without
+        # it, a growing MEMORY.md silently pushed the assembled blocks past
+        # the provider's window (the exact failure B8 fixed for reports).
+        spec = self.config.providers.get(role.value)
+        blocks, too_large = preflight_prompt(spec, prompt, blocks)
+        if too_large:
+            reason = f"qa {too_large}"
+            logger.warning("qa: prompt over context budget for {a}: {r}",
+                           a=asset.asset_id, r=reason)
+            log_run_event(self.store, asset.asset_id, "qa",
+                          "prompt_too_large", reason=reason[:200])
+            return LLMResult(content="", error=f"prompt_too_large: {reason}")
         result = await self.gateway.run(
             prompt,
             role=role,
             session_key=asset_session(asset.asset_id, session_mode),
             blocks=blocks,
+            # A2: each ask is a self-contained single-turn task — the snapshot
+            # and knowledge blocks carry all state. Persisting turns replayed
+            # old prompts (and old, possibly wrong conclusions) into new asks.
+            ephemeral=True,
         )
         # attach the provenance of the snapshot this answer was built from so
         # the HMI badge reflects the data actually used, not live telemetry

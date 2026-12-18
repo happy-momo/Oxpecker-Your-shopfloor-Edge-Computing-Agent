@@ -91,7 +91,12 @@
   },
   "tasks": {
     "phase": {
-      "idle": "待机"
+      "idle": "待机",
+      "queued": "已排队",
+      "running": "执行中",
+      "done": "已完成",
+      "failed": "失败",
+      "timeout": "超时"
     },
     "kind": {
       "report": "深度报告",
@@ -216,6 +221,7 @@
     "partialFailureHint": "部分资产的告警查询失败，当前列表可能不完整（可刷新重试）",
     "emptyHint": "告警只对真实状态变化触发；计划停机与数据不足状态后端已豁免",
     "actions": "操作",
+    "ackAlert": "确认告警",
     "viewAlert": "查看告警 {headline}",
     "ackAria": "确认告警 {headline}",
     "unackedCount": "{n} 条未确认告警",

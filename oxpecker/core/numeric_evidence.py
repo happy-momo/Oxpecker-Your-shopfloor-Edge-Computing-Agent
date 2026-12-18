@@ -145,6 +145,53 @@ def evidence_values_from_asset(asset: Any) -> list[float]:
     return out
 
 
+def trend_word(metric: dict[str, Any]) -> str:
+    """Deterministic direction word for a metric's in-window trend (B4).
+
+    Live semantic review showed a 4B model misreading raw slopes ("从346下降
+    至360") and calling an r2=0.142 fit "显著" despite prompt discipline. The
+    decision is arithmetic, so the machine makes it and the model only quotes:
+
+    * slope/r2 missing → 趋势未知 (never a fabricated direction)
+    * r2 < 0.5 or the fitted change is immaterial versus noise (std) →
+      波动（拟合弱） — no direction claim is licensed
+    * otherwise → 上升 / 下降 by the slope's sign
+
+    Materiality uses the window's own timestamps (the same evidence the model
+    sees); without parseable timestamps the fitted change cannot be sized and
+    no direction is claimed. Pure and deterministic: no clock, no LLM.
+    """
+    slope = metric.get("slope")
+    r2 = metric.get("slope_r2")
+    if not isinstance(slope, (int, float)) or not isinstance(r2, (int, float)):
+        return "趋势未知"
+    if r2 < 0.5:
+        return "波动（拟合弱）"
+    hours = metric.get("window_hours")
+    if not isinstance(hours, (int, float)) or hours <= 0:
+        hours = _window_hours(metric.get("window_start"), metric.get("window_end"))
+    if not hours:
+        return "波动（拟合弱）"
+    change = abs(float(slope)) * float(hours)
+    std = metric.get("std")
+    noise = float(std) if isinstance(std, (int, float)) and std > 0 else 0.0
+    if change < max(noise, 1e-9):
+        return "波动（拟合弱）"
+    return "上升" if slope > 0 else "下降"
+
+
+def _window_hours(start: Any, end: Any) -> float:
+    """Window span in hours from ISO timestamps; 0.0 when unparseable."""
+    from datetime import datetime
+    try:
+        t0 = datetime.fromisoformat(str(start))
+        t1 = datetime.fromisoformat(str(end))
+    except (TypeError, ValueError):
+        return 0.0
+    span = (t1 - t0).total_seconds() / 3600.0
+    return span if span > 0 else 0.0
+
+
 def evidence_lines(snapshots: list[dict[str, Any]], limit: int = 6) -> list[str]:
     """Render the deterministic evidence block injected into learn prompts.
 
@@ -161,11 +208,18 @@ def evidence_lines(snapshots: list[dict[str, Any]], limit: int = 6) -> list[str]
         for m in snap.get("metrics") or []:
             slope = m.get("slope")
             slope_txt = "—" if slope is None else f"{slope:.4f}/h"
+            r2 = m.get("slope_r2")
+            r2_txt = "—" if r2 is None else f"{r2:.3f}"
+            # B4: the direction word is machine-decided from the same numbers;
+            # the window timestamps ride along so materiality is computable.
+            word = trend_word({**m,
+                               "window_start": snap.get("window_start"),
+                               "window_end": snap.get("window_end")})
             lines.append(
                 f"- {m.get('key')}[{m.get('unit', '')}]: n={m.get('n')} "
                 f"mean={m.get('mean')} min={m.get('min')} max={m.get('max')} "
                 f"p95={m.get('p95')} std={m.get('std')} trend={slope_txt} "
-                f"level={m.get('level')}")
+                f"r2={r2_txt} 方向={word} level={m.get('level')}")
             mx, mn = m.get("max"), m.get("min")
             if isinstance(mx, (int, float)) and isinstance(mn, (int, float)):
                 lines.append(f"- {m.get('key')} span={float(mx) - float(mn):.4f}")

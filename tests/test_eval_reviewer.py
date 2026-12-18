@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 from oxpecker.config.model import AssetSpec, MetricSpec, ModelRole
 from oxpecker.core.asset_store import AssetStore
 from oxpecker.eval.reviewer import (
-    EvalVerdict,
     ground_truth_pack,
     parse_verdict,
     review,
@@ -211,7 +209,7 @@ def test_gt_pack_feedback_via_append_feedback(tmp_path) -> None:
     snap = _snap()
     # window_end ~1h ago so feedback written "now" lands inside the 24h
     # feedback_after window (a fixed past date would exclude fresh rows)
-    snap["window_end"] = (datetime.now(timezone.utc)
+    snap["window_end"] = (datetime.now(UTC)
                           - timedelta(hours=1)).isoformat(timespec="seconds")
     pack = ground_truth_pack(_asset(), snap, store)
     assert len(pack["feedback_after"]) == 1

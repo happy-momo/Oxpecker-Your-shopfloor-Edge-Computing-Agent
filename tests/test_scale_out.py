@@ -28,7 +28,7 @@ stopping tick time from scaling linearly with the fleet size.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import pytest
@@ -94,7 +94,7 @@ def _sup(tmp_path: Path, learner, n_assets: int = 1,
     for a in assets:
         store.save_snapshot(a.asset_id, {
             "asset_id": a.asset_id,
-            "window_end": datetime.now(timezone.utc).isoformat(),
+            "window_end": datetime.now(UTC).isoformat(),
             "status": "healthy", "overall_level": "info",
             "sample_count": 10, "coverage": 1.0, "metrics": [],
         })
@@ -116,7 +116,7 @@ def test_cron_job_does_not_block_tick(tmp_path: Path) -> None:
     learner = _SlowLearner()
     sup = _sup(tmp_path, learner)
     asset = sup.config.assets[0]
-    t = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+    t = datetime(2026, 12, 4, 3, 0, tzinfo=UTC)
 
     async def scenario():
         # the learner blocks until gate[0] is set, so a BLOCKING dispatch
@@ -139,7 +139,7 @@ def test_job_semaphore_caps_concurrency(tmp_path: Path) -> None:
     """With max_concurrent_jobs=1, learn calls run strictly one at a time."""
     learner = _SlowLearner(n_gates=3)
     sup = _sup(tmp_path, learner, n_assets=3, max_jobs=1)
-    t = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+    t = datetime(2026, 12, 4, 3, 0, tzinfo=UTC)
 
     async def scenario():
         for asset in sup.config.assets:
@@ -170,7 +170,7 @@ def test_stop_drains_background_jobs(tmp_path: Path) -> None:
     learner = _SlowLearner()
     sup = _sup(tmp_path, learner)
     asset = sup.config.assets[0]
-    t = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+    t = datetime(2026, 12, 4, 3, 0, tzinfo=UTC)
 
     async def scenario():
         await sup.run_due_jobs(asset, t)
@@ -191,7 +191,7 @@ def test_job_failure_audited_not_raised(tmp_path: Path) -> None:
     learner = _BoomLearner()
     sup = _sup(tmp_path, learner)
     asset = sup.config.assets[0]
-    t = datetime(2026, 12, 4, 3, 0, tzinfo=timezone.utc)
+    t = datetime(2026, 12, 4, 3, 0, tzinfo=UTC)
 
     async def scenario():
         await sup.run_due_jobs(asset, t)
@@ -351,7 +351,7 @@ class _ShardSource:
 
     def __init__(self) -> None:
         self.calls = 0
-        self.gate: "asyncio.Event | None" = None
+        self.gate: asyncio.Event | None = None
 
     def latch(self) -> None:
         import asyncio
@@ -373,7 +373,7 @@ class _ShardSource:
         n = int((end - start).total_seconds())
         for s in range(max(1, n)):
             rows.append({"ts": _dt.datetime.fromtimestamp(
-                start.timestamp() + s, _dt.timezone.utc).isoformat(),
+                start.timestamp() + s, _dt.UTC).isoformat(),
                 "temp": 40.0})
         return rows
 
@@ -463,7 +463,7 @@ class _FakePolling(PollingSource):
             self.reads += 1
             raise RuntimeError("simulated read failure")
         self.reads += 1
-        return {"ts": datetime.now(timezone.utc).isoformat(), "v": float(self.reads)}
+        return {"ts": datetime.now(UTC).isoformat(), "v": float(self.reads)}
 
     def _fail_forever(self) -> None:
         self._fail_reads = 10**9
@@ -482,7 +482,7 @@ def test_polling_source_buffers_and_drains(tmp_path: Path) -> None:
     src = _FakePolling(_poll_spec(tmp_path))
 
     async def scenario():
-        end = datetime.now(timezone.utc)
+        end = datetime.now(UTC)
         # window includes the near future so buffered samples land inside
         rows = await asyncio.wait_for(
             src.pull(end - timedelta(seconds=2), end + timedelta(seconds=2)),
@@ -490,7 +490,7 @@ def test_polling_source_buffers_and_drains(tmp_path: Path) -> None:
         assert rows, "first pull should return the first buffered sample"
         assert src.reads >= 1
         await asyncio.sleep(0.3)  # ~3 more polls at 0.1 s
-        end2 = datetime.now(timezone.utc) + timedelta(seconds=2)
+        end2 = datetime.now(UTC) + timedelta(seconds=2)
         # wide window: covers samples buffered since the FIRST pull drained
         # the buffer (start2 must predate the 0.3 s of accumulation)
         rows2 = await src.pull(end2 - timedelta(seconds=5), end2)
@@ -512,7 +512,7 @@ def test_polling_source_reconnects_after_failure(tmp_path: Path) -> None:
     async def scenario():
         # wide window: reconnection (1 s + backoff) delays the first good
         # sample past a narrow window's end
-        end = datetime.now(timezone.utc) + timedelta(seconds=10)
+        end = datetime.now(UTC) + timedelta(seconds=10)
         rows = await asyncio.wait_for(
             src.pull(end - timedelta(seconds=10), end), timeout=8)
         assert rows  # eventually a good read came through

@@ -4,6 +4,51 @@
 
 ---
 
+## 0.9.1 — 2026-12-18（LLM 上下文预算统一、无状态会话、超时语义、确定性方向词与结构警示）
+
+真实盲测环境（焊装线 OPC UA + 本地 Ollama）取证驱动的 patch 版本：五项 LLM 边界改进
+（共享上下文预检 / ephemeral 会话 / 超时语义 / 确定性趋势方向词 / 报告结构警示）+
+前批发现与学习缺陷收口。后端测试 540 项全绿（新增 19 项），ruff/mypy 双零告警。
+
+### LLM 边界改进（盲测取证驱动）
+
+- **共享上下文预检（A1）**：`estimate_tokens` / `fit_blocks` / `preflight_prompt` 下沉
+  `llm/context.py`，report / QA / learn 三路统一预算纪律——事实块（asset-spec /
+  analytics-snapshot）绝不裁剪，辅助块反向截断或丢弃；超限落审计 `prompt_too_large`
+  （不再误计 provider_failed，也不双计门禁拒绝）。generator 保留兼容 re-export。
+- **无状态会话（A2）**：`LLMGateway.run(..., ephemeral=True)` 透传 nanobot；report 与 QA
+  走 ephemeral，会话库不再被单次问答灌历史（learn 有意保持有状态）。实测 session 增长
+  全部来自 learn，report/QA 零持久化。
+- **超时语义（A3）**：provider `timeout_s` 默认 120→240s；compose 设
+  `NANOBOT_STREAM_IDLE_TIMEOUT_S=300`（nanobot 默认 90s 流空闲即放弃重试，是长报告
+  231s+重试的真实根因）；示例配置 learn cron 与 report 错峰（`3-59/7`）。修复后实测
+  报告 75s 完成、零超时。
+- **确定性趋势方向词（B4）**：`numeric_evidence.trend_word` 由 slope/r²/窗长/std 确定性
+  推导（上升 / 下降 / 波动（拟合弱）/ 趋势未知），注入证据行与快照投影，三路 prompt
+  要求逐字引用——消除 LLM 自述方向与数据矛盾。实测 30 指标方向词逐字一致。
+- **报告结构警示（B5）**：`verify.py` 新增六章节完整性 + 中文占比（CJK≥0.3）检查，产出
+  `warnings`（missing_section:* / low_cjk_ratio），盖章进报告注释与 snapshot_doc 并经
+  `list_reports` 透出——警示不阻断归档，诚实留痕。
+
+### 缺陷修复（前批收口）
+
+- **配置解析**：loader 识别 provider `context_tokens` 与 `learn_evidence_max_chars`
+  （此前被静默丢弃，预算配置不生效）。
+- **OPC UA 发现**：浏览时读取节点 EngineeringUnit 作为建议单位（discovery +
+  discovery_suggest）。
+- **learn 证据预算**：`build_evidence_pack` 按 `learn_evidence_max_chars` 整窗裁剪，
+  feedback / conclusion 永不丢弃。
+- **徽章口径**：badge 增加 scope_note，说明 sample_count 为指标×帧合计、coverage 按帧计。
+- **HMI**：Audit 页 watch 资产列表修复 assetId 为空；SourceScan / TabSettings 交互修复；
+  阈值编辑逻辑抽出 `thresholdField.ts`（含单测）；i18n 补齐。
+
+### 工程
+
+- 全库 lint 收口：修复存量 ruff 告警（未使用 import / datetime.UTC 别名 / 未使用变量 /
+  缺失 `Any` 导入等，多数为 0.9.0 时旧版 ruff 未覆盖），ruff 0.17 + mypy 双零告警。
+
+---
+
 ## 0.9.0 — 2026-12-15（产品化发布：Windows 一键部署、LLM 编排、验收缺陷收口、文档体系）
 
 面向真实现场部署的 minor 版本：一键安装覆盖 Windows/Linux，本地推理可选一并编排；

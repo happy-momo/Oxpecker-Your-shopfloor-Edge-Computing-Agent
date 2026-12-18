@@ -11,12 +11,94 @@ cannot steer the model's behavior, only inform it.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from nanobot import RequestContext, RuntimeContextBlock
 
 from ..config.model import AdviserConfig, AssetSpec
 from ..core.asset_store import AssetStore
 from ..core.memory_service import MemoryService, build_conflict_block
+from ..core.numeric_evidence import trend_word
+
+# --------------------------------------------------------------------------- #
+# A1: shared context-budget layer — report/QA/learn all pre-flight through the
+# SAME script-aware estimator and block fitter (B8 calibrated these against
+# live provider failures on the report path; QA had no budget at all and the
+# learner still used a 1 tok/char estimate that over-refused ASCII prompts).
+# --------------------------------------------------------------------------- #
+OUTPUT_RESERVE_CAP = 2048
+
+
+def estimate_tokens(text: str) -> int:
+    """Script-aware token estimate (B8), calibrated against live failures.
+
+    CJK chars run ~1 token each; ASCII (JSON keys, numbers, markdown) ~0.5.
+    Observed live: an 18k-char report prompt measured 16.6k provider tokens
+    (~0.92 overall, CJK-heavy knowledge) while a compacted 15k-char prompt
+    is mostly ASCII JSON — 1 tok/char refused prompts the provider accepts.
+    The +64 margin covers per-block framing the estimator cannot see.
+    """
+    cjk = sum(1 for ch in text if "\u2e80" <= ch <= "\u9fff"
+              or "\uf900" <= ch <= "\ufaff" or "\uff00" <= ch <= "\uffef")
+    return cjk + (len(text) - cjk + 1) // 2 + 64
+
+
+def fit_blocks(prompt: str, blocks: list[Any], budget: int) -> list[Any]:
+    """Trim auxiliary context so prompt + blocks fit the token budget.
+
+    Uses the script-aware estimate (~1 tok/CJK char, ~0.5 tok/ASCII char).
+    Facts are irreducible — the asset profile and the analytics snapshot are
+    never truncated here; only the auxiliary blocks (knowledge/conflicts)
+    shrink, then drop in reverse priority order. If the facts alone still
+    overflow, the caller's preflight records prompt_too_large instead of
+    burning a provider call.
+    """
+    total = estimate_tokens(prompt) + sum(estimate_tokens(b.content) for b in blocks)
+    if total <= budget:
+        return blocks
+    out = list(blocks)
+    for i in range(len(out) - 1, -1, -1):
+        if total <= budget:
+            break
+        src = getattr(out[i], "source", "")
+        if src.startswith("asset-spec:") or src == "analytics-snapshot":
+            continue
+        excess = total - budget
+        content = out[i].content
+        # cut chars conservatively: excess tokens need >= excess chars
+        if len(content) - excess >= 200:  # a meaningful remainder: truncate
+            out[i] = type(out[i])(source=src, content=content[:len(content) - excess])
+            total = estimate_tokens(prompt) + sum(
+                estimate_tokens(b.content) for b in out)
+        else:                             # too little left to be useful: drop
+            total -= estimate_tokens(content)
+            out.pop(i)
+    return out
+
+
+def preflight_prompt(spec: Any, prompt: str,
+                     blocks: list[Any] | None = None) -> tuple[list[Any], str]:
+    """Shared context pre-flight for report/QA/learn (A1).
+
+    Returns ``(fitted_blocks, reason)``: ``reason`` is empty when the prompt
+    fits; otherwise it is the human-readable ``prompt_too_large`` reason and
+    the provider must NOT be called. A provider that declares no context
+    window (``context_tokens == 0``) keeps the legacy behaviour — no budget.
+    Reserves ``min(max_tokens, 2048)`` for output: the context window bounds
+    input + output, but reserving the full max_tokens starves legitimate
+    prompts whose facts alone need most of the window (B8).
+    """
+    blocks = list(blocks or [])
+    if spec is None or getattr(spec, "context_tokens", 0) <= 0:
+        return blocks, ""
+    output_reserve = min(spec.max_tokens, OUTPUT_RESERVE_CAP)
+    budget = spec.context_tokens - output_reserve
+    blocks = fit_blocks(prompt, blocks, budget)
+    est = estimate_tokens(prompt) + sum(estimate_tokens(b.content) for b in blocks)
+    if est > budget:
+        return blocks, (f"prompt ~{est} tokens + {output_reserve} output "
+                        f"> context {spec.context_tokens}")
+    return blocks, ""
 
 
 def _encode(text: str) -> str:
@@ -35,6 +117,43 @@ def _block(source: str, text: str) -> RuntimeContextBlock:
             "[/Runtime Context]"
         ),
     )
+
+
+def _compact_snapshot(snapshot: dict) -> dict:
+    """Lossless prompt projection of an analytics snapshot (B8).
+
+    The full asdict() dump spends ~20 fields per metric mostly on None/0
+    placeholders (over_*_runs, change_point, moving_mean_std, …). Dropping
+    null/zero/empty fields loses no information: a null statistic means
+    "not computed" and a zero counter means "no events" — both read the same
+    as absent, and the prompts' interpretation discipline treats absent
+    counters as no events. Identity/statistic keys are kept even when 0 so
+    a genuine zero mean/min/max is never mistaken for missing data. Unknown
+    extra fields survive when non-empty (forward compatibility).
+    """
+    keep_always = {"key", "unit", "n", "level", "mean", "min", "max",
+                   "std", "p50", "p95"}
+    out = dict(snapshot)
+    metrics = []
+    for m in snapshot.get("metrics", []):
+        if not isinstance(m, dict):
+            metrics.append(m)
+            continue
+        proj = {
+            k: v for k, v in m.items()
+            if k in keep_always or (v is not None and v != 0 and v != "")
+        }
+        # B4: machine-decided direction word — the model quotes it instead of
+        # re-deriving "rising/falling" from raw slope numbers it misreads.
+        # Window timestamps ride along so materiality vs noise is computable.
+        proj["trend_word"] = trend_word({
+            **m,
+            "window_start": snapshot.get("window_start"),
+            "window_end": snapshot.get("window_end"),
+        })
+        metrics.append(proj)
+    out["metrics"] = metrics
+    return out
 
 
 def _block_heading(block: str) -> str:
@@ -160,7 +279,12 @@ class ContextBuilder:
         return _block(f"asset-spec:{asset.asset_id}", md) if md else None
 
     def build_snapshot_block(self, snapshot: dict) -> RuntimeContextBlock:
-        txt = json.dumps(snapshot, ensure_ascii=False, indent=1)
+        # B8: compact separators + lossless metric projection — the full
+        # asdict() dump carries ~20 fields per metric, mostly null/zero, which
+        # pushed the report prompt past the provider's context window
+        # (soak: 16.5k > 16k tokens on a 30-metric asset).
+        txt = json.dumps(_compact_snapshot(snapshot), ensure_ascii=False,
+                         separators=(",", ":"))
         return _block("analytics-snapshot", txt)
 
     def build_knowledge_block(self, asset_id: str, query: str = "") -> RuntimeContextBlock | None:

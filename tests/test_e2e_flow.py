@@ -20,15 +20,13 @@ from __future__ import annotations
 
 import json
 import sys
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from oxpecker.config.model import AdviserConfig, AssetSpec, MetricSpec, SourceKind, SourceSpec  # noqa: E402
@@ -196,7 +194,7 @@ def test_flow_qa_gate_then_answer_with_provenance(tmp_path: Path) -> None:
     assert r["data"]["snapshot"]["trust"] == snap["trust"]
 
     # allow_stale path: ONLY stale data on disk + allow → answered (not refused)
-    stale_end = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(
+    stale_end = (datetime.now(UTC) - timedelta(hours=2)).isoformat(
         timespec="seconds")
     state.store.save_snapshot("pump1", {"asset_id": "pump1", "window_end": stale_end,
                                         "status": "healthy", "trust": "full",

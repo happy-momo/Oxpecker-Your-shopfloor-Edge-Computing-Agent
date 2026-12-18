@@ -132,7 +132,7 @@ def test_evidence_lines_newest_window_first() -> None:
     s2 = dict(_snapshot())
     s2["window_end"] = "2026-11-30T02:02:00+00:00"
     lines = evidence_lines([s1, s2])
-    idx1 = text = "\n".join(lines)
+    idx1 = "\n".join(lines)
     # newest (s2, 02:02) appears before older (s1, 02:01)
     assert idx1.index("02:02") < idx1.index("02:01")
 
@@ -141,3 +141,71 @@ def test_evidence_lines_respects_limit() -> None:
     snaps = [_snapshot() for _ in range(10)]
     lines = evidence_lines(snaps, limit=3)
     assert len([l for l in lines if l.startswith("### 窗口")]) == 3
+
+
+def test_evidence_lines_expose_fit_quality_r2() -> None:
+    """Trend significance evidence: slope alone misleads — the rendered line
+    must carry slope_r2 so prompts can discipline '明显趋势' claims."""
+    snap = _snapshot()
+    snap["metrics"][0]["slope_r2"] = 0.031
+    text = "\n".join(evidence_lines([snap]))
+    assert "r2=0.031" in text
+    # missing r2 renders as —, never a fabricated number
+    snap["metrics"][0].pop("slope_r2")
+    text = "\n".join(evidence_lines([snap]))
+    assert "r2=—" in text
+
+
+# --------------------------------------------------------------------------- #
+# B4: deterministic direction words — the machine decides 上升/下降/波动, the
+# model only quotes. Live review caught "从346下降至360" and r2=0.142 called
+# "显著"; prompt discipline alone did not hold on a 4B model.
+# --------------------------------------------------------------------------- #
+def test_trend_word_missing_fit_is_unknown() -> None:
+    from oxpecker.core.numeric_evidence import trend_word
+    assert trend_word({"key": "temp"}) == "趋势未知"
+    assert trend_word({"slope": 1.5}) == "趋势未知"   # r2 missing
+
+
+def test_trend_word_weak_fit_is_fluctuation() -> None:
+    from oxpecker.core.numeric_evidence import trend_word
+    m = {"slope": 120.0, "slope_r2": 0.142, "std": 1.0,
+         "window_start": "2026-11-30T02:00:00+00:00",
+         "window_end": "2026-11-30T03:00:00+00:00"}
+    assert trend_word(m) == "波动（拟合弱）"
+
+
+def test_trend_word_strong_material_fit_gives_direction() -> None:
+    from oxpecker.core.numeric_evidence import trend_word
+    base = {"slope_r2": 0.9, "std": 1.0,
+            "window_start": "2026-11-30T02:00:00+00:00",
+            "window_end": "2026-11-30T03:00:00+00:00"}
+    assert trend_word(dict(base, slope=120.0)) == "上升"
+    assert trend_word(dict(base, slope=-120.0)) == "下降"
+
+
+def test_trend_word_immaterial_change_is_fluctuation() -> None:
+    """Strong fit but the fitted change is smaller than the noise (std) —
+    statistically real, operationally meaningless: no direction claim."""
+    from oxpecker.core.numeric_evidence import trend_word
+    m = {"slope": 1.5, "slope_r2": 0.9, "std": 5.0,
+         "window_start": "2026-11-30T02:00:00+00:00",
+         "window_end": "2026-11-30T02:01:00+00:00"}
+    assert trend_word(m) == "波动（拟合弱）"
+
+
+def test_trend_word_without_window_is_conservative() -> None:
+    """No parseable window → materiality cannot be sized → no direction."""
+    from oxpecker.core.numeric_evidence import trend_word
+    assert trend_word({"slope": 120.0, "slope_r2": 0.9, "std": 1.0}) == "波动（拟合弱）"
+
+
+def test_evidence_lines_carry_direction_word() -> None:
+    snap = _snapshot()
+    snap["metrics"][0]["slope_r2"] = 0.031   # weak fit despite slope=1.5
+    text = "\n".join(evidence_lines([snap]))
+    assert "方向=波动（拟合弱）" in text
+    # missing fit renders 趋势未知, never a fabricated direction
+    snap["metrics"][1].pop("slope", None)
+    text = "\n".join(evidence_lines([snap]))
+    assert "方向=趋势未知" in text

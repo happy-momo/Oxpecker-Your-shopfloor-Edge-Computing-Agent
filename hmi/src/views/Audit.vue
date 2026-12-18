@@ -169,6 +169,12 @@ onMounted(() => {
   load()
 })
 watch(assetId, () => { load() })
+// The shell's loadOverview can resolve AFTER this view mounts (direct /audit
+// navigation after PIN): without this watch assetId stayed '' forever and both
+// refresh and CSV export stayed disabled with no selector to recover.
+watch(() => rt.assets.length, (n) => {
+  if (!assetId.value && n) assetId.value = rt.assets[0].asset_id
+})
 
 // -------------------------------------------------------------- appearance --
 function fmtTime(r: RunlogRow): string {

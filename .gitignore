@@ -69,3 +69,6 @@ deploy/*.log
 
 # acceptance-test scratch (emulator, audit scripts, keys, runtime workspace)
 acceptance/
+
+# local browser/UI verification traces (console logs, screenshots scratch)
+evidence/
