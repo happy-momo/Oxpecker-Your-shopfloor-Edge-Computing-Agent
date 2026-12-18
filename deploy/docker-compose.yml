@@ -17,7 +17,7 @@ services:
     # `docker compose up -d --build` builds locally from the checkout instead
     # (development / custom patches). Keep this tag in sync with the newest
     # release (CHANGELOG.md top entry); `latest` tracks the same release.
-    image: ghcr.io/happy-momo/oxpecker:0.9.2
+    image: ghcr.io/happy-momo/oxpecker:0.9.3
     build:
       context: ..
       dockerfile: Dockerfile

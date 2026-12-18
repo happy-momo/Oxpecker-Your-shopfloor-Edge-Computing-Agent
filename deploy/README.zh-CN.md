@@ -116,7 +116,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.2
+  ghcr.io/happy-momo/oxpecker:0.9.3
 ```
 
 不挂配置时镜像用内置 demo 配置兜底（5 台模拟设备、DEMO 标记、**无 PIN**）——

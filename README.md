@@ -288,7 +288,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.2
+  ghcr.io/happy-momo/oxpecker:0.9.3
 curl -fsS http://localhost:8000/api/health
 ```
 

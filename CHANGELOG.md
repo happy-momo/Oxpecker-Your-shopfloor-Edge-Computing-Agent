@@ -4,6 +4,41 @@
 
 ---
 
+## 0.9.3 — 2026-12-18（HMI 全站精修：可读性/触控/键盘统一，会话过期恢复闭环）
+
+Operate 模式全站 polish（读得清、点得准、窄屏不挤压），保留深色工业风、信息架构
+与色彩语义，不改后端与 API 契约。另收口部署文档与发布链路：镜像标签对齐最新发布、
+deploy README 双语补全部署说明，补发 v0.9.2 tag 修复 GHCR 缺 0.9.1/0.9.2 镜像的漏打问题。
+
+### HMI 精修（hmi）
+
+- **可读性变量落地全站**：`--fs-eyebrow/meta/body/emphasis` 与 `--focus-ring` 统一
+  共享组件与全部视图的文字层级、焦点环，24px 按钮触控下限。
+- **会话过期治理**：`http.ts` 统一 `handleUnauthorized`（request/downloadFile/
+  downloadJsonFile 三路 401 一致触发重认证）；`runtime.authEpoch` 计数器——重 PIN
+  成功后各视图自动重试失败读取，不再停留未授权错误态；新增 http.test.ts 5 项
+  401 契约回归。
+- **窄屏存量 bug 修复**：语言切换按钮 `bottom:100%` 相对 `.shell` 解析被顶出视口，
+  改为底栏内静态左簇，390px 零溢出；手机端资产 tab 条细滚动条提示可滑。
+- **InfoTip 命中区透明扩展至 24px**（WCAG 2.5.8），视觉不变；修复两处 SFC style
+  多余括号（typecheck/vitest 不查、仅生产构建暴露）。
+- 验证：typecheck / vitest 22 项 / 生产构建全绿；Playwright 三视口（1440/768/390）
+  ×5 页面 +4 tab ×中英文实测零溢出、键盘焦点环完整、控制台无 JS 错误、
+  401→重 PIN→自动恢复端到端复测通过。
+
+### 部署与发布（deploy/docs）
+
+- 镜像标签 5 处对齐最新发布（compose + 双语 README docker run 示例），compose
+  加注释注明 tag 须跟随 CHANGELOG 首条。
+- deploy README 双语补全：环境变量表（PORT/CREDENTIAL_KEY 含生成命令/
+  OLLAMA_API_BASE 带 /v1 与 loopback 重写语义/STREAM_IDLE_TIMEOUT_S）、配置挂载
+  有意读写说明（可改 :ro）、无配置挂载 demo 兜底警告、新增 §2.1 llm profile
+  手动启用步骤。
+- 补发 v0.9.2 tag：GHCR 现含 0.9.2/latest（0.9.1 镜像仍缺，按需用最新版即可）。
+- `.gitignore` 收编本地安装的 agent skills（`.qoder/skills/`）。
+
+---
+
 ## 0.9.2 — 2026-12-18（定性运维反馈确定性沉淀：反馈账本章节，R7 防编造不弱化）
 
 ui_stress_v1 压测发现的核心学习缺口收口：11 轮学习 8 轮被 R7 `no_evidence_numbers`
