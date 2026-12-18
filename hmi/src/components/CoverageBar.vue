@@ -29,11 +29,11 @@ const color = computed(() =>
 </template>
 
 <style scoped>
-.cb { display: inline-flex; align-items: center; gap: 7px; }
+.cb { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .cb-track { width: 44px; height: 4px; background: var(--bg3); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
 .cb-fill { display: block; height: 100%; border-radius: 2px; }
-.cb-num { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
-.cb-pct { font-size: 9px; opacity: .75; }
-.cb-samples { font-size: 10px; color: var(--tx-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cb-unit { opacity: .8; }
+.cb-num { font-size: var(--fs-body); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.cb-pct { font-size: var(--fs-meta); opacity: .85; }
+.cb-samples { font-size: var(--fs-meta); color: var(--tx-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cb-unit { opacity: .9; }
 </style>

@@ -225,20 +225,20 @@ onBeforeUnmount(() => {
 .btn {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 12px; padding: 7px 14px; border-radius: var(--r-s); cursor: pointer;
-  letter-spacing: .04em; min-height: 32px; white-space: nowrap;
+  font-size: var(--fs-body); padding: 7px 14px; border-radius: var(--r-s); cursor: pointer;
+  letter-spacing: .04em; min-height: 34px; white-space: nowrap;
 }
 .btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .btn:disabled { opacity: .6; cursor: default; }
 .tp-spin { animation: tp-rot 1s linear infinite; }
 @keyframes tp-rot { to { transform: rotate(360deg); } }
 
-.tp-status { display: inline-flex; align-items: center; gap: 7px; font-size: 11px;
-  letter-spacing: .05em; min-width: 0; }
+.tp-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 7px;
+  font-size: var(--fs-meta); letter-spacing: .05em; min-width: 0; }
 .tp-phase { font-variant-numeric: tabular-nums; }
-.tp-at { color: var(--tx-dim); font-size: 10px; }
-.tp-err { color: var(--tx-dim); font-size: 10.5px; max-width: 320px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-at { color: var(--tx-dim); font-size: var(--fs-meta); }
+.tp-err { color: var(--tx-dim); font-size: var(--fs-body); max-width: 320px;
+  overflow-wrap: anywhere; }
 
 .tp-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor;
   flex-shrink: 0; opacity: .85; }

@@ -143,9 +143,9 @@ function onEntry(name: string, isQa: boolean) {
 .rail-btn.active, .rail-btn[aria-current="page"] { background: var(--bg2); color: var(--cyan);
   border-color: rgba(59, 224, 216, 0.25); border-style: inset; }
 
-.rail-badge { position: absolute; top: 2px; right: 2px; min-width: 13px; height: 13px;
-  padding: 0 2px; border-radius: 7px; background: var(--crit); color: var(--bg0);
-  font-size: 8px; line-height: 13px; font-weight: 600; text-align: center;
+.rail-badge { position: absolute; top: 0; right: 0; min-width: 15px; height: 15px;
+  padding: 0 2px; border-radius: 8px; background: var(--crit); color: var(--bg0);
+  font-size: var(--fs-eyebrow); line-height: 15px; font-weight: 600; text-align: center;
   font-variant-numeric: tabular-nums; pointer-events: none; }
 
 .rail-foot { display: flex; flex-direction: column; align-items: center; gap: 8px;
@@ -180,10 +180,14 @@ function onEntry(name: string, isQa: boolean) {
     border-right: none;
     border-top: 1px solid var(--line);
   }
-  .mode-bottom .rail-top { position: absolute; inset: auto auto 100% 0; padding: 0;
-    flex-direction: row; gap: 6px; align-items: center; }
+  /* rail-top stays IN the bar: absolute bottom:100% resolved against .shell
+     (the nearest positioned ancestor) and stranded DEMO + locale above the
+     viewport — unreachable on every phone/tablet. In-flow left cluster; the
+     entries flex-grow into the middle, rail-foot closes the right edge. */
+  .mode-bottom .rail-top { position: static; padding: 0 0 0 8px;
+    flex-direction: row; gap: 6px; align-items: center; flex-shrink: 0; }
   .mode-bottom .demo-flag { writing-mode: horizontal-tb; text-orientation: initial;
-    margin-bottom: 0; padding: 1px 5px; font-size: 8px; }
+    margin-bottom: 0; padding: 2px 5px; font-size: var(--fs-eyebrow); }
   .mode-bottom .rail-entries { flex-direction: row; justify-content: space-around;
     padding: 0 4px; overflow: visible; }
   .mode-bottom .rail-btn { width: 44px; height: 44px; align-self: center; }
@@ -192,5 +196,13 @@ function onEntry(name: string, isQa: boolean) {
     align-items: center; }
   .mode-bottom .wordmark { display: none; }
   .mode-bottom .rail-conn { display: none; }
+}
+
+/* phone: 98px cluster + 6×44px icons + foot no longer fit 390px — drop the
+   spacer idea, tighten gaps/padding, icons stay at the 44px touch minimum */
+@media (max-width: 699.98px) {
+  .mode-bottom .rail-top { padding-left: 6px; gap: 4px; }
+  .mode-bottom .rail-entries { padding: 0 2px; gap: 0; }
+  .mode-bottom .rail-foot { padding: 0 6px 0 0; }
 }
 </style>

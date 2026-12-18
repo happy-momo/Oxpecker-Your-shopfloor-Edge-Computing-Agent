@@ -159,19 +159,19 @@ const lowTrust = computed(() =>
   border-radius: var(--r-m); overflow: hidden; }
 .sb-head { display: flex; align-items: center; gap: 8px;
   padding: 8px 14px; border-bottom: 1px solid var(--cyan-dim); }
-.sb-title { font-size: 9px; letter-spacing: 2px; text-transform: uppercase;
+.sb-title { font-size: var(--fs-eyebrow); letter-spacing: 2px; text-transform: uppercase;
   font-weight: 600; color: var(--cyan); font-family: var(--font-mono); }
-.sb-machine { margin-left: auto; font-size: 9.5px; letter-spacing: .1em;
+.sb-machine { margin-left: auto; font-size: var(--fs-meta); letter-spacing: .08em;
   color: var(--tx-dim); }
 
 .sb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: 8px 18px; padding: 10px 14px 12px; }
 .sb-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sb-wide { grid-column: 1 / -1; }
-.sb-k { font-size: 9.5px; letter-spacing: .1em; color: var(--tx-dim); }
-.sb-v { font-size: 12px; color: var(--tx-hi); font-variant-numeric: tabular-nums;
+.sb-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
+.sb-v { font-size: var(--fs-body); color: var(--tx-hi); font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; }
 
-.sb-note { margin: 0; padding: 8px 14px 10px; font-size: 11.5px; color: var(--warn);
+.sb-note { margin: 0; padding: 8px 14px 10px; font-size: var(--fs-body); color: var(--warn);
   border-top: 1px solid var(--cyan-dim); line-height: 1.55; }
 </style>

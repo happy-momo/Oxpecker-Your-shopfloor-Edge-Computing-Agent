@@ -54,6 +54,18 @@ export function setUnauthorizedHandler(cb: (() => void) | null) {
   _onUnauthorized = cb
 }
 
+// The ONE 401 reaction for every transport (request + both download helpers):
+// drop the stale token and notify the shell's re-PIN flow exactly once per
+// stale token. downloadFile used to skip this — an expired session could
+// download nothing and never re-prompt (the JSON helper already did).
+function handleUnauthorized(): void {
+  if (_token && _onUnauthorized) {
+    setToken('')
+    const cb = _onUnauthorized
+    cb()
+  }
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response
   try {
@@ -77,11 +89,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   if (env.ok) return env.data as T
   // treat unauth specially so the app can prompt for PIN
   if (res.status === 401) {
-    if (_token && _onUnauthorized) {
-      setToken('')
-      const cb = _onUnauthorized
-      cb()
-    }
+    handleUnauthorized()
     throw new UnauthorizedError(env.error || 'unauthorized', env.code ?? undefined)
   }
   throw new ApiError(env.error || `Request failed (${res.status})`, env.code ?? undefined)
@@ -110,7 +118,10 @@ export const api = {
 // PIN-protected deployments would 401. Fetch → blob → object URL instead.
 export async function downloadFile(url: string, filename: string): Promise<void> {
   const res = await fetch(`${BASE}${url}`, { headers: headers() })
-  if (res.status === 401) throw new UnauthorizedError('unauthorized')
+  if (res.status === 401) {
+    handleUnauthorized()
+    throw new UnauthorizedError('unauthorized')
+  }
   if (!res.ok) throw new ApiError(`Download failed (${res.status})`)
   const blob = await res.blob()
   const a = document.createElement('a')
@@ -125,10 +136,7 @@ export async function downloadFile(url: string, filename: string): Promise<void>
 export async function downloadJsonFile<T>(url: string, filename: string): Promise<T> {
   const res = await fetch(`${BASE}${url}`, { headers: headers() })
   if (res.status === 401) {
-    if (_token && _onUnauthorized) {
-      setToken('')
-      _onUnauthorized()
-    }
+    handleUnauthorized()
     throw new UnauthorizedError('unauthorized')
   }
   if (!res.ok) throw new ApiError(`Download failed (${res.status})`)

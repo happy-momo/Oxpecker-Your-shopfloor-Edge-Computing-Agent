@@ -127,6 +127,7 @@ async function runReauthentication(): Promise<void> {
     setToken(r?.token || '')
     rt.pinRequired = false
     rt.loadError = ''
+    rt.authEpoch++   // views retry reads that failed on the expired token
     closePinDialog()
     try {
       await duringBootstrap(() => rt.bootstrap(async () => null)) // token already set

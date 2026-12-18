@@ -207,20 +207,18 @@ function closeDialog(): void {
     <!-- ─── count chips + filters + bulk actions ─────────────────────────── -->
     <div class="al-top">
       <div class="al-chips">
-        <span
+        <button
           v-for="s in severities"
           :key="s.value"
+          type="button"
           class="al-chip"
           :class="{ 'al-chip-on': fSeverity === s.value }"
-          role="button"
-          tabindex="0"
           :aria-pressed="fSeverity === s.value"
           @click="fSeverity = fSeverity === s.value ? '' : s.value"
-          @keydown.enter.prevent="fSeverity = fSeverity === s.value ? '' : s.value"
         >
           <span class="al-chip-label">{{ s.label }}</span>
           <span class="al-chip-n mono">{{ counts[s.value] || 0 }}</span>
-        </span>
+        </button>
       </div>
 
       <div class="al-filters">
@@ -306,6 +304,7 @@ function closeDialog(): void {
             :aria-label="$t('alerts.viewAlert', { headline: displayHeadline(row.original) })"
             @click="askAck(row.original)"
             @keydown.enter.prevent="askAck(row.original)"
+            @keydown.space.prevent="askAck(row.original)"
           >
             <td
               v-for="cell in row.getVisibleCells()"
@@ -371,25 +370,25 @@ function closeDialog(): void {
   border-radius: var(--r-s); padding: 6px 12px; cursor: pointer; min-height: 32px; }
 .al-chip:hover { border-color: var(--line-2); }
 .al-chip-on { border-color: var(--cyan-dim); background: var(--bg2); }
-.al-chip-label { font-size: 11px; color: var(--tx-dim); }
-.al-chip-n { font-size: 13px; color: var(--tx-hi); font-variant-numeric: tabular-nums; }
+.al-chip-label { font-size: var(--fs-body); color: var(--tx-dim); }
+.al-chip-n { font-size: var(--fs-emphasis); color: var(--tx-hi); font-variant-numeric: tabular-nums; }
 
 .al-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .al-sel { display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
-  font-size: 11.5px; padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; min-width: 0; }
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; min-width: 0; }
 .al-sel:hover { border-color: var(--cyan-dim); }
-.al-sel:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
+.al-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .al-pop { border: 1px solid var(--line-2); background: var(--bg1);
   border-radius: var(--r-s); z-index: 70; }
-.al-pop-item { padding: 7px 12px; font-size: 11.5px; color: var(--tx); cursor: pointer; }
+.al-pop-item { padding: 8px 12px; font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
 .al-pop-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
 
 .al-bulk { display: flex; gap: 8px; }
 .al-bulk-btn { border: 1px solid var(--line-2); background: var(--bg2);
-  color: var(--tx); font-size: 11.5px; padding: 6px 14px;
-  border-radius: var(--r-s); cursor: pointer; min-height: 32px; white-space: nowrap; }
+  color: var(--tx); font-size: var(--fs-body); padding: 6px 14px;
+  border-radius: var(--r-s); cursor: pointer; min-height: 34px; white-space: nowrap; }
 .al-bulk-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-bulk-btn:disabled { opacity: .45; cursor: default; }
 .al-bulk-fleet:not(:disabled) { color: var(--warn);
@@ -398,31 +397,31 @@ function closeDialog(): void {
 /* table: hairline rows, severity bar inline with the asset cell */
 .al-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .al-table th { text-align: left; padding: 8px 12px;
-  border-bottom: 1px solid var(--line-2); color: var(--tx-dim); font-size: 10px;
+  border-bottom: 1px solid var(--line-2); color: var(--tx-dim); font-size: var(--fs-meta);
   font-weight: 600; letter-spacing: .08em; white-space: nowrap; }
 .al-mono-col { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .al-row { border-bottom: 1px solid var(--line); cursor: pointer; }
 .al-row:hover { background: var(--bg2); }
-.al-row:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: -2px; }
+.al-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .al-row td { padding: 8px 12px; color: var(--tx); vertical-align: top; }
 .al-row-acked { opacity: .62; }
 
 .al-asset { display: inline-flex; align-items: center; gap: 8px; }
 .al-bar { width: 2px; height: 16px; border-radius: 1px; flex-shrink: 0; }
 .al-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.al-headline { font-size: 12px; color: var(--tx-hi); }
-.al-subject { font-size: 10.5px; letter-spacing: .05em; }
-.al-acked-tag { font-size: 9.5px; color: var(--tx-dim); border: 1px solid var(--line-2);
+.al-headline { font-size: var(--fs-emphasis); color: var(--tx-hi); }
+.al-subject { font-size: var(--fs-meta); letter-spacing: .05em; }
+.al-acked-tag { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
   border-radius: 2px; padding: 0 5px; }
-.al-note { display: block; margin-top: 4px; font-size: 11px; color: var(--tx-dim);
+.al-note { display: block; margin-top: 4px; font-size: var(--fs-body); color: var(--tx-dim);
   border-left: 2px solid var(--line-2); padding-left: 8px; line-height: 1.5; }
 
 .al-act-col { width: 92px; text-align: right; white-space: nowrap; }
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; }
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; }
 .al-ack:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
-.al-acked-done { font-size: 10.5px; color: var(--tx-dim); }
+.al-acked-done { font-size: var(--fs-meta); color: var(--tx-dim); }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
@@ -440,14 +439,14 @@ function closeDialog(): void {
   .al-filters > div:empty { display: none; }
   .al-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px;
     padding: 10px; }
-  .al-row td { display: block; min-width: 0; padding: 0; font-size: 11px; }
+  .al-row td { display: block; min-width: 0; padding: 0; font-size: var(--fs-body); }
   .al-col-asset { grid-column: 1; grid-row: 1; }
   .al-col-headline { grid-column: 1 / -1; grid-row: 2; overflow-wrap: anywhere; }
   .al-col-ts, .al-col-dur { display: flex !important; gap: 6px; align-items: baseline; }
   .al-col-ts { grid-column: 1; grid-row: 3; }
   .al-col-dur { grid-column: 2; grid-row: 3; justify-content: flex-end; }
   .al-col-ts::before, .al-col-dur::before { content: attr(data-label); color: var(--tx-dim);
-    font-family: var(--font-sans); font-size: 10px; white-space: nowrap; }
+    font-family: var(--font-sans); font-size: var(--fs-meta); white-space: nowrap; }
   .al-act-col { grid-column: 2; grid-row: 1; width: auto; }
   .al-ack { min-width: 56px; min-height: 40px; }
 }

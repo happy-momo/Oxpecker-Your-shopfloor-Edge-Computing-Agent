@@ -54,13 +54,13 @@ const tip = computed(() => {
 </template>
 
 <style scoped>
-.cs { display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
-  padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--r-s);
+.cs { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body);
+  padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--r-s);
   background: var(--bg1); white-space: nowrap; }
 .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx-dim); flex-shrink: 0; }
 .cs-online .cs-dot { background: var(--ok); }
 .cs-reconnecting .cs-dot { background: var(--warn); }
 .cs-connecting .cs-dot { background: var(--tx-dim); }
 .cs-label { color: var(--tx); letter-spacing: 1px; }
-.cs-age { font-size: 10px; color: var(--tx-dim); font-variant-numeric: tabular-nums; }
+.cs-age { font-size: var(--fs-meta); color: var(--tx-dim); font-variant-numeric: tabular-nums; }
 </style>

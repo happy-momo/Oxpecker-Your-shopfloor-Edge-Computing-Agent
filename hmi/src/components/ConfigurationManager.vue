@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ChevronDown } from '@lucide/vue'
 import {
   createAssetConfiguration, deleteAssetConfiguration, deleteConnectorCredentials, downloadAssetBackup,
   fetchConfiguration, putConnectorCredentials, testConnector,
@@ -9,11 +10,13 @@ import {
   type ConnectorTestResult,
 } from '../api'
 import { toast } from '../stores/toast'
+import { useRuntime } from '../stores/runtime'
 import { apiMsg } from '../i18n/apiMsg'
 import ObsPanel from './ObsPanel.vue'
 import SourceScan, { type ConfirmedMapping } from './SourceScan.vue'
 
 const { t } = useI18n()
+const rt = useRuntime()
 
 interface MetricForm {
   key: string
@@ -809,6 +812,9 @@ async function deleteAsset(): Promise<void> {
 }
 
 onMounted(load)
+// mid-session re-PIN: retry a read that failed on the expired token (incl. the
+// designed config lock — a fresh token may unlock it)
+watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) load() })
 </script>
 
 <template>
@@ -908,10 +914,11 @@ onMounted(load)
               class="cm-metric" :class="{ 'is-open': expandedMetrics.has(metricPageBase + index) }">
               <div class="cm-metric-head">
                 <button type="button" class="cm-metric-toggle"
+                  :aria-expanded="expandedMetrics.has(metricPageBase + index)"
                   @click="toggleMetric(metricPageBase + index)">
                   <strong>{{ metric.key || $t('cm.metricN', { n: metricPageBase + index + 1 }) }}</strong>
                   <span class="cm-metric-summary mono">{{ metric.unit || '—' }}</span>
-                  <span class="cm-metric-caret" aria-hidden="true">▾</span>
+                  <ChevronDown class="cm-metric-caret" :size="14" :stroke-width="1.5" aria-hidden="true" />
                 </button>
                 <button v-if="metrics.length > 1" type="button" class="is-danger"
                   @click="removeMetric(metricPageBase + index)">{{ $t('cm.remove') }}</button>
@@ -1114,7 +1121,7 @@ onMounted(load)
           <button type="button" :aria-label="$t('cm.closeDelete')"
             :disabled="backupLoading || deleteStep === 'deleting'" @click="closeDelete">{{ $t('common.close') }}</button>
         </header>
-        <p>{{ $t('cm.deleteLine1a') }} <strong>{{ deleteTarget.name }}</strong> ({{ deleteTarget.asset_id }}{{ $t('cm.deleteLine1mid') }} {{ $t('cm.deleteLine1b') }}</p>
+        <p>{{ $t('cm.deleteLine1a') }} <strong>{{ deleteTarget.name }}</strong> ({{ deleteTarget.asset_id }}){{ $t('cm.deleteLine1mid') }} {{ $t('cm.deleteLine1b') }}</p>
         <p>{{ $t('cm.deleteKeepNote') }}</p>
         <p v-if="formError" class="cm-error">{{ formError }}</p>
         <template v-if="deleteStep === 'confirm'">
@@ -1146,42 +1153,42 @@ onMounted(load)
 <style scoped>
 .cm-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.cm-note { margin: 0; color: var(--tx-dim); font-size: 11px; line-height: 1.55; }
+.cm-note { margin: 0; color: var(--tx-dim); font-size: var(--fs-body); line-height: 1.55; }
 /* cadence coherence hint — same visual language as cm-warning but scoped to
    the editor's basic-info fieldset; ok=green confirm, warn=amber, dim=neutral */
 .cm-cadence { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line-2);
-  border-radius: var(--r-s); font-size: 11px; line-height: 1.55;
+  border-radius: var(--r-s); font-size: var(--fs-body); line-height: 1.55;
   color: var(--tx-dim); background: var(--bg2); }
 .cm-cadence-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2)); }
 .cm-cadence-warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--line-2));
   background: color-mix(in srgb, var(--warn) 10%, transparent); }
 .cm-cadence-dim { color: var(--tx-dim); }
 .cm-warning { margin: 10px 14px; padding: 9px 11px; border: 1px solid var(--warn);
-  color: var(--warn); font-size: 11px; line-height: 1.5; }
-.cm-error { margin: 8px 0; color: var(--crit); font-size: 11px; line-height: 1.5; }
+  color: var(--warn); font-size: var(--fs-body); line-height: 1.5; }
+.cm-error { margin: 8px 0; color: var(--crit); font-size: var(--fs-body); line-height: 1.5; }
 .cm-list { display: flex; flex-direction: column; }
 .cm-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, auto) auto;
   align-items: center; gap: 14px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .cm-row:last-child { border-bottom: 0; }
 .cm-identity, .cm-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
 .cm-identity strong { color: var(--tx-hi); font-size: 12px; }
-.cm-mono, .cm-detail { color: var(--tx-dim); font: 10px var(--font-mono); }
+.cm-mono, .cm-detail { color: var(--tx-dim); font: var(--fs-meta) var(--font-mono); }
 .cm-detail { font-family: var(--font-sans); }
-.cm-badge { border: 1px solid var(--line-2); border-radius: 2px; padding: 2px 6px; font-size: 10px; }
+.cm-badge { border: 1px solid var(--line-2); border-radius: 2px; padding: 2px 6px; font-size: var(--fs-meta); }
 .cm-badge.is-on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
 .cm-badge.is-off { color: var(--tx-dim); }
 .cm-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .cm-actions button, .cm-dialog-head > button, .cm-metric-head button {
   min-height: 34px; padding: 5px 10px; border: 1px solid var(--line-2);
-  border-radius: var(--r-s); background: var(--bg2); color: var(--tx); cursor: pointer; font-size: 11px;
+  border-radius: var(--r-s); background: var(--bg2); color: var(--tx); cursor: pointer; font-size: var(--fs-body);
 }
 .cm-actions button:hover, .cm-dialog-head > button:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .cm-actions .is-danger, .cm-metric-head .is-danger { color: var(--crit); }
-.cm-empty { padding: 20px 14px; color: var(--tx-dim); font-size: 11px; }
+.cm-empty { padding: 20px 14px; color: var(--tx-dim); font-size: var(--fs-body); }
 .cm-primary, .cm-secondary, .cm-danger {
   min-height: 40px; padding: 7px 14px; border: 1px solid var(--line-2);
   border-radius: var(--r-s); background: var(--bg2); color: var(--tx-hi);
-  cursor: pointer; font-size: 11.5px; white-space: nowrap;
+  cursor: pointer; font-size: var(--fs-body); white-space: nowrap;
 }
 .cm-primary { border-color: var(--cyan-dim); color: var(--cyan); }
 .cm-danger { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); color: var(--crit); }
@@ -1193,20 +1200,21 @@ onMounted(load)
 .cm-delete { width: min(520px, 100%); padding-bottom: 6px; }
 .cm-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 18px; border-bottom: 1px solid var(--line); }
-.cm-eyebrow { color: var(--tx-dim); font-size: 9px; letter-spacing: .12em; }
+.cm-eyebrow { color: var(--tx-dim); font-size: var(--fs-eyebrow); letter-spacing: .12em; }
 .cm-dialog-head h2 { margin: 3px 0 0; color: var(--tx-hi); font-size: 17px; font-weight: 600; }
 .cm-form { overflow: auto; padding: 12px 18px 16px; }
 .cm-form fieldset { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line); min-width: 0; }
-.cm-form legend { padding: 0 6px; color: var(--cyan); font-size: 11px; }
+.cm-form legend { padding: 0 6px; color: var(--cyan); font-size: var(--fs-body); }
 .cm-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cm-fields label { display: flex; flex-direction: column; gap: 5px; color: var(--tx-dim); font-size: 10.5px; min-width: 0; }
+.cm-fields label { display: flex; flex-direction: column; gap: 5px; color: var(--tx-dim); font-size: var(--fs-body); min-width: 0; }
 .cm-fields input, .cm-fields textarea, .cm-fields select {
   width: 100%; min-width: 0; min-height: 36px; box-sizing: border-box;
   border: 1px solid var(--line-2); border-radius: var(--r-s); background: var(--bg1);
   color: var(--tx-hi); padding: 7px 9px; font: 12px var(--font-sans);
 }
 .cm-fields textarea { resize: vertical; }
-.cm-fields input:focus, .cm-fields textarea:focus, .cm-fields select:focus { outline: 1px solid var(--cyan-dim); }
+.cm-fields input:focus-visible, .cm-fields textarea:focus-visible, .cm-fields select:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .cm-fields input:disabled { opacity: .55; }
 .cm-fields .cm-wide { grid-column: 1 / -1; }
 .cm-fields .cm-check, .cm-check { flex-direction: row; align-items: center; gap: 8px; min-height: 36px; }
@@ -1214,34 +1222,34 @@ onMounted(load)
 .cm-metric { margin: 0 0 10px; padding: 10px; border: 1px solid var(--line); }
 .cm-metric.is-open { border-color: var(--cyan-dim); }
 .cm-metric-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0; gap: 8px; }
-.cm-metric-head strong { color: var(--tx-hi); font-size: 11px; }
+.cm-metric-head strong { color: var(--tx-hi); font-size: var(--fs-body); }
 .cm-metric-toggle { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;
   background: none; border: none; padding: 4px 2px; cursor: pointer; text-align: left;
   color: var(--tx); font: inherit; border-radius: var(--r-s); }
 .cm-metric-toggle:hover { color: var(--tx-hi); }
-.cm-metric-toggle .cm-metric-summary { color: var(--tx-dim); font-size: 10.5px;
+.cm-metric-toggle .cm-metric-summary { color: var(--tx-dim); font-size: var(--fs-meta);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cm-metric-caret { color: var(--tx-dim); font-size: 10px; transition: transform .15s ease; margin-left: auto; }
+.cm-metric-caret { color: var(--tx-dim); transition: transform .15s ease; margin-left: auto; flex-shrink: 0; }
 .cm-metric.is-open .cm-metric-caret { transform: rotate(180deg); }
 .cm-metric .cm-fields { margin-top: 8px; }
 .cm-metric-pager { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px;
-  font-size: 10.5px; color: var(--tx-dim); }
+  font-size: var(--fs-meta); color: var(--tx-dim); }
 .cm-test { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px;
-  margin: 10px 0; border: 1px solid var(--line-2); font-size: 11px; }
+  margin: 10px 0; border: 1px solid var(--line-2); font-size: var(--fs-body); }
 .cm-test.is-good { border-color: var(--ok); color: var(--ok); }
 .cm-test.is-bad { border-color: var(--warn); color: var(--warn); }
 .cm-test ul { margin: 2px 0; padding-left: 18px; }
 .cm-test pre { max-height: 160px; overflow: auto; margin: 4px 0 0; padding: 8px;
-  background: var(--bg1); color: var(--tx); font: 10px var(--font-mono); }
+  background: var(--bg1); color: var(--tx); font: var(--fs-body) var(--font-mono); }
 .cm-dialog-foot {
   position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px;
   padding-top: 12px; border-top: 1px solid var(--line); background: var(--bg0);
 }
 .cm-spacer { flex: 1; }
-.cm-lock-hint { color: var(--warn); font-size: 11px; white-space: nowrap; }
+.cm-lock-hint { color: var(--warn); font-size: var(--fs-body); }
 .cm-delete > p { margin: 12px 18px 0; color: var(--tx); font-size: 12px; line-height: 1.6; }
 .cm-delete > .cm-error { margin: 10px 18px 0; }
-.cm-backup-check { margin: 14px 18px 0; color: var(--tx-hi); font-size: 11px; }
+.cm-backup-check { margin: 14px 18px 0; color: var(--tx-hi); font-size: var(--fs-body); }
 .cm-delete .cm-dialog-foot { padding: 14px 18px 8px; justify-content: flex-end; }
 /* breakpoint: configuration drawer special case (620px — drawer-only, not
    part of the project-wide scale) */
@@ -1257,6 +1265,7 @@ onMounted(load)
   .cm-fields { grid-template-columns: minmax(0, 1fr); }
   .cm-fields .cm-wide { grid-column: auto; }
   .cm-dialog-foot { flex-wrap: wrap; }
+  .cm-lock-hint { flex: 1 0 100%; order: -1; }
   .cm-spacer { display: none; }
 }
 </style>

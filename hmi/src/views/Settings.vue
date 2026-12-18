@@ -9,7 +9,7 @@
 // The global DEMO banner (red text across the app top when demo=true) is
 // wired here per the brief — App.vue passes rt.demo already to the rail's
 // vertical flag; this adds the horizontal top banner.
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchConfig, fetchHealth, fetchStats, fetchVersion } from '../api'
 import { apiMsg } from '../i18n/apiMsg'
@@ -54,6 +54,9 @@ async function load(): Promise<void> {
 }
 
 onMounted(() => { load() })
+
+// mid-session re-PIN: retry a read that failed on the expired token
+watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
 // 60s refresh: heartbeat age / tick age are the only live numbers here
 let timer: number | null = null
@@ -219,18 +222,18 @@ const PARAM_ROWS = computed(() => [
 .st-cell { display: flex; flex-direction: column; gap: 3px; padding: 10px 14px;
   border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); min-width: 0; }
 .st-cell:nth-last-child(-n+1) { border-bottom: 0; }
-.st-k { font-size: 9.5px; letter-spacing: .1em; color: var(--tx-dim); }
-.st-v { font-size: 12.5px; color: var(--tx-hi); overflow-wrap: anywhere; }
-.st-sub { font-size: 10px; color: var(--tx-dim); font-variant-numeric: tabular-nums; }
+.st-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
+.st-v { font-size: var(--fs-emphasis); color: var(--tx-hi); overflow-wrap: anywhere; }
+.st-sub { font-size: var(--fs-meta); color: var(--tx-dim); font-variant-numeric: tabular-nums; }
 
 .st-perasset { border-top: 1px solid var(--line); }
 .st-pa-row { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
   padding: 7px 14px; border-bottom: 1px solid var(--line); }
 .st-pa-row:last-child { border-bottom: 0; }
-.st-pa-name { font-size: 11.5px; color: var(--tx-hi); min-width: 90px; }
-.st-pa-v { font-size: 10.5px; color: var(--tx-dim); font-variant-numeric: tabular-nums; }
+.st-pa-name { font-size: var(--fs-body); color: var(--tx-hi); min-width: 90px; }
+.st-pa-v { font-size: var(--fs-meta); color: var(--tx-dim); font-variant-numeric: tabular-nums; }
 
-.st-note { margin: 0; padding: 8px 14px 10px; font-size: 10.5px;
+.st-note { margin: 0; padding: 8px 14px 10px; font-size: var(--fs-body);
   color: var(--tx-dim); border-top: 1px solid var(--line); line-height: 1.5; }
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */

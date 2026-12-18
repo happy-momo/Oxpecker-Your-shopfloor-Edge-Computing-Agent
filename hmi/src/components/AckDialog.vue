@@ -176,30 +176,30 @@ async function confirm(): Promise<void> {
   border: 1px solid var(--line-2); border-radius: var(--r-m); padding: 16px;
   z-index: 80; outline: none; display: flex; flex-direction: column; gap: 10px; }
 .ad-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--tx-hi); }
-.ad-desc { margin: 0; font-size: 11.5px; color: var(--tx-dim); line-height: 1.5; }
+.ad-desc { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 
 .ad-detail { border-left: 2px solid var(--warn); background: var(--bg2);
   border-radius: var(--r-s); padding: 10px 12px; display: flex;
   flex-direction: column; gap: 6px; }
 .ad-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ad-k { font-size: 9.5px; letter-spacing: .1em; color: var(--tx-dim); }
+.ad-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
 .ad-opt { letter-spacing: 0; text-transform: none; }
 .ad-v { font-size: 12px; color: var(--tx-hi); }
 .ad-headline { margin: 2px 0 0; font-size: 12.5px; color: var(--tx-hi); line-height: 1.5; }
-.ad-reason { margin: 0; font-size: 11px; color: var(--tx-dim); }
+.ad-reason { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 
 .ad-note-label { display: flex; flex-direction: column; gap: 5px; }
 .ad-note { width: 100%; background: var(--bg2); border: 1px solid var(--line-2);
   border-radius: var(--r-s); color: var(--tx-hi); font-size: 12px;
   font-family: inherit; padding: 8px 10px; resize: vertical; min-height: 56px; }
-.ad-note:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
-.ad-note-foot { font-size: 10px; color: var(--tx-dim); }
+.ad-note:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ad-note-foot { font-size: var(--fs-meta); color: var(--tx-dim); }
 .ad-note-err { color: var(--warn); }
 
 .ad-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .ad-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 12px; padding: 7px 16px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; }
+  font-size: var(--fs-body); padding: 7px 16px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; }
 .ad-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ad-btn:disabled { opacity: .5; cursor: default; }
 .ad-btn-primary { color: var(--cyan); }

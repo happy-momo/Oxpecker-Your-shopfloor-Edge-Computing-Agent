@@ -434,19 +434,20 @@ watch(assetId, () => {
 
 /* ── breadcrumb + switcher ── */
 .crumb { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 11px; }
+  font-size: var(--fs-body); }
 .crumb-trail { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.crumb-link { background: none; border: 0; padding: 0; color: var(--tx-dim);
-  cursor: pointer; font-size: 11px; letter-spacing: .04em; }
+.crumb-link { background: none; border: 0; padding: 5px 0; color: var(--tx-dim);
+  cursor: pointer; font-size: var(--fs-body); letter-spacing: .04em; }
 .crumb-link:hover { color: var(--cyan); }
-.crumb-sep { color: var(--tx-dim); opacity: .6; }
-.crumb-cur { color: var(--tx); letter-spacing: .06em; }
+.crumb-sep { color: var(--tx-dim); opacity: .8; }
+.crumb-cur { color: var(--tx); letter-spacing: .06em; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── asset switcher (◀ selector ▶) ── */
 .crumb-switch { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .asw-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; border: 1px solid var(--line-2);
+  width: 34px; height: 34px; border: 1px solid var(--line-2);
   background: var(--bg2); color: var(--tx); border-radius: var(--r-s);
   cursor: pointer; padding: 0;
 }
@@ -455,8 +456,8 @@ watch(assetId, () => {
 .asw-sel {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
-  font-size: 12px; padding: 4px 10px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 26px; min-width: 0; max-width: 180px;
+  font-size: var(--fs-body); padding: 4px 10px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; min-width: 0; max-width: 180px;
 }
 .asw-sel:hover { border-color: var(--cyan-dim); }
 .asw-sel:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
@@ -464,32 +465,32 @@ watch(assetId, () => {
   box-shadow: 0 0 4px currentColor; }
 .asw-pop { border: 1px solid var(--line-2); background: var(--bg1);
   border-radius: var(--r-s); z-index: 70; max-height: 300px; overflow-y: auto; }
-.asw-item { display: flex; align-items: center; gap: 8px; padding: 7px 12px;
-  font-size: 11.5px; color: var(--tx); cursor: pointer; }
+.asw-item { display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+  font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
 .asw-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
-.asw-check { margin-left: auto; color: var(--cyan); font-size: 12px; }
+.asw-check { margin-left: auto; color: var(--cyan); font-size: var(--fs-body); }
 
 /* ── header ── */
 .head { display: flex; align-items: flex-start; justify-content: space-between;
   gap: 16px; flex-wrap: wrap; }
 .head-main { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .head-name-row { display: flex; align-items: center; gap: 9px; }
-.head-name { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .01em;
-  color: var(--tx-hi); }
+.head-name { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .01em;
+  color: var(--tx-hi); overflow-wrap: anywhere; }
 .head-kind { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px;
   letter-spacing: .12em; }
 
 .head-verdict { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.vf-word { font-size: 13px; font-weight: 700; letter-spacing: .14em; }
+.vf-word { font-size: var(--fs-emphasis); font-weight: 700; letter-spacing: .14em; }
 .vf-tip { margin-left: 2px; }
 .vf-sep { color: var(--tx-dim); margin: 0 2px; }
-.vf-trust { font-size: 11px; letter-spacing: .1em; }
-.head-reason { font-size: 11.5px; color: var(--tx-dim); }
+.vf-trust { font-size: var(--fs-body); letter-spacing: .06em; }
+.head-reason { font-size: var(--fs-body); color: var(--tx); max-width: 75ch; }
 
 /* gate-fact row — all mono, cyan values (facts are cyan, spec §0) */
-.facts { display: flex; align-items: center; gap: 14px; margin-top: 2px; }
+.facts { display: flex; align-items: center; gap: 14px; margin-top: 2px; flex-wrap: wrap; }
 .fact { display: inline-flex; align-items: baseline; gap: 6px; }
-.fact-k { font-size: 10px; color: var(--tx-dim); letter-spacing: .08em; }
+.fact-k { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .04em; }
 .fact-v { font-size: 12px; color: var(--cyan); font-variant-numeric: tabular-nums; }
 .fact-stale { color: var(--warn); }
 .fact-sep { width: 1px; height: 12px; background: var(--line); }
@@ -514,12 +515,12 @@ watch(assetId, () => {
 .tab {
   position: relative; display: inline-flex; align-items: center; gap: 7px;
   background: none; border: 0; border-bottom: 2px solid transparent;
-  color: var(--tx-dim); font-size: 12.5px; letter-spacing: .06em;
-  padding: 8px 14px; cursor: pointer; min-height: 36px;
+  color: var(--tx); font-size: var(--fs-emphasis); letter-spacing: .03em;
+  padding: 9px 14px; cursor: pointer; min-height: 40px;
 }
 .tab:hover { color: var(--tx); }
 .tab-on { color: var(--cyan); border-bottom-color: var(--cyan); }
-.tab-badge { font-size: 10px; font-weight: 700; color: var(--cyan);
+.tab-badge { font-size: var(--fs-meta); font-weight: 700; color: var(--cyan);
   border: 1px solid var(--cyan-dim); border-radius: 999px; padding: 0 6px;
   background: var(--cyan-dim); line-height: 1.5; }
 
@@ -529,9 +530,18 @@ watch(assetId, () => {
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */
 @media (max-width: 699.98px) {
-  .head-actions { width: 100%; }
-  .tab { padding: 8px 10px; }
+  .head-actions { width: 100%; flex-wrap: wrap; }
+  .head-actions .btn { flex: 1; justify-content: center; min-height: 40px; }
+  /* scrollable, but never a MYSTERY scroll: thin themed scrollbar shows there
+     are more tabs off-screen ("Setti…" alone reads as a bug) */
+  .tabs { overflow-x: auto; scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent; }
+  .tabs::-webkit-scrollbar { height: 3px; }
+  .tabs::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 2px; }
+  .tab { flex: 1 0 auto; justify-content: center; padding: 9px 12px; }
   .crumb { flex-wrap: wrap; row-gap: 6px; }
+  .crumb-trail { max-width: 100%; }
   .crumb-switch { margin-left: auto; }
+  .asw-sel { max-width: min(220px, calc(100vw - 140px)); }
 }
 </style>

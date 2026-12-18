@@ -244,7 +244,11 @@ async function ackAsset(c: AssetCard) {
 onMounted(() => {
   // history=8 sparks the verdict trend thumbnails; App.vue pre-loads it too,
   // this covers a cold deep-link straight to `/`
-  if (!rt.overviewCards[0]?.runtime?.series) rt.loadOverview(true)
+  // A mid-session 401 rejects here too — the shell's re-PIN flow owns the
+  // recovery (same swallow-and-resync pattern as App.vue's own preload).
+  if (!rt.overviewCards[0]?.runtime?.series) {
+    rt.loadOverview(true).catch(() => { /* re-auth / streams resync */ })
+  }
 })
 </script>
 
@@ -279,18 +283,21 @@ onMounted(() => {
         <template v-else>
           <!-- expanded rows: warn / crit -->
           <div v-for="c in expandedAssets" :key="c.asset_id" class="vrow">
-            <div class="vrow-main" @click="openAsset(c.asset_id)">
-              <div class="vrow-verdict">
-                <VerdictFrame :color="levelMeta[levelOf(c)].color">
-                  <span class="vf-word" :style="{ color: levelMeta[levelOf(c)].color }">
-                    {{ levelLabel(levelOf(c)) }}
-                  </span>
-                </VerdictFrame>
-              </div>
-              <div class="vrow-ident">
+            <div class="vrow-main">
+              <VerdictFrame :color="levelMeta[levelOf(c)].color">
+                <span class="vf-word" :style="{ color: levelMeta[levelOf(c)].color }">
+                  {{ levelLabel(levelOf(c)) }}
+                </span>
+              </VerdictFrame>
+              <button
+                type="button"
+                class="vrow-ident vrow-ident-btn"
+                :aria-label="$t('overview.openDetail') + ': ' + c.name"
+                @click="openAsset(c.asset_id)"
+              >
                 <span class="vrow-name">{{ c.name }}</span>
                 <span class="vrow-id mono">{{ c.asset_id }}</span>
-              </div>
+              </button>
               <div class="vrow-spark">
                 <Sparkline
                   v-if="trendOf(c).pts.length >= 2"
@@ -330,11 +337,17 @@ onMounted(() => {
               v-for="c in compactFaults"
               :key="`f-${c.asset_id}`"
               class="frow"
-              @click="openAsset(c.asset_id)"
             >
               <StateDot :state="stateOf(c)" :glow="stateOf(c) === 'offline'" />
-              <span class="frow-name">{{ c.name }}</span>
-              <span class="frow-id mono">{{ c.asset_id }}</span>
+              <button
+                type="button"
+                class="frow-ident"
+                :aria-label="$t('overview.openDetail') + ': ' + c.name"
+                @click="openAsset(c.asset_id)"
+              >
+                <span class="frow-name" :title="c.name">{{ c.name }}</span>
+                <span class="frow-id mono" :title="c.asset_id">{{ c.asset_id }}</span>
+              </button>
               <span class="frow-reason">{{ localizeConditionText(c.runtime.state_reason) || stateLabel(stateOf(c)) }}</span>
               <span
                 v-if="unackedOf(c.asset_id) > 0"
@@ -360,13 +373,16 @@ onMounted(() => {
           v-for="c in rt.overviewCards"
           :key="c.asset_id"
           class="lrow"
+          :class="{ 'lrow-has-alerts': unackedOf(c.asset_id) > 0 }"
+          :aria-label="$t('alerts.openDetailHint') + ': ' + c.name"
           role="button"
           tabindex="0"
           @click="openAsset(c.asset_id)"
-          @keydown.enter="openAsset(c.asset_id)"
+          @keydown.enter.prevent="openAsset(c.asset_id)"
+          @keydown.space.prevent="openAsset(c.asset_id)"
         >
-          <span class="lrow-id mono">{{ c.asset_id }}</span>
-          <span class="lrow-name">{{ c.name }}</span>
+          <span class="lrow-id mono" :title="c.asset_id">{{ c.asset_id }}</span>
+          <span class="lrow-name" :title="c.name">{{ c.name }}</span>
           <span v-if="ledgerNote(c)" class="lrow-note">{{ ledgerNote(c) }}</span>
           <span v-else class="lrow-vals mono">
             <span
@@ -409,7 +425,7 @@ onMounted(() => {
 
 /* ── header ── */
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.title { margin: 2px 0 0; font-size: 17px; font-weight: 600; letter-spacing: .01em; }
+.title { margin: 2px 0 0; font-size: 20px; font-weight: 600; letter-spacing: .01em; }
 
 /* ── spectrum ── */
 .spectrum-block { display: flex; flex-direction: column; gap: 6px; }
@@ -425,17 +441,20 @@ onMounted(() => {
   grid-template-columns: auto minmax(140px, 1.1fr) minmax(150px, 1.4fr) auto auto auto;
   gap: 14px;
   align-items: center;
-  cursor: pointer;
 }
 .vrow-verdict { display: flex; align-items: center; }
-.vf-word { font-size: 13px; font-weight: 700; letter-spacing: .14em; }
+.vf-word { font-size: var(--fs-emphasis); font-weight: 700; letter-spacing: .14em; }
 .vrow-ident { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.vrow-name { font-size: 13px; font-weight: 600; color: var(--tx-hi);
+.vrow-ident-btn { appearance: none; padding: 4px; margin: -4px; border: 0;
+  background: none; text-align: left; cursor: pointer; border-radius: var(--r-s); }
+.vrow-ident-btn:hover .vrow-name { color: var(--cyan); }
+.vrow-name { font-size: var(--fs-emphasis); font-weight: 600; color: var(--tx-hi);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vrow-id { font-size: 10px; color: var(--tx-dim); letter-spacing: .06em; }
+.vrow-id { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .06em;
+  overflow: hidden; text-overflow: ellipsis; }
 .vrow-spark { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .vrow-spark :deep(.spark) { height: 24px; }
-.vrow-slope { font-size: 10px; color: var(--tx-dim); }
+.vrow-slope { font-size: var(--fs-meta); color: var(--tx); }
 .vrow-trust { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .vrow-trust-label { display: inline-flex; align-items: center; gap: 4px; }
 .vrow-tip { margin-left: 0; }
@@ -443,75 +462,106 @@ onMounted(() => {
 
 .act {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 5px 10px; border-radius: var(--r-s); cursor: pointer;
+  font-size: var(--fs-body); padding: 5px 10px; border-radius: var(--r-s); cursor: pointer;
   letter-spacing: .04em; white-space: nowrap;
-  /* touch-target floor (review Important): ≥32px even at the 10px type scale */
-  min-height: 32px;
+  min-height: 34px;
 }
-.act:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
+.act:hover { background: var(--bg3); border-color: var(--cyan); color: var(--tx-hi); }
 .act:disabled { opacity: .55; cursor: default; }
 .act-ai { color: var(--violet); }
 .act-ai:hover { border-color: var(--violet); background: var(--violet-bg); }
 
 .vrow-badge, .frow-badge {
-  font-size: 11px; font-weight: 700;
+  font-size: var(--fs-body); font-weight: 700;
   border: 1px solid var(--line-2); border-radius: 999px;
   padding: 1px 7px; background: var(--bg2);
 }
 /* badge sits as its own grid column AFTER the actions — never absolute,
    or it lands on top of 问 AI when a row has unacked alerts */
 .vrow-badge { text-align: center; }
-.vrow-headline { margin-top: 8px; font-size: 11.5px; color: var(--tx-dim); }
+.vrow-headline { margin-top: 8px; font-size: var(--fs-body); color: var(--tx); }
 
 /* ── fault rows (compact) ── */
 .frow {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 14px; cursor: pointer;
+  display: grid;
+  grid-template-columns: auto minmax(100px, 1fr) minmax(100px, 2fr) auto auto;
+  align-items: center; gap: 10px;
+  padding: 10px 14px;
 }
 .frow:hover { background: var(--bg2); }
-.frow-name { font-size: 12.5px; font-weight: 600; color: var(--tx-hi); }
-.frow-id { font-size: 10px; color: var(--tx-dim); letter-spacing: .06em; }
-.frow-reason { flex: 1; font-size: 11.5px; color: var(--tx-dim);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow-ident { display: flex; align-items: baseline; gap: 10px; min-width: 0;
+  padding: 4px; margin: -4px; border: 0; border-radius: var(--r-s);
+  background: none; text-align: left; cursor: pointer; }
+.frow-ident:hover .frow-name { color: var(--cyan); }
+.frow-name { font-size: var(--fs-emphasis); font-weight: 600; color: var(--tx-hi);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow-id { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .06em;
+  overflow: hidden; text-overflow: ellipsis; }
+.frow-reason { min-width: 0; font-size: var(--fs-body); color: var(--tx);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── ledger rows ── */
 .lrow {
   display: grid;
-  grid-template-columns: 72px minmax(110px, 170px) 1fr auto auto auto;
+  grid-template-columns: minmax(72px, 100px) minmax(110px, 170px) minmax(120px, 1fr) auto auto auto;
   gap: 12px;
   align-items: center;
+  min-height: 48px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--line);
   cursor: pointer;
 }
 .lrow:last-child { border-bottom: 0; }
 .lrow:hover, .lrow:focus-visible { background: var(--bg2); }
-.lrow-id { font-size: 11px; color: var(--tx-dim); letter-spacing: .06em; }
-.lrow-name { font-size: 12.5px; color: var(--tx-hi); font-weight: 500;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lrow-note { font-size: 11.5px; color: var(--tx-dim); }
+.lrow-id { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .06em;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow-name { font-size: var(--fs-emphasis); color: var(--tx-hi); font-weight: 500;
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow-note { min-width: 0; font-size: var(--fs-body); color: var(--tx);
+  overflow-wrap: normal; word-break: normal; }
 .lrow-vals { display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; min-width: 0; }
-.lrow-val { font-size: 12px; color: var(--tx-hi); white-space: nowrap; }
-.lrow-key { color: var(--tx-dim); font-size: 10px; }
-.lrow-unit { color: var(--tx-dim); font-size: 10px; margin-left: 2px; }
+.lrow-val { font-size: var(--fs-body); color: var(--tx-hi); white-space: nowrap; }
+.lrow-key { color: var(--tx-dim); font-size: var(--fs-meta); }
+.lrow-unit { color: var(--tx-dim); font-size: var(--fs-meta); margin-left: 2px; }
 .lrow-more {
-  font-size: 10px; color: var(--tx-dim); font-weight: 700;
+  font-size: var(--fs-meta); color: var(--tx-dim); font-weight: 700;
   border: 1px solid var(--line-2); border-radius: 999px;
   padding: 1px 7px; white-space: nowrap; cursor: help; background: var(--bg2);
 }
 .lrow-cov, .lrow-dot { display: inline-flex; }
-.lrow-alert { font-size: 11px; font-weight: 700; color: var(--crit);
+.lrow-alert { font-size: var(--fs-body); font-weight: 700; color: var(--crit);
   border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 7px;
   background: var(--bg2); }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
 @media (max-width: 899.98px) {
-  .vrow-main { grid-template-columns: auto 1fr; }
+  .vrow-main { grid-template-columns: auto minmax(0, 1fr); }
   .vrow-spark { grid-column: 1 / -1; }
   .vrow-trust { flex-direction: row; align-items: center; gap: 8px; }
-  .vrow-actions { grid-column: 1 / -1; }
-  .lrow { grid-template-columns: 64px 1fr auto auto; }
-  .lrow-vals { grid-column: 1 / -1; }
+  .vrow-actions { grid-column: 1 / -1; flex-wrap: wrap; }
+  .frow { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .frow-ident { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .frow-id { display: none; }
+  .frow-reason { grid-column: 2 / -1; white-space: normal; }
+  .lrow { grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'identity state' 'name state' 'values values';
+    gap: 6px 12px; }
+  .lrow-has-alerts { grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'identity coverage state' 'name coverage alerts' 'values values values'; }
+  .lrow-id { grid-area: identity; }
+  .lrow-name { grid-area: name; }
+  .lrow-note { grid-area: values; }
+  .lrow-vals { grid-area: values; gap: 8px 14px; }
+  .lrow-cov { grid-area: coverage; }
+  .lrow-dot { grid-area: state; justify-self: end; }
+  .lrow-alert { grid-area: alerts; justify-self: end; }
 }
+
+@media (max-width: 699.98px) {
+  .lrow-cov :deep(.cb-track) { display: none; }
+  .lrow-cov :deep(.cb) { gap: 4px; }
+  .vrow-actions .act { flex: 1; min-height: 40px; }
+}
+
 </style>

@@ -221,8 +221,9 @@ function onKey(e: KeyboardEvent, id: string) {
 .seg-label {
   position: absolute;
   left: 6px;
-  top: 3px;
-  font-size: 8.5px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--fs-meta);
   font-weight: 600;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -235,14 +236,14 @@ function onKey(e: KeyboardEvent, id: string) {
 }
 
 /* dark-bg states (unknown family) can't carry a --bg0 label */
-.seg-dim .seg-label { color: var(--tx-dim); }
+.seg-dim .seg-label { color: var(--tx); }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
 @media (max-width: 899.98px) {
-  .spec-wrap { height: 44px; }
-  .seg { min-width: 0; flex-grow: 1; }
-  .seg-label { position: static; display: block; max-width: 100%; padding: 0 2px;
+  .spec-wrap { min-height: 44px; }
+  .seg { min-width: 72px; min-height: 44px; flex-grow: 1; }
+  .seg-label { position: static; display: block; max-width: 100%; padding: 0 6px;
     overflow: hidden; text-align: center; text-overflow: ellipsis; }
 }
 </style>
@@ -259,10 +260,10 @@ function onKey(e: KeyboardEvent, id: string) {
   background: var(--bg2);
   border: 1px solid var(--line-2);
   border-radius: var(--r-s);
-  font-size: 11px;
+  font-size: var(--fs-body);
   color: var(--tx);
   max-width: 260px;
 }
 .spec-tip-name { color: var(--tx-hi); font-weight: 600; }
-.spec-tip-line { font-size: 10.5px; color: var(--tx-dim); font-family: var(--font-mono); }
+.spec-tip-line { font-size: var(--fs-meta); color: var(--tx); font-family: var(--font-mono); }
 </style>

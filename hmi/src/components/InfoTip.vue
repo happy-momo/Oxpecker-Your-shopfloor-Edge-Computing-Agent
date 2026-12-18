@@ -50,6 +50,10 @@ const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
 
 <style scoped>
 .it {
+  position: relative;
+  /* lift the whole button (incl. its hit overlay) above later flex siblings —
+     without this, neighbours paint over the bottom/right half of the overlay */
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -63,8 +67,11 @@ const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
   cursor: help;
   vertical-align: middle;
 }
+/* the 16px circle keeps dense rows tight, but the HIT area extends to 24px
+   (WCAG 2.5.8 minimum) via a transparent overlay — visual rhythm unchanged */
+.it::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 .it:hover { color: var(--cyan); border-color: var(--cyan-dim); }
-.it:focus-visible { outline: 1px solid var(--cyan-dim); }
+.it:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .it-bare { border-color: transparent; }
 </style>
 
@@ -81,7 +88,7 @@ const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
   background: var(--bg2);
   border: 1px solid var(--line-2);
   border-radius: var(--r-s);
-  font-size: 11px;
+  font-size: var(--fs-body);
   line-height: 1.6;
   color: var(--tx);
 }

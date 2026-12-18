@@ -776,13 +776,13 @@ watch(() => props.assetId, (v, o) => {
 .tl-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
 /* ── mode switcher (only when many metrics) ─────────────────────────────── */
-.tl-mode { display: flex; align-items: center; gap: 8px; font-size: 10.5px;
+.tl-mode { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta);
   color: var(--tx-dim); padding: 0 2px; }
 .tl-mode-count { letter-spacing: .06em; }
 .tl-spacer { flex: 1; }
 .tl-mode-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 26px; letter-spacing: .04em; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; letter-spacing: .04em; }
 .tl-mode-btn:hover { color: var(--tx-hi); border-color: var(--cyan-dim); }
 .tl-mode-btn.is-on { border-color: var(--cyan-dim); color: var(--cyan); }
 .tl-mode-btn:disabled { opacity: .45; cursor: default; }
@@ -790,26 +790,26 @@ watch(() => props.assetId, (v, o) => {
 /* ── overview rows: one compact line per metric ────────────────────────── */
 .tl-overview { display: flex; flex-direction: column; border: 1px solid var(--line);
   border-radius: var(--r-m); background: var(--bg1); overflow: hidden; }
-.tl-row { display: grid; grid-template-columns: 10px 150px 1fr 110px 44px;
-  align-items: center; gap: 10px; padding: 6px 12px; text-align: left;
+.tl-row { display: grid; grid-template-columns: 10px minmax(96px, 150px) minmax(40px, 1fr) minmax(96px, auto) 48px;
+  align-items: center; gap: 10px; padding: 7px 12px; text-align: left;
   background: none; border: none; border-bottom: 1px solid var(--line);
-  color: var(--tx); font: inherit; cursor: pointer; min-height: 42px; }
+  color: var(--tx); font: inherit; cursor: pointer; min-height: 46px; }
 /* last row hands its divider to the pager's border-top (or the container's
  * own bottom border when there is no pager) — otherwise both paint = 2px */
 .tl-row:last-of-type { border-bottom: none; }
 .tl-row:hover { background: var(--bg2); }
-.tl-row:focus-visible { outline: 1px solid var(--cyan-dim); }
+.tl-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .tl-row-warn { background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .tl-row-crit { background: color-mix(in srgb, var(--crit) 9%, transparent); }
 .tl-row-warn:hover, .tl-row-crit:hover { filter: brightness(1.25); }
 .tl-dot { width: 8px; height: 8px; border-radius: 50%; justify-self: center; }
-.tl-key { font-size: 11.5px; color: var(--tx-hi); overflow: hidden;
+.tl-key { font-size: var(--fs-body); color: var(--tx-hi); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
 .tl-spark { min-width: 0; }
-.tl-val { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+.tl-val { font-size: var(--fs-emphasis); font-weight: 600; font-variant-numeric: tabular-nums;
   text-align: right; white-space: nowrap; }
-.tl-unit { font-size: 9.5px; color: var(--tx-dim); margin-left: 2px; }
-.tl-level { font-size: 9.5px; letter-spacing: .08em; text-align: right; }
+.tl-unit { font-size: var(--fs-meta); color: var(--tx-dim); margin-left: 2px; }
+.tl-level { font-size: var(--fs-meta); letter-spacing: .08em; text-align: right; }
 
 /* in-place expansion: the drill-down chart renders directly under the row
  * that opened it (no pinned block at the top) — the eye stays where it
@@ -821,7 +821,7 @@ watch(() => props.assetId, (v, o) => {
 
 .tl-sep { height: 1px; background: var(--line-2); margin: 0 12px; }
 .tl-pager { display: flex; align-items: center; gap: 10px; padding: 7px 12px;
-  font-size: 10.5px; color: var(--tx-dim); border-top: 1px solid var(--line);
+  font-size: var(--fs-meta); color: var(--tx-dim); border-top: 1px solid var(--line);
   flex-wrap: wrap; }
 .tl-pager-count { letter-spacing: .04em; }
 .tl-pager .tl-mode-btn:disabled { opacity: .45; cursor: default; }
@@ -829,14 +829,14 @@ watch(() => props.assetId, (v, o) => {
 /* chart panel head: current value readout */
 .mc-now { display: inline-flex; align-items: baseline; gap: 8px; }
 .mc-now-val { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.mc-now-unit { font-size: 10px; color: var(--tx-dim); margin-left: 2px; }
-.mc-now-level { font-size: 10px; letter-spacing: .08em; }
+.mc-now-unit { font-size: var(--fs-meta); color: var(--tx-dim); margin-left: 2px; }
+.mc-now-level { font-size: var(--fs-meta); letter-spacing: .08em; }
 .mc-wrap { padding: 4px 8px 6px; }
 .mc-skeleton { height: 230px; }
 
 /* AI interpretation card — violet ONLY here (spec: 紫 = AI 解读专属色) */
 .ai { padding: 2px 2px 4px; border-left: 2px solid var(--violet); margin: 12px 14px; }
-.ai-text { margin: 0; font-size: 12.5px; color: var(--tx-hi); line-height: 1.65; }
+.ai-text { margin: 0; font-size: var(--fs-emphasis); color: var(--tx-hi); line-height: 1.65; }
 /* stale read: the whole card dims + loses the violet rail so “this is not the
    current picture” is legible at a glance, mirroring dataAge's fact-stale cue */
 .ai-stale { opacity: .6; border-left-color: var(--line-2); }
@@ -846,8 +846,8 @@ watch(() => props.assetId, (v, o) => {
    line rides in title, the deep detail stays in the 报告 tab */
 .ai-lines { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .ai-line { display: flex; align-items: baseline; gap: 8px; min-width: 0;
-  font-size: 11.5px; line-height: 1.45; }
-.ai-line-tag { flex-shrink: 0; font-size: 9.5px; letter-spacing: .1em;
+  font-size: var(--fs-body); line-height: 1.45; }
+.ai-line-tag { flex-shrink: 0; font-size: var(--fs-meta); letter-spacing: .1em;
   border: 1px solid currentColor; border-radius: 2px; padding: 0 4px;
   color: var(--tx-dim); }
 .ai-line-anomaly .ai-line-tag { color: var(--warn); }
@@ -861,13 +861,13 @@ watch(() => props.assetId, (v, o) => {
 .ai-act { display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--violet-bg); background: transparent;
   color: var(--violet); font-size: 11px; padding: 4px 12px; border-radius: var(--r-s);
-  cursor: pointer; min-height: 28px; letter-spacing: .04em; }
+  cursor: pointer; min-height: 34px; letter-spacing: .04em; }
 .ai-act:hover { background: var(--violet-bg);
   border-color: var(--violet); color: var(--tx-hi); }
 .ai-act-ico { font-size: 12px; line-height: 1; }
 
 .ai-prov { margin-top: 10px; display: flex; align-items: center; gap: 8px;
-  font-size: 10px; color: var(--tx-dim); }
+  font-size: var(--fs-meta); color: var(--tx-dim); }
 .ai-marker { color: var(--violet); font-weight: 700; letter-spacing: .14em;
   border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
 
@@ -878,11 +878,11 @@ watch(() => props.assetId, (v, o) => {
   width: 2px; background: var(--al-c, var(--unknown)); }
 .al-head { display: flex; align-items: center; gap: 10px; }
 .al-tag { font-size: 11px; font-weight: 700; letter-spacing: .1em; flex-shrink: 0; }
-.al-ts { flex: 1; font-size: 10px; color: var(--tx-dim);
+.al-ts { flex: 1; font-size: var(--fs-meta); color: var(--tx-dim);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; white-space: nowrap; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; white-space: nowrap; }
 .al-ack:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-ack:disabled { opacity: .55; cursor: default; }
 .al-body { margin-top: 5px; font-size: 12px; color: var(--tx); line-height: 1.5; }
@@ -890,7 +890,7 @@ watch(() => props.assetId, (v, o) => {
 /* trigger metrics strip — the on-screen facts behind a warn/crit subject;
    color = the metric's own level. One compact row above the alert list. */
 .al-triggers { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 14px;
-  border-bottom: 1px solid var(--line); font-size: 10.5px; }
+  border-bottom: 1px solid var(--line); font-size: var(--fs-meta); }
 .al-trigger { letter-spacing: .04em; white-space: nowrap; cursor: default; }
 
 /* fold / ack-all footer — visible only when >3 rows (ALERT_FOLD_AT).
@@ -898,15 +898,25 @@ watch(() => props.assetId, (v, o) => {
    seam (:last-of-type misses it — the fold div is the last sibling), so a
    self-drawn top line would double it. */
 .al-fold { display: flex; align-items: center; gap: 10px; padding: 7px 14px;
-  font-size: 10.5px; color: var(--tx-dim); }
+  font-size: var(--fs-meta); color: var(--tx-dim); }
 .al-fold-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 26px; white-space: nowrap; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; white-space: nowrap; }
 .al-fold-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-fold-btn:disabled { opacity: .55; cursor: default; }
 
 /* breakpoint: detail-tab side-rail collapse (1099.98px — asset tabs only) */
 @media (max-width: 1099.98px) {
   .tl { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 699.98px) {
+  .tl-row { grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; }
+  .tl-spark { grid-column: 2; grid-row: 2; min-height: 20px; }
+  .tl-val { grid-column: 3; grid-row: 1; }
+  .tl-level { grid-column: 3; grid-row: 2; }
+  .tl-mode-btn, .al-fold-btn { min-height: 40px; }
+  .ai-act { min-height: 40px; }
+  .ai-prov { flex-wrap: wrap; }
 }
 </style>

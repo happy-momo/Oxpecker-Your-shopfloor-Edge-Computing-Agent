@@ -16,9 +16,9 @@ defineProps<{ label: string; hint?: string }>()
 <style scoped>
 .es { display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 6px; padding: 30px 16px; text-align: center; }
-.es-label { font-size: 10px; letter-spacing: 3px; text-transform: uppercase;
-  color: var(--tx-dim); font-weight: 600; }
-.es-hint { font-size: 12px; color: var(--tx-dim); }
+.es-label { font-size: var(--fs-body); letter-spacing: 1.5px;
+  color: var(--tx); font-weight: 600; }
+.es-hint { max-width: 65ch; font-size: var(--fs-body); color: var(--tx-dim); }
 .es :slotted(button) { margin-top: 6px; border: 1px solid var(--line-2); background: var(--bg2);
   color: var(--tx); font-size: 12px; padding: 6px 18px; border-radius: var(--r-s);
   cursor: pointer; min-height: 30px; }

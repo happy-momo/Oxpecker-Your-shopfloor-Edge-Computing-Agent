@@ -241,6 +241,8 @@ watch(() => props.assetId, (v, o) => {
   expanded.value = new Set()
   load()
 })
+// mid-session re-PIN: retry a read that failed on the expired token
+watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 </script>
 
 <template>
@@ -309,6 +311,7 @@ watch(() => props.assetId, (v, o) => {
               :aria-expanded="expanded.has(rowKey(row.original))"
               @click="toggleRow(row.original)"
               @keydown.enter.prevent="toggleRow(row.original)"
+              @keydown.space.prevent="toggleRow(row.original)"
             >
               <td
                 v-for="cell in row.getVisibleCells()"
@@ -428,17 +431,17 @@ watch(() => props.assetId, (v, o) => {
 .th-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .th-table th {
   text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line-2);
-  color: var(--tx-dim); font-size: 10px; font-weight: 600; letter-spacing: .08em;
+  color: var(--tx-dim); font-size: var(--fs-meta); font-weight: 600; letter-spacing: .08em;
   white-space: nowrap;
 }
 .th-h { display: inline-flex; align-items: center; gap: 4px; }
 .th-table th.th-time { font-family: var(--font-mono); }
 .th-row { border-bottom: 1px solid var(--line); cursor: pointer; }
 .th-row:hover { background: var(--bg2); }
-.th-row:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: -2px; }
+.th-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .th-row td { padding: 7px 12px; color: var(--tx); white-space: nowrap; }
 .th-num { text-align: right; }
-.th-lv { font-weight: 600; letter-spacing: .05em; font-size: 11.5px; }
+.th-lv { font-weight: 600; letter-spacing: .05em; font-size: var(--fs-body); }
 .th-exp-col { width: 34px; }
 .th-exp-cell { text-align: center; }
 .th-chev { display: inline-flex; color: var(--tx-dim); vertical-align: middle; }
@@ -448,28 +451,28 @@ watch(() => props.assetId, (v, o) => {
 .th-detail-row td { padding: 10px 14px 14px; background: var(--bg2);
   border-bottom: 1px solid var(--line); }
 .th-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.th-headline { margin: 0; font-size: 11px; color: var(--tx-dim); }
+.th-headline { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); }
 .th-bands { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 12px 22px; }
 .th-meta { margin: 0; display: flex; gap: 16px; flex-wrap: wrap;
-  font-size: 10px; color: var(--tx-dim); }
+  font-size: var(--fs-meta); color: var(--tx-dim); }
 
-/* footer: count left, pager right; touch floor 32px */
+/* footer: count left, pager right; touch floor 34px */
 .th-foot { display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 8px 12px; border-top: 1px solid var(--line-2); flex-wrap: wrap; }
-.th-count { font-size: 10.5px; color: var(--tx-dim); }
+.th-count { font-size: var(--fs-meta); color: var(--tx-dim); }
 .th-pager { display: flex; align-items: center; gap: 10px; }
 .th-page {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11.5px; padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; min-width: 64px;
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; min-width: 64px;
 }
 .th-page:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .th-page:disabled { opacity: .45; cursor: default; }
-.th-pageinfo { font-size: 11px; color: var(--tx-dim); }
+.th-pageinfo { font-size: var(--fs-meta); color: var(--tx-dim); }
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */
 @media (max-width: 699.98px) {
-  .th-table th, .th-row td { padding: 6px 8px; font-size: 11px; }
+  .th-table th, .th-row td { padding: 7px 8px; font-size: var(--fs-body); }
 }
 </style>

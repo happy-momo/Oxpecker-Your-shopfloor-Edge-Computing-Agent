@@ -147,10 +147,10 @@ function togglePin(): void {
 .qd-titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .qd-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--tx-hi);
   font-family: var(--font-mono); letter-spacing: 0.5px; }
-.qd-desc { font-size: 11px; color: var(--tx-dim); }
+.qd-desc { font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 
 .qd-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.qd-pin, .qd-x { width: 30px; height: 30px; display: inline-flex;
+.qd-pin, .qd-x { width: 34px; height: 34px; display: inline-flex;
   align-items: center; justify-content: center; border: 1px solid var(--line);
   border-radius: var(--r-s); background: transparent; color: var(--tx-dim);
   cursor: pointer; padding: 0; }

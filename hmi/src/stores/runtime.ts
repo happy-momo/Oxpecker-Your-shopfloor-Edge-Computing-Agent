@@ -143,6 +143,9 @@ interface RT {
   _closers: Array<() => void>
   _streamStatus: Record<string, SSEStatus>
   loadError: string
+  /** bumped after a successful mid-session re-PIN — views that kept a load
+   * error from the expired token watch this to retry their own reads */
+  authEpoch: number
   /** reactive wall clock (seconds) — bumped every second so relative ages
    * ("42 秒前") advance without waiting for an SSE event */
   nowSec: number
@@ -168,6 +171,7 @@ export const useRuntime = defineStore('runtime', {
     _closers: [],
     _streamStatus: {},
     loadError: '',
+    authEpoch: 0,
     nowSec: Math.floor(Date.now() / 1000),
     _clockTimer: 0,
     _resyncDirty: false,
@@ -247,6 +251,7 @@ export const useRuntime = defineStore('runtime', {
             }
             setToken(r?.token || '')
             this.pinRequired = false
+            this.authEpoch++   // views retry reads that failed on the old token
             try {
               await this.loadVersion()
               await this.loadOverview()

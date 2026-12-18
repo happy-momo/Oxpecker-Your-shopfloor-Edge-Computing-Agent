@@ -169,6 +169,9 @@ onMounted(() => {
   load()
 })
 watch(assetId, () => { load() })
+// a mid-session re-PIN restores the token — retry a read that failed on the
+// expired one instead of stranding the auditor on "未授权" with a manual retry
+watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 // The shell's loadOverview can resolve AFTER this view mounts (direct /audit
 // navigation after PIN): without this watch assetId stayed '' forever and both
 // refresh and CSV export stayed disabled with no selector to recover.
@@ -245,31 +248,29 @@ const gapDays = computed<string[]>(() => {
     <!-- ─── selector + kind chips + actions ──────────────────────────────── -->
     <div class="au-top">
       <div class="au-chips">
-        <span
+        <button
           v-for="k in KINDS"
           :key="k.value"
+          type="button"
           class="au-chip"
           :class="{ 'au-chip-on': fKind === k.value, 'au-chip-zero': !kindCounts[k.value] }"
-          role="button"
-          tabindex="0"
           :aria-pressed="fKind === k.value"
           @click="fKind = fKind === k.value ? '' : k.value"
-          @keydown.enter.prevent="fKind = fKind === k.value ? '' : k.value"
         >
           <span class="au-chip-label">{{ $t(k.labelKey) }}</span>
           <span class="au-chip-n mono">{{ kindCounts[k.value] || 0 }}</span>
-        </span>
-        <span
+        </button>
+        <button
           v-if="kindCounts._other"
+          type="button"
           class="au-chip"
           :class="{ 'au-chip-on': fKind === '_other' }"
-          role="button"
-          tabindex="0"
+          :aria-pressed="fKind === '_other'"
           @click="fKind = fKind === '_other' ? '' : '_other'"
         >
           <span class="au-chip-label">{{ $t('audit.other') }}</span>
           <span class="au-chip-n mono">{{ kindCounts._other }}</span>
-        </span>
+        </button>
       </div>
 
       <div class="au-actions">
@@ -315,7 +316,8 @@ const gapDays = computed<string[]>(() => {
       />
 
       <template v-else>
-        <table class="au-table">
+        <div class="au-table-wrap" role="region" :aria-label="$t('audit.title')" tabindex="0">
+          <table class="au-table">
           <thead>
             <tr>
               <th class="au-mono">{{ $t('audit.time') }}</th>
@@ -347,6 +349,7 @@ const gapDays = computed<string[]>(() => {
             </template>
           </tbody>
         </table>
+        </div>
 
         <!-- gap days render as their own rows (spec §5.5 缺口日行) -->
         <div v-if="gapDays.length" class="au-gaps">
@@ -383,51 +386,53 @@ const gapDays = computed<string[]>(() => {
 .au-chip:hover { border-color: var(--line-2); }
 .au-chip-on { border-color: var(--cyan-dim); background: var(--bg2); }
 .au-chip-zero { opacity: .5; }
-.au-chip-label { font-size: 11px; color: var(--tx-dim); }
+.au-chip-label { font-size: var(--fs-body); color: var(--tx-dim); }
 .au-chip-n { font-size: 12px; color: var(--tx-hi); font-variant-numeric: tabular-nums; }
 
 .au-actions { display: flex; align-items: center; gap: 8px; }
 .au-rate { font-size: 11px; color: var(--cyan); font-variant-numeric: tabular-nums; }
 .au-btn { display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11.5px; padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; white-space: nowrap; }
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; white-space: nowrap; }
 .au-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .au-btn:disabled { opacity: .45; cursor: default; }
 .au-spin { animation: au-rot 1s linear infinite; }
 @keyframes au-rot { to { transform: rotate(360deg); } }
 
 /* table */
-.au-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-.au-table th { text-align: left; padding: 7px 10px;
-  border-bottom: 1px solid var(--line-2); color: var(--tx-dim); font-size: 10px;
+.au-table-wrap { max-width: 100%; overflow-x: auto; }
+.au-table-wrap:focus-visible { outline-offset: -2px; }
+.au-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: var(--fs-body); }
+.au-table th { text-align: left; padding: 8px 10px;
+  border-bottom: 1px solid var(--line-2); color: var(--tx-dim); font-size: var(--fs-meta);
   font-weight: 600; letter-spacing: .08em; white-space: nowrap; }
 .au-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .au-num { text-align: right; }
 .au-row { border-bottom: 1px solid var(--line); }
 .au-row:hover { background: var(--bg2); }
 .au-row td { padding: 6px 10px; color: var(--tx); vertical-align: top; }
-.au-kind { font-size: 11px; color: var(--tx-hi); }
-.au-outcome { font-size: 11px; letter-spacing: .04em; }
-.au-dim { color: var(--tx-dim); font-size: 11px; }
+.au-kind { font-size: var(--fs-body); color: var(--tx-hi); }
+.au-outcome { font-size: var(--fs-body); letter-spacing: .04em; }
+.au-dim { color: var(--tx-dim); font-size: var(--fs-body); }
 .au-reason { max-width: 280px; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; font-size: 11px; color: var(--tx-dim); }
+  white-space: nowrap; font-size: var(--fs-body); color: var(--tx-dim); }
 
 /* gap days */
 .au-gaps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 10px 12px; border-top: 1px solid var(--line); }
-.au-gap-title { font-size: 11px; color: var(--warn); }
-.au-gap { font-size: 10.5px; color: var(--tx-dim); border: 1px solid var(--line-2);
+.au-gap-title { font-size: var(--fs-body); color: var(--warn); }
+.au-gap { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
   border-radius: 2px; padding: 1px 6px; }
 
 .au-foot { display: flex; align-items: center; justify-content: space-between;
   gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line-2); }
-.au-count { font-size: 10.5px; color: var(--tx-dim); }
+.au-count { font-size: var(--fs-meta); color: var(--tx-dim); }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
 @media (max-width: 899.98px) {
-  .au-table th, .au-row td { padding: 5px 7px; font-size: 10.5px; }
-  .au-reason { max-width: 140px; }
+  .au-table th, .au-row td { padding: 7px 8px; }
+  .au-reason { max-width: 180px; }
 }
 </style>

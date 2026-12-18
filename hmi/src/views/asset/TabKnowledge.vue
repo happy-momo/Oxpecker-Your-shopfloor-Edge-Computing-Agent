@@ -15,6 +15,7 @@ import { RefreshCw } from '@lucide/vue'
 import { fetchKnowledge, triggerLearn } from '../../api'
 import { apiMsg } from '../../i18n/apiMsg'
 import { toast } from '../../stores/toast'
+import { useRuntime } from '../../stores/runtime'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import MarkdownView from '../../components/MarkdownView.vue'
@@ -23,6 +24,7 @@ import TaskProgress from '../../components/TaskProgress.vue'
 const props = defineProps<{ assetId: string }>()
 
 const { t } = useI18n()
+const rt = useRuntime()
 
 // ------------------------------------------------------------------ shapes --
 // Ledger records come from ONE producer spelling (v2, memory_service.py):
@@ -154,6 +156,8 @@ watch(() => props.assetId, (v, o) => {
   loadError.value = ''
   load()
 })
+// mid-session re-PIN: retry a read that failed on the expired token
+watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 </script>
 
 <template>
@@ -311,9 +315,9 @@ watch(() => props.assetId, (v, o) => {
 
 .tk-ch-list { display: flex; overflow-x: auto; gap: 2px; padding: 6px 8px; }
 .tk-ch {
-  border: 0; background: none; color: var(--tx-dim); font-size: 11.5px;
+  border: 0; background: none; color: var(--tx-dim); font-size: var(--fs-body);
   padding: 6px 12px; border-radius: var(--r-s); cursor: pointer; white-space: nowrap;
-  min-height: 32px; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  min-height: 34px; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
 }
 .tk-ch:hover { background: var(--bg2); color: var(--tx); }
 .tk-ch-on { background: var(--bg2); color: var(--cyan); }
@@ -324,7 +328,7 @@ watch(() => props.assetId, (v, o) => {
   border-color: color-mix(in srgb, var(--violet) 35%, var(--line)); }
 .tk-mem-panel :deep(.op-head) { border-bottom-color: color-mix(in srgb, var(--violet) 25%, var(--line)); }
 .tk-ai-marker { color: var(--violet); font-weight: 700; letter-spacing: .14em;
-  font-size: 10px; border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
+  font-size: var(--fs-meta); border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
 .tk-mem { padding: 12px 16px 16px; max-height: 58vh; overflow-y: auto; }
 .tk-skeleton { height: 320px; background: var(--bg2);
   background-image: linear-gradient(var(--bg3) 12%, transparent 12%);
@@ -337,25 +341,24 @@ watch(() => props.assetId, (v, o) => {
 .tk-learn-row { display: flex; justify-content: center; padding-bottom: 16px; }
 .tk-retry-row { display: flex; justify-content: center; padding-bottom: 16px; }
 .tk-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11.5px; padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; }
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; }
 .tk-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 
 /* ── ledger rows ── */
-.tk-conflict { padding: 10px 14px; border-bottom: 1px solid var(--line); position: relative; }
+.tk-conflict { padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .tk-conflict:last-child { border-bottom: 0; }
-.tk-conflict::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px;
-  width: 2px; background: var(--warn); }
+.tk-conflict { background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .tk-conflict-head { display: flex; align-items: center; gap: 8px; }
-.tk-conflict-when { margin-left: auto; font-size: 10px; color: var(--tx-dim); }
+.tk-conflict-when { margin-left: auto; font-size: var(--fs-meta); color: var(--tx-dim); }
 .tk-conflict-text, .tk-conflict-old, .tk-conflict-new {
-  margin: 5px 0 0; font-size: 11.5px; line-height: 1.55; color: var(--tx); }
+  margin: 5px 0 0; font-size: var(--fs-body); line-height: 1.55; color: var(--tx); }
 .tk-conflict-old { color: var(--tx-dim); }
 .tk-conflict-new { color: var(--tx-hi); }
 
 /* status tags — semantic tones only (ok/warn/crit), no violet in the ledger */
 .tk-tag {
-  display: inline-flex; align-items: center; font-size: 9.5px; font-weight: 700;
+  display: inline-flex; align-items: center; font-size: var(--fs-meta); font-weight: 700;
   letter-spacing: .08em; border-radius: 2px; padding: 1px 6px;
   border: 1px solid var(--line-2); color: var(--tx-dim); flex-shrink: 0;
 }
@@ -368,16 +371,16 @@ watch(() => props.assetId, (v, o) => {
 .tk-claim { padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .tk-claim:last-child { border-bottom: 0; }
 .tk-claim-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.tk-claim-title { font-size: 11px; color: var(--tx-hi); letter-spacing: .03em;
+.tk-claim-title { font-size: var(--fs-body); color: var(--tx-hi); letter-spacing: .03em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tk-claim-text { margin: 5px 0 0; font-size: 11.5px; color: var(--tx); line-height: 1.55; }
-.tk-claim-when { margin: 3px 0 0; font-size: 9.5px; color: var(--tx-dim); }
+.tk-claim-text { margin: 5px 0 0; font-size: var(--fs-body); color: var(--tx); line-height: 1.55; }
+.tk-claim-when { margin: 3px 0 0; font-size: var(--fs-meta); color: var(--tx-dim); }
 
 /* gate */
 .tk-gate { margin: 0; padding: 10px 14px 0; font-size: 12px; color: var(--cyan);
   letter-spacing: .04em; }
 .tk-gate-dim { color: var(--tx-dim); }
-.tk-gate-note { margin: 4px 14px 10px; font-size: 10.5px; color: var(--tx-dim); line-height: 1.5; }
+.tk-gate-note { margin: 4px 14px 10px; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 
 /* breakpoint: detail-tab side-rail collapse (1099.98px — asset tabs only) */
 @media (max-width: 1099.98px) {

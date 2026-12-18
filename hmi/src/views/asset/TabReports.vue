@@ -15,6 +15,7 @@ import { Download, FileText, RefreshCw } from '@lucide/vue'
 import { downloadReport, fetchReport, fetchReports, triggerReport } from '../../api'
 import { apiMsg } from '../../i18n/apiMsg'
 import { toast } from '../../stores/toast'
+import { useRuntime } from '../../stores/runtime'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import ScopeBadge from '../../components/ScopeBadge.vue'
@@ -24,6 +25,7 @@ import TaskProgress from '../../components/TaskProgress.vue'
 const props = defineProps<{ assetId: string }>()
 
 const { t } = useI18n()
+const rt = useRuntime()
 
 // --------------------------------------------------------------- data state --
 interface ReportListRow {
@@ -136,6 +138,8 @@ watch(() => props.assetId, (v, o) => {
   selectedDate.value = ''
   loadList()
 })
+// mid-session re-PIN: retry a read that failed on the expired token
+watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
 </script>
 
 <template>
@@ -280,10 +284,10 @@ watch(() => props.assetId, (v, o) => {
 @keyframes tr-rot { to { transform: rotate(360deg); } }
 
 .tr-list-err { padding: 14px 12px; display: flex; flex-direction: column; gap: 10px; }
-.tr-err-msg { margin: 0; font-size: 11.5px; color: var(--tx-dim); line-height: 1.5; }
+.tr-err-msg { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 .tr-retry { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11.5px; padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; }
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; }
 .tr-retry:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 
 .tr-items { display: flex; flex-direction: column; max-height: 62vh; overflow-y: auto; }
@@ -301,25 +305,24 @@ watch(() => props.assetId, (v, o) => {
 .tr-item-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tr-date { font-size: 12px; color: var(--tx-hi); font-variant-numeric: tabular-nums; }
 .tr-item-on .tr-date { color: var(--cyan); }
-.tr-prov { font-size: 10px; color: var(--tx-dim);
+.tr-prov { font-size: var(--fs-meta); color: var(--tx-dim);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── right view ── */
 .tr-view { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .tr-actions { display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap; }
-.tr-dl { display: flex; gap: 8px; }
+.tr-dl { display: flex; gap: 8px; flex-wrap: wrap; }
 .tr-btn {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: 12px; padding: 7px 14px; border-radius: var(--r-s); cursor: pointer;
-  letter-spacing: .04em; min-height: 32px; white-space: nowrap;
-}
+  letter-spacing: .04em; min-height: 34px; white-space: nowrap; }
 .tr-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .tr-btn:disabled { opacity: .55; cursor: default; }
 
 .tr-ai-marker { color: var(--violet); font-weight: 700; letter-spacing: .14em;
-  font-size: 10px; border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
+  font-size: var(--fs-meta); border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
 
 /* AI content frame — violet ONLY here (spec: 紫 = AI 解读专属色) */
 .tr-view :deep(.panel-frame) { border-color: color-mix(in srgb, var(--violet) 35%, var(--line)); }

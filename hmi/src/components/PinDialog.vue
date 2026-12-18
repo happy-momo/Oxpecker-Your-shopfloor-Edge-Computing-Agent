@@ -46,13 +46,13 @@ function submit(): void {
   <AlertDialogRoot :open="open" @update:open="(v: boolean) => { if (!v) emit('cancel') }">
     <AlertDialogPortal>
       <AlertDialogOverlay class="pin-ov" />
-      <AlertDialogContent class="pin-dialog" :aria-describedby="undefined">
+      <AlertDialogContent class="pin-dialog">
         <AlertDialogTitle class="pin-title">{{ $t('pin.title') }}</AlertDialogTitle>
         <AlertDialogDescription class="pin-desc">
           {{ $t('pin.body') }}
         </AlertDialogDescription>
         <label class="pin-label">
-          <span class="eyebrow">PIN</span>
+          <span class="pin-field-label">PIN</span>
           <input
             v-model="pin"
             class="pin-input mono"
@@ -86,16 +86,17 @@ function submit(): void {
   display: flex; flex-direction: column; gap: 10px; padding: 16px;
   background: var(--bg1); border: 1px solid var(--line-2); border-radius: var(--r-m);
   outline: none; }
-.pin-title { margin: 0; font-size: 14px; color: var(--tx-hi); }
-.pin-desc { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--tx-dim); }
+.pin-title { margin: 0; font-size: 16px; color: var(--tx-hi); }
+.pin-desc { margin: 0; font-size: var(--fs-body); line-height: 1.6; color: var(--tx); }
 .pin-label { display: flex; flex-direction: column; gap: 5px; }
-.pin-input { width: 100%; height: 36px; box-sizing: border-box;
+.pin-field-label { font-size: var(--fs-meta); color: var(--tx); font-weight: 600;
+  letter-spacing: .08em; }
+.pin-input { width: 100%; height: 40px; box-sizing: border-box;
   border: 1px solid var(--line-2); border-radius: var(--r-s);
   background: var(--bg2); color: var(--tx-hi); padding: 7px 10px; }
-.pin-input:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
-.pin-error { margin: 0; color: var(--crit); font-size: 11px; }
+.pin-error { margin: 0; color: var(--crit); font-size: var(--fs-body); }
 .pin-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.pin-btn { min-height: 32px; padding: 6px 12px; border: 1px solid var(--line);
+.pin-btn { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line);
   border-radius: var(--r-s); background: transparent; color: var(--tx); cursor: pointer; }
 .pin-btn:disabled { opacity: .55; cursor: wait; }
 .pin-btn-primary { border-color: rgba(59, 224, 216, .35); background: var(--cyan-dim);

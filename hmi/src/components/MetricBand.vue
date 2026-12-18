@@ -149,10 +149,10 @@ const fmt = (v: number | null | undefined): string => {
 .mb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .mb-head { display: flex; align-items: baseline; gap: 8px; }
 .mb-key { font-size: 12px; font-weight: 600; color: var(--tx-hi); letter-spacing: .04em; }
-.mb-unit { font-size: 10px; color: var(--tx-dim); }
-.mb-val { margin-left: auto; font-size: 13px; font-weight: 600;
+.mb-unit { font-size: var(--fs-meta); color: var(--tx-dim); }
+.mb-val { margin-left: auto; font-size: var(--fs-emphasis); font-weight: 600;
   font-variant-numeric: tabular-nums; }
-.mb-lv { font-size: 10px; letter-spacing: .08em; }
+.mb-lv { font-size: var(--fs-meta); letter-spacing: .08em; }
 
 .mb-track { position: relative; height: 10px; border-radius: 5px;
   background: var(--bg3); overflow: visible; display: flex; min-width: 0; }
@@ -172,8 +172,8 @@ const fmt = (v: number | null | undefined): string => {
 .mb-marker { position: absolute; top: -4px; bottom: -4px; width: 3px;
   border-radius: 2px; background: var(--cyan); transform: translateX(-50%);
   box-shadow: 0 0 6px var(--cyan-dim); }
-.mb-flat { align-self: center; margin: 0 auto; font-size: 10px; color: var(--tx-dim); }
+.mb-flat { align-self: center; margin: 0 auto; font-size: var(--fs-meta); color: var(--tx-dim); }
 
-.mb-scale { display: flex; justify-content: space-between; font-size: 10px;
+.mb-scale { display: flex; justify-content: space-between; font-size: var(--fs-meta);
   color: var(--tx-dim); font-variant-numeric: tabular-nums; }
 </style>

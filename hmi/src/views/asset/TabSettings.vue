@@ -163,6 +163,8 @@ watch(() => props.assetId, (v, o) => {
   resetEdit()
   load()
 })
+// mid-session re-PIN: retry a read that failed on the expired token
+watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
 // ------------------------------------------------- inline threshold editing --
 interface EditForm {
@@ -417,11 +419,10 @@ async function submitFeedback(): Promise<void> {
               :aria-label="$t('asset.searchMetrics')"
               :placeholder="$t('asset.searchPlaceholder', { n: specs.length })"
             >
-            <span v-if="search" class="ts-search-clear mono" role="button" tabindex="0"
+            <button v-if="search" type="button" class="ts-search-clear"
               :aria-label="$t('asset.clearSearch')"
               @click="search = ''; page = 0"
-              @keydown.enter.prevent="search = ''; page = 0"
-            >✕</span>
+            >×</button>
           </div>
 
           <EmptyState
@@ -524,9 +525,9 @@ async function submitFeedback(): Promise<void> {
   border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); min-width: 0; }
 .ts-cell-wide { grid-column: 1 / -1; border-right: 0; }
 .ts-cell:nth-last-child(-n+1) { border-bottom: 0; }
-.ts-k { font-size: 9.5px; letter-spacing: .1em; color: var(--tx-dim); }
-.ts-v { font-size: 12.5px; color: var(--tx-hi); overflow-wrap: anywhere; }
-.ts-asset-md { margin: 0; padding: 10px 14px; font-size: 11px; line-height: 1.65;
+.ts-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
+.ts-v { font-size: var(--fs-emphasis); color: var(--tx-hi); overflow-wrap: anywhere; }
+.ts-asset-md { margin: 0; padding: 10px 14px; font-size: var(--fs-body); line-height: 1.65;
   color: var(--tx-dim); white-space: pre-wrap; max-height: 260px; overflow-y: auto;
   border-top: 1px solid var(--line); }
 .ts-skeleton { height: 120px; }
@@ -534,11 +535,11 @@ async function submitFeedback(): Promise<void> {
 /* ── downtime rows ── */
 .ts-dt { padding: 4px 0; }
 .ts-dt-row { display: flex; align-items: center; gap: 10px; padding: 7px 14px;
-  border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--tx);
+  border-bottom: 1px solid var(--line); font-size: var(--fs-body); color: var(--tx);
   font-variant-numeric: tabular-nums; }
 .ts-dt-row:last-of-type { border-bottom: 0; }
 .ts-dt-arrow { color: var(--tx-dim); }
-.ts-dt-note { margin: 8px 14px 10px; font-size: 10.5px; color: var(--tx-dim); }
+.ts-dt-note { margin: 8px 14px 10px; font-size: var(--fs-body); color: var(--tx-dim); }
 
 /* ── feedback ── */
 .ts-fb { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
@@ -549,12 +550,12 @@ async function submitFeedback(): Promise<void> {
 }
 .ts-fb-input::placeholder { color: var(--tx-dim); }
 .ts-fb-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ts-fb-hint { font-size: 10px; color: var(--tx-dim); }
+.ts-fb-hint { font-size: var(--fs-meta); color: var(--tx-dim); }
 .ts-fb-btn {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: 12px; padding: 7px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px;
+  min-height: 34px;
 }
 .ts-fb-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-fb-btn:disabled { opacity: .55; cursor: default; }
@@ -569,20 +570,21 @@ async function submitFeedback(): Promise<void> {
 .ts-search { flex: 1; background: none; border: none; color: var(--tx-hi);
   font-size: 12px; padding: 9px 32px 9px 14px; min-height: 36px;
   font-family: inherit; }
-.ts-search:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: -2px; }
+.ts-search:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .ts-search::placeholder { color: var(--tx-dim); }
 .ts-search::-webkit-search-cancel-button { display: none; }   /* we render ✕ ourselves */
-.ts-search-clear { position: absolute; right: 12px; font-size: 11px;
-  color: var(--tx-dim); cursor: pointer; padding: 4px; }
+.ts-search-clear { position: absolute; right: 8px; font-size: var(--fs-emphasis);
+  color: var(--tx-dim); cursor: pointer; padding: 4px 8px; min-width: 34px; min-height: 34px;
+  border: 0; border-radius: var(--r-s); background: none; }
 .ts-search-clear:hover { color: var(--tx-hi); }
 
 .ts-pager { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
-  border-top: 1px solid var(--line); font-size: 10.5px; color: var(--tx-dim); }
+  border-top: 1px solid var(--line); font-size: var(--fs-meta); color: var(--tx-dim); }
 .ts-pager-count { letter-spacing: .04em; }
 .ts-pager-spacer { flex: 1; }
 .ts-pager-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 26px; letter-spacing: .04em; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; letter-spacing: .04em; }
 .ts-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-pager-btn:disabled { opacity: .45; cursor: default; }
 
@@ -593,9 +595,8 @@ async function submitFeedback(): Promise<void> {
 .ts-band-row > :first-child { flex: 1; min-width: 0; }
 .ts-edit-btn {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11px; padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px; flex-shrink: 0;
-}
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; flex-shrink: 0; }
 .ts-edit-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 
 /* editor: inline under the band; errors immediate */
@@ -603,21 +604,21 @@ async function submitFeedback(): Promise<void> {
 .ts-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px 14px; }
 .ts-field { display: flex; flex-direction: column; gap: 4px; }
-.ts-field-label { font-size: 10px; color: var(--tx-dim); letter-spacing: .06em; }
+.ts-field-label { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .06em; }
 .ts-input {
   width: 100%; background: var(--bg1); border: 1px solid var(--line-2);
   border-radius: var(--r-s); color: var(--tx-hi); font-size: 12px; padding: 6px 9px;
-  min-height: 32px;
+  min-height: 36px;
 }
-.ts-input:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
-.ts-err { font-size: 10.5px; color: var(--warn); line-height: 1.4; }
+.ts-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ts-err { font-size: var(--fs-body); color: var(--warn); line-height: 1.4; }
 .ts-err-form { margin: 8px 0 0; }
-.ts-rule { margin: 10px 0 0; font-size: 10.5px; color: var(--tx-dim); line-height: 1.5; }
+.ts-rule { margin: 10px 0 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 .ts-editor-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .ts-btn {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 11.5px; padding: 6px 16px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 32px;
+  font-size: var(--fs-body); padding: 6px 16px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px;
 }
 .ts-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-btn:disabled { opacity: .5; cursor: default; }

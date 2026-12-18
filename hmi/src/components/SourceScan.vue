@@ -478,41 +478,41 @@ defineExpose({ resetScan })
   background: var(--bg1); }
 .scan-head { display: flex; align-items: center; gap: 8px; color: var(--tx-dim); }
 .scan-title { color: var(--tx); font-size: 12.5px; font-weight: 600; }
-.scan-hint { font-size: 11px; }
+.scan-hint { font-size: var(--fs-body); }
 .scan-run { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.scan-status { font-size: 11px; color: var(--tx-dim); }
-.scan-err { font-size: 11px; color: var(--warn); }
+.scan-status { font-size: var(--fs-meta); color: var(--tx-dim); }
+.scan-err { font-size: var(--fs-body); color: var(--warn); }
 .scan-suggest { display: flex; gap: 8px; flex-wrap: wrap; }
 .intent { flex: 1; min-width: 220px; }
 
 .scan-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .filter { flex: 1; min-width: 200px; }
-.filter-count { font-size: 10.5px; color: var(--tx-dim); white-space: nowrap; }
-.bulk-msg { font-size: 11px; color: var(--cyan); }
+.filter-count { font-size: var(--fs-meta); color: var(--tx-dim); white-space: nowrap; }
+.bulk-msg { font-size: var(--fs-body); color: var(--cyan); }
 
 .badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 8px;
-  font-size: 9.5px; line-height: 1.4; vertical-align: middle; border: 1px solid var(--line-2); }
+  font-size: var(--fs-meta); line-height: 1.4; vertical-align: middle; border: 1px solid var(--line-2); }
 .badge-hi { color: var(--cyan); border-color: var(--cyan-dim); }
 .badge-low { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 
 .btn { display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: 12px; padding: 6px 12px; border-radius: var(--r-s);
-  cursor: pointer; letter-spacing: .04em; min-height: 30px; white-space: nowrap; }
+  cursor: pointer; letter-spacing: .04em; min-height: 34px; white-space: nowrap; }
 .btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .btn:disabled { opacity: .6; cursor: default; }
-.btn-sm { min-height: 26px; padding: 4px 10px; font-size: 11px; }
+.btn-sm { min-height: 34px; padding: 4px 10px; font-size: var(--fs-body); }
 .btn-apply { border-color: var(--cyan-dim); color: var(--cyan); }
 
 .input { background: var(--bg2); border: 1px solid var(--line-2); color: var(--tx);
   border-radius: var(--r-s); font-size: 12px; padding: 5px 8px; width: 100%;
   min-width: 0; }
-.input:focus { outline: 1px solid var(--cyan-dim); }
+.input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
 .scan-table { overflow: auto; max-height: 320px; border: 1px solid var(--line-1);
   border-radius: var(--r-s); }
-.tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
-.tbl th { text-align: left; font-weight: 600; color: var(--tx-dim); font-size: 10.5px;
+.tbl { width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--fs-body); }
+.tbl th { text-align: left; font-weight: 600; color: var(--tx-dim); font-size: var(--fs-meta);
   padding: 6px 8px; border-bottom: 1px solid var(--line-2); position: sticky; top: 0;
   background: var(--bg2); white-space: nowrap; }
 .tbl td { padding: 5px 8px; border-bottom: 1px solid var(--line-1); vertical-align: middle; }
@@ -526,7 +526,7 @@ defineExpose({ resetScan })
 
 .scan-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pager { display: flex; align-items: center; gap: 8px; }
-.page-ind { font-size: 10.5px; color: var(--tx-dim); }
+.page-ind { font-size: var(--fs-meta); color: var(--tx-dim); }
 
 .spin { animation: rot 1s linear infinite; }
 @keyframes rot { to { transform: rotate(360deg); } }
