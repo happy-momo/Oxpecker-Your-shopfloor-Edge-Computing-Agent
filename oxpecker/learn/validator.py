@@ -24,6 +24,125 @@ _BASELINE_CHARS = 4000
 _L1_TITLE_RE = re.compile(r"^#\s")          # "# 泵1 运行记忆" — doc header
 _L2_HEADING_RE = re.compile(r"(?:^|\n)## ")
 
+# --------------------------------------------------------------------------- #
+# Deterministic operator-feedback ledger (0.9.2). ui_stress_v1: 8/11 learn
+# passes were rejected by R7 because the small model answered qualitative
+# feedback with a NEW number-free section — operator records never reached
+# MEMORY.md. The ledger closes the loop WITHOUT weakening R7: feedback lands
+# verbatim as a system-owned section, and the model cannot forge that section
+# (any model copy is stripped before validation/persistence).
+# --------------------------------------------------------------------------- #
+FEEDBACK_HEADING = "运维反馈记录"
+_FEEDBACK_SECTION_RE = re.compile(
+    r"(?:^|\n)## " + FEEDBACK_HEADING + r"[^\n]*(?:\n(?!## )[^\n]*)*")
+_FEEDBACK_LINE_RE = re.compile(r"^- \[([^\]]+)\] (.*)$")
+# ledger timestamps are bookkeeping, not claims: R6 must not count their
+# digits as evidence numbers (a feedback ts is never in the allowed set)
+_LEDGER_TS_RE = re.compile(r"(?m)^- \[[^\]]+\] ")
+_LEDGER_CAP = 20
+_NOTE_MAX_CHARS = 280
+# system bookkeeping note: readers see the provenance, the model is told (via
+# the learn prompt) to treat this section as read-only records
+_LEDGER_NOTE = "（系统维护的操作员原始记录，模型请勿改写；洞察请写入其他章节）"
+
+
+def strip_feedback_section(memory_md: str) -> str:
+    """Remove the system-owned ledger section from model-facing text.
+
+    The ledger is Oxpecker bookkeeping, not model knowledge to rewrite: the
+    model never sees it in the prompt and any imitated copy is stripped from
+    its reply, so a hallucination cannot smuggle claims through the one
+    section R7 exempts.
+    """
+    return _FEEDBACK_SECTION_RE.sub("", memory_md).strip()
+
+
+def feedback_ledger_lines(memory_md: str) -> set[str]:
+    """Normalized ledger entry lines currently present in MEMORY.md.
+
+    Shared by the learner's idempotent merge check: comparing rendered lines
+    (not timestamps) keeps legacy rows without a parseable timestamp honest.
+    """
+    m = _FEEDBACK_SECTION_RE.search(memory_md)
+    if not m:
+        return set()
+    return {line.strip() for line in m.group(0).splitlines()
+            if _FEEDBACK_LINE_RE.match(line.strip())}
+
+
+def feedback_ledger_notes(memory_md: str) -> set[str]:
+    """Normalized note TEXTS already recorded in the ledger.
+
+    Dedup is by note text, not (timestamp, note): re-submitting the same
+    observation gets a fresh server timestamp and must not duplicate the
+    record (observed live in feedback_ledger_v1).
+    """
+    out: set[str] = set()
+    for line in feedback_ledger_lines(memory_md):
+        m = _FEEDBACK_LINE_RE.match(line)
+        if m:
+            out.add(" ".join(m.group(2).split()))
+    return out
+
+
+def _ledger_line(row: dict[str, Any]) -> str:
+    ts = str(row.get("timestamp", "") or "?")
+    # one bullet per record: collapse newlines so an operator note can never
+    # forge headings or extra ledger entries
+    note = " ".join(str(row.get("note", "") or "").split())[:_NOTE_MAX_CHARS]
+    return f"- [{ts}] {note}"
+
+
+def merge_feedback_ledger(memory_md: str, rows: list[dict[str, Any]],
+                          *, keep_md: str = "") -> tuple[str, int]:
+    """Idempotently merge feedback rows into MEMORY.md's ledger section.
+
+    Existing entries are preserved verbatim (dedup by (timestamp, note)); new
+    rows append at the tail, the section is capped at _LEDGER_CAP entries
+    (oldest drop first — feedback.jsonl remains the full record). Returns
+    (new markdown, count of newly added rows).
+
+    ``keep_md`` carries authoritative ledger entries from another document
+    (the pre-strip MEMORY.md): they are preserved even when ``memory_md``
+    (the model reply, forged copy stripped) has no ledger section at all —
+    a successful rewrite can never silently drop landed operator records.
+    """
+    old_section = ""
+    m = _FEEDBACK_SECTION_RE.search(memory_md)
+    if m:
+        old_section = m.group(0).strip()
+    km = _FEEDBACK_SECTION_RE.search(keep_md) if keep_md else None
+    if km:
+        old_section = (old_section + "\n" + km.group(0).strip()).strip()
+    # always rebuild from the model-free base: the caller passes model text
+    # with any forged copy stripped, and the system note is re-rendered so a
+    # model-imitated (or outdated) note line can never accumulate
+    base = strip_feedback_section(memory_md)
+    # dedup by normalized note TEXT (latest submission wins): existing lines
+    # are pre-seeded, then an incoming row with the same text replaces the
+    # older entry instead of appending a duplicate
+    by_note: dict[str, str] = {}
+    for line in old_section.splitlines():
+        lm = _FEEDBACK_LINE_RE.match(line.strip())
+        if lm:
+            by_note[" ".join(lm.group(2).split())[:_NOTE_MAX_CHARS]] = line.strip()
+    added = 0
+    for row in rows:
+        note = " ".join(str(row.get("note", "") or "").split())
+        if not note:
+            continue
+        key = note[:_NOTE_MAX_CHARS]
+        if key not in by_note:
+            added += 1
+        by_note[key] = _ledger_line(row)
+    merged = list(by_note.values())
+    if not merged:
+        return (base + "\n") if base else "", 0
+    section = (f"## {FEEDBACK_HEADING}\n{_LEDGER_NOTE}\n"
+               + "\n".join(merged[-_LEDGER_CAP:]) + "\n")
+    out = (base.rstrip() + "\n\n" + section) if base else section
+    return out, added
+
 
 def _claim_sections(memory_md: str) -> list:
     """Sections that are actual claims, excluding the level-1 doc header.
@@ -161,6 +280,7 @@ def validate_memory(
     max_untraceable_ratio: float,
     max_section_deletion: float,
     max_growth: float,
+    feedback_ledger: bool = False,
 ) -> ValidationResult:
     """Deterministic validation of a candidate MEMORY.md.
 
@@ -215,10 +335,13 @@ def validate_memory(
                 "section_deleted",
                 f"{len(deleted)}/{len(old_keys)} sections deleted: {sample}"))
 
-    # R6 untraceable_number — fabrication candidates, capped
+    # R6 untraceable_number — fabrication candidates, capped. Ledger entry
+    # timestamps are system bookkeeping: mask them so their digits are not
+    # judged as evidence claims (the notes themselves ARE judged — they are
+    # operator data whose numbers are in the allowed set).
     untraceable: list[float] = []
     total = 0
-    for v in extract_numbers(new_md):
+    for v in extract_numbers(_LEDGER_TS_RE.sub("- ", new_md)):
         total += 1
         if not matches(v, pack.allowed, tol_abs=tol_abs, tol_rel=tol_rel):
             untraceable.append(v)
@@ -242,8 +365,16 @@ def validate_memory(
     # just cannot be the ONLY thing a pass contributes.
     old_keys = {_claim_key(s.title) for s in _claim_sections(old_md)} \
         if old_md.strip() else set()
+    # 0.9.2: the system-owned feedback ledger is verbatim operator DATA, not
+    # a model claim — it is exempt from R7 (it legitimately carries no
+    # evidence numbers). The exemption is safe because the learner strips
+    # any model copy of this section before validation: the model can never
+    # forge its way through it. Without a pending ledger merge, a NEW
+    # "运维反馈记录" section is just fabrication and R7 judges it normally.
+    ledger_key = _claim_key(FEEDBACK_HEADING)
     new_sections = [s for s in sections
-                    if _claim_key(s.title) not in old_keys]
+                    if _claim_key(s.title) not in old_keys
+                    and not (feedback_ledger and _claim_key(s.title) == ledger_key)]
     if new_sections:
         anchored = any(
             matches(v, pack.allowed, tol_abs=tol_abs, tol_rel=tol_rel)

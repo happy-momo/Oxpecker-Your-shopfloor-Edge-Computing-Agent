@@ -153,7 +153,8 @@ def test_validation_off_restores_legacy_write(tmp_path: Path) -> None:
     store.ensure_asset(make_asset())
     _seed_snapshots(store, n=3)
     cfg = make_config(tmp_path, learn_validation="off")
-    gw = CaptureGateway(content="# M\n\n## X\n\n- fabricated 999.9 value here.\n")
+    # >40 chars: R1's minimum is a structural floor, not the validation gate
+    gw = CaptureGateway(content="# M\n\n## X\n\n- fabricated 999.9 value here, long enough to pass the length floor.\n")
     learner = Learner(cfg, store, gw)
     res = _learn(learner, make_asset())
     assert not res.error                  # legacy: written unvalidated
@@ -207,14 +208,19 @@ def test_feedback_cursor_advances_only_on_success(tmp_path: Path) -> None:
     _seed_snapshots(store, n=3)
     _add_feedback(store, "维修后温度降到 55 度", "2026-11-21T10:00:00+00:00")
     cfg = make_config(tmp_path)
-    # pass 1: validation fails → cursor must not advance
+    # pass 1: validation fails → the model rewrite is rejected, but the
+    # operator record itself lands deterministically in the feedback ledger
     bad = ("# 泵1 运行记忆\n\n## 运行洞察\n\n- 温度 62.1 度。\n\n"
            "## 维护记录\n\n- 峰值 555.5 异常。\n\n## 阈值校准\n\n- 匹配。\n")
     gw = CaptureGateway(content=bad)
     learner = Learner(cfg, store, gw)
-    _learn(learner, make_asset())
-    assert store.read_learn_state("pump1") == {}
-    # pass 2: same feedback still injected (corrections must land)
+    res = _learn(learner, make_asset())
+    assert res.error and res.error.startswith("learn_validation_failed")
+    mem = store.read_memory_md("pump1")
+    assert "## 运维反馈记录" in mem and "55 度" in mem   # record landed
+    assert "555.5" not in mem                            # fabrication kept out
+    assert "## 运行洞察" not in mem                       # rewrite NOT persisted
+    # pass 2: record already landed → evidence cursor advances on success
     gw2 = CaptureGateway(content=_GOOD_MEMORY)
     learner2 = Learner(cfg, store, gw2)
     _learn(learner2, make_asset())
@@ -298,8 +304,9 @@ def test_learn_prompt_respects_evidence_char_budget(tmp_path: Path) -> None:
     # newest window kept, budget note present, prompt bounded near the budget
     assert "预算裁剪" in prompt
     assert "2026-11-21" in prompt          # newest of the 12 seeded windows
-    assert len(prompt) < 1200 + 2600       # budget + fixed template/memory
-    # (B4 added ~200 chars of direction-word discipline to the template)
+    assert len(prompt) < 1200 + 3000       # budget + fixed template/memory
+    # (B4 added ~200 chars of direction-word discipline to the template;
+    #  0.9.2 added ~330 chars of feedback-ledger discipline)
 
 
 def test_learn_preflight_skips_provider_when_prompt_exceeds_context(tmp_path: Path) -> None:
