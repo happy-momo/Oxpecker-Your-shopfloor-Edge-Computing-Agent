@@ -18,7 +18,9 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # Queue instead of cancel: cancelling a run mid-deploy can strand its
+  # artifact visibility window and break the next deploy's artifact lookup.
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -34,5 +36,28 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
+      # deploy-pages@v4 looks up the "github-pages" artifact via the Actions
+      # API right after upload. The artifact API is eventually consistent, so
+      # the metadata can lag behind a successful upload (seen 2026-12-18:
+      # upload succeeded, deploy found "0 artifact(s)"). Poll until the
+      # artifact is visible before deploying — max ~2 minutes.
+      - name: Wait for github-pages artifact to be visible
+        shell: bash
+        run: |
+          for i in $(seq 1 24); do
+            count=$(curl -sf \
+              -H "Authorization: Bearer ${{ github.token }}" \
+              -H "Accept: application/vnd.github+json" \
+              "${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?per_page=100" \
+              | grep -c '"name": *"github-pages"' || true)
+            if [ "$count" -ge 1 ]; then
+              echo "github-pages artifact visible after ${i} attempt(s)"
+              exit 0
+            fi
+            echo "attempt ${i}: artifact not visible yet, retrying in 5s..."
+            sleep 5
+          done
+          echo "::error::github-pages artifact not visible after 2 minutes"
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
