@@ -117,6 +117,25 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
 
     assets = [asset_from_dict(d) for d in raw.get("assets", [])]
 
+    # Band sanity at load time: a crit band inside the norm band (or a
+    # norm_min > norm_max typo) silently mis-tags in-norm samples as critical
+    # (found by the weld-line simulation, 2026-12-19). The API validators catch
+    # their own paths; this closes the hand-edited-JSON path.
+    from ..server.band_check import validate_band_overlap
+    for asset in assets:
+        for m in asset.metrics:
+            if m.norm_min is not None and m.norm_max is not None \
+                    and m.norm_min > m.norm_max:
+                raise ValueError(
+                    f"asset {asset.asset_id} metric {m.key}: "
+                    f"norm_min > norm_max ({m.norm_min} > {m.norm_max})")
+            bands = {name: getattr(m, name) for name in (
+                "norm_min", "norm_max", "warn_min", "warn_max",
+                "crit_min", "crit_max")}
+            overlap_err = validate_band_overlap(bands, metric_key=m.key)
+            if overlap_err:
+                raise ValueError(f"asset {asset.asset_id} metric {m.key}: {overlap_err}")
+
     # retention caps: reject obviously wrong values at load time instead of
     # silently letting the dataclass defaults win (an operator tuning these
     # down for a small disk must see the value actually take effect)

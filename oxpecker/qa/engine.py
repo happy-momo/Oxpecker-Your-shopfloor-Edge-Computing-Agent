@@ -86,17 +86,33 @@ class QAEngine:
         allow_stale=True to suppress the gate (e.g. for manual debugging).
         """
         gate = gate_snapshot_for_read(self.store, asset, self.config)
-        if not gate.ok and not allow_stale:
-            return LLMResult(
-                content=_MSG["qa_no_data"].format(reason=gate.reason),
-                error=f"no_fresh_snapshot: {gate.reason}",
-            )
+        suppressed: str | None = None
+        if not gate.ok:
+            if not allow_stale:
+                return LLMResult(
+                    content=_MSG["qa_no_data"].format(reason=gate.reason),
+                    error=f"no_fresh_snapshot: {gate.reason}",
+                )
+            # the operator override must stay visible on the answer
+            suppressed = gate.reason
         snapshot = gate.snapshot or self._latest_snapshot(asset.asset_id)
         result = await self.ask_with_snapshot(asset, question, snapshot, role=role)
+        # allow_stale override: an answer that skipped the read gate must never
+        # look like a full-trust verdict. Same contract as the degraded pass
+        # below — low-confidence prefix + degraded=True, with the suppressed
+        # gate reason preserved so audit/UI can tell "override" from "gate
+        # admitted a degraded window".
+        if suppressed is not None:
+            result.degraded = True
+            result.error = f"degraded_read: overridden:{suppressed}"
+            prefix = _MSG["qa_degraded_prefix"].format(
+                reason=f"override: {suppressed}") + "\n"
+            if not result.content.startswith(prefix):
+                result.content = prefix + (result.content or "")
         # MED-6 degraded pass: when the gate admitted a thin window carrying a
         # real alert, the answer must say so — the operator sees a
         # low-confidence verdict WITH the alarm, never a silently gated one.
-        if gate.ok and gate.reason.startswith("degraded:"):
+        elif gate.ok and gate.reason.startswith("degraded:"):
             result.degraded = True
             result.error = f"degraded_read: {gate.reason}"
             prefix = _MSG["qa_degraded_prefix"].format(reason=gate.reason[len('degraded:'):]) + "\n"

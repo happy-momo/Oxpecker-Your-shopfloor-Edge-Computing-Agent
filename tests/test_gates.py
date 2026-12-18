@@ -134,6 +134,45 @@ def test_qa_ask_degraded_pass_annotates_answer(tmp_path: Path) -> None:
     assert "温度超限" in res.content
 
 
+def test_allow_stale_override_marks_degraded(tmp_path: Path) -> None:
+    """An allow_stale answer that skipped the read gate must never look like a
+    full-trust verdict: degraded=True, a low-confidence prefix, and an error
+    marker that distinguishes the operator override from a gate-admitted
+    degraded window (weld-line test, 2026-12-19)."""
+    store = AssetStore(tmp_path)
+    asset = make_asset()
+    config = AdviserConfig(workspace=tmp_path, assets=[asset],
+                           read_gate="strict", coverage_threshold=0.8,
+                           data_freshness_s=3600)
+    # a STALE snapshot: the gate would refuse without allow_stale
+    store.save_snapshot(asset.asset_id, {
+        "window_end": (datetime.now(UTC) - timedelta(hours=2)).isoformat(
+            timespec="seconds"),
+        "status": "healthy",
+        "trust": "full",
+        "coverage": 1.0,
+        "metrics": [],
+    })
+
+    class _Stub:
+        async def astart(self):
+            pass
+
+        async def run(self, *a, **k):
+            return LLMResult(content="正常。")
+
+    qa = QAEngine(config, store, _Stub())  # type: ignore
+    # sanity: without the override the gate refuses
+    refused = asyncio.run(qa.ask(asset, "current status?"))
+    assert refused.error and refused.error.startswith("no_fresh_snapshot")
+    # with the override the answer is marked degraded
+    res = asyncio.run(qa.ask(asset, "current status?", allow_stale=True))
+    assert res.degraded is True
+    assert (res.error or "").startswith("degraded_read: overridden:")
+    assert res.content.startswith("[confidence: low:")
+    assert "override" in res.content.split("\n", 1)[0]
+
+
 def test_classify_offline_after_empty_windows() -> None:
     asset = make_asset()
     config = make_config(max_empty_windows=3)

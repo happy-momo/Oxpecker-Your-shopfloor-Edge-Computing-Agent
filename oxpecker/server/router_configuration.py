@@ -194,9 +194,15 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         if metric.crit_min is not None and metric.crit_max is not None \
                 and metric.crit_min > metric.crit_max:
             raise OxError("cfg_metric_threshold_order", metric=metric.key, band="critical")
-        if metric.warn_min is not None and metric.warn_max is not None \
-                and metric.crit_min is not None and metric.crit_max is not None \
-                and metric.crit_max > metric.warn_min and metric.crit_min < metric.warn_max:
+        # shared overlap predicate (same rules as the threshold PATCH): crit
+        # must not intersect warn, and must not sit inside the norm band
+        from .band_check import validate_band_overlap
+        bands = {name: getattr(metric, name) for name in (
+            "norm_min", "norm_max", "warn_min", "warn_max", "crit_min", "crit_max")}
+        overlap_err = validate_band_overlap(bands, metric_key=metric.key)
+        if overlap_err:
+            if "normal band" in overlap_err:
+                raise OxError("cfg_metric_norm_overlap", metric=metric.key)
             raise OxError("cfg_metric_band_overlap", metric=metric.key)
 
     source = body.source

@@ -211,7 +211,12 @@ deploy_systemd() {
     $SUDO mkdir -p "$(dirname "$DEST")"
     $SUDO git clone "$REPO_DIR" "$DEST"
   else
-    say "repo already present: $DEST"
+    # update the existing clone to THIS installer's source before rebuilding:
+    # re-running the installer from a newer checkout must not leave an older
+    # clone in /opt serving stale code
+    say "repo already present: $DEST — updating to the installer's source"
+    $SUDO git -C "$DEST" fetch "$REPO_DIR" HEAD
+    $SUDO git -C "$DEST" reset --hard FETCH_HEAD
   fi
 
   # python deps

@@ -167,7 +167,14 @@ async def report(request: Request, asset_id: str,
 async def learn(request: Request, asset_id: str,
                 background: BackgroundTasks) -> Any:
     """Trigger a learn pass; returns the task token IMMEDIATELY (same rationale
-    as /report — a learn call can hold the loop for minutes)."""
+    as /report — a learn call can hold the loop for minutes).
+
+    Operator feedback recorded BEFORE this call is consumed deterministically:
+    the notes land verbatim in MEMORY.md's 运维反馈记录 section even when the
+    model pass fails, is gated, or its rewrite is rejected. There is NO
+    auto-trigger on feedback submission (each learn costs a model call) — run
+    learn (cron learn_cron, default 03:00, or this endpoint) to absorb new
+    notes. Poll /knowledge or the task stream for the outcome."""
     state: AppState = await _state(request)
     asset = state.config.asset(asset_id)
     if asset is None:
@@ -245,7 +252,12 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
     # but always sets error="no_fresh_snapshot: ...". The refusal must not look
     # like a real answer, so the HMI surfaces it as ok=false and does NOT render it
     # as an LLM answer. The model was never called in this path.
-    if res.error:
+    # "degraded_read" is NOT a refusal: the model answered, with degraded=True and
+    # a low-confidence prefix on the content. Before this fix the blanket
+    # `if res.error:` turned every gate-admitted degraded answer (and every
+    # allow_stale override) into a failure at this layer — the annotation
+    # never reached the HMI.
+    if res.error and not res.error.startswith("degraded_read"):
         # audit the refusal too: a spike of gate refusals is an ops signal
         from ..core.runlog import log_run_event
         # A1: prompt_too_large was already audited by QAEngine's pre-flight —

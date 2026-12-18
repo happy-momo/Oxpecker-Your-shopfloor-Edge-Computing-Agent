@@ -243,17 +243,21 @@ function Deploy-Native {
     & $venvPy -m pip install -q -e $RepoDir
     if ($LASTEXITCODE -ne 0) { Die 'pip install failed — see the output above' }
 
-    # HMI bundle — Node is needed for the build only, never at runtime
+    # HMI bundle — Node is needed for the build only, never at runtime.
+    # Always rebuild when npm exists: a previously-built dist goes stale the
+    # moment hmi/src moves (upgrade, git pull), and the SPA has no banner that
+    # would reveal it. Keeping the old bundle here shipped an outdated UI.
     $dist = Join-Path $RepoDir 'hmi\dist'
-    if ((Test-Path $dist) -and (Get-ChildItem $dist -ErrorAction SilentlyContinue)) {
-        Say "HMI bundle exists, kept: $dist"
-    } elseif (Have 'npm') {
+    if (Have 'npm') {
         Say 'building HMI bundle (npm ci + build)...'
         Push-Location (Join-Path $RepoDir 'hmi')
         try {
             & cmd /c 'npm ci --no-audit --no-fund && npm run build'
             if ($LASTEXITCODE -ne 0) { Die 'HMI build failed — see the output above' }
         } finally { Pop-Location }
+    } elseif ((Test-Path $dist) -and (Get-ChildItem $dist -ErrorAction SilentlyContinue)) {
+        Warn "npm not found — keeping the existing (possibly stale) bundle: $dist"
+        Warn '  install Node 20, then re-run this installer to rebuild it'
     } else {
         Warn 'npm not found — the HMI will serve the frontend-not-built hint'
         Warn '  install Node 20, then: cd hmi; npm ci; npm run build'

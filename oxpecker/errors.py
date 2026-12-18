@@ -119,6 +119,7 @@ _MSG: dict[str, str] = {
     "cfg_metric_threshold_finite": "Metric {metric} threshold values must be finite numbers",
     "cfg_metric_threshold_order": "Metric {metric} {band} band bounds are inverted (min > max)",
     "cfg_metric_band_overlap": "Metric {metric} critical band overlaps the warn band",
+    "cfg_metric_norm_overlap": "Metric {metric} critical band intersects the normal band",
     "cfg_metric_persist": "Metric {metric} persist must be an integer between 1 and 60",
     "cfg_metric_min_samples": "Metric {metric} min_samples must be a positive integer",
     "cfg_window_s_range": "Analysis window must be between 1 and 86400 seconds",

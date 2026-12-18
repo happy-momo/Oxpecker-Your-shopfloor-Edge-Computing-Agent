@@ -189,6 +189,11 @@ journalctl -u oxpecker -f          # follow the logs
   `up -d` again. For local builds use
   `docker compose build && docker compose up -d`.
 - systemd: `git pull && pip install -e . && systemctl restart oxpecker`.
+- Re-running the one-command installer against an existing machine is safe and
+  expected: it updates the already-cloned repo to the installer's own source
+  (install.sh) and ALWAYS rebuilds the HMI bundle when npm is available (both
+  installers) — a previously built `hmi/dist` goes stale the moment `hmi/src`
+  moves, so keeping it would ship an outdated UI.
 - Configuration rollback: online threshold edits (PATCH) write back to
   config.json and leave a runlog audit line; if something goes wrong, restore
   manually following the runlog's `threshold_edit` records.

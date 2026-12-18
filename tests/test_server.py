@@ -185,11 +185,14 @@ def test_ask_allowed_with_fresh_snapshot(tmp_path: Path) -> None:
     r = c.post("/api/assets/pump1/ask",
                json={"question": "状态如何?", "allow_stale": True})
     body = r.json()
-    # seeded snapshot is "fresh" relative to test clock? window_end is 2026-01-01
-    # which is stale vs now() — so allow_stale must be set to pass the gate.
+    # the seeded snapshot is now-relative and passes the gate normally;
+    # allow_stale is a no-op here, so the answer is NOT degraded
     assert body["ok"] is True
     assert "stub answer" in body["data"]["content"]
     assert stub.calls == 1
+    assert body["data"]["degraded"] is False
+    # the override path (stale data + allow_stale) is covered by
+    # test_gates.test_allow_stale_override_marks_degraded and test_e2e_flow
 
 
 # --------------------------------------------------------------------------- #

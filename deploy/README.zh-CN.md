@@ -172,6 +172,10 @@ journalctl -u oxpecker -f          # 跟日志
   `docker compose pull && docker compose up -d`；数据在卷里，回滚即把 tag
   改回旧版本再 `up -d`。本地构建路径用 `docker compose build && docker compose up -d`。
 - systemd：`git pull && pip install -e . && systemctl restart oxpecker`。
+- 对已有机器重跑一键安装脚本是安全且推荐的做法：安装脚本会把已克隆的仓库
+  更新到脚本所在版本的源码（install.sh），并且在 npm 可用时**始终重建** HMI
+  bundle（两个安装脚本均是）——已有 `hmi/dist` 在 `hmi/src` 变动后即为过期
+  构建产物，保留旧包会导致界面停留在旧版本。
 - 配置回滚：阈值在线编辑（PATCH）会写回 config.json 并留 runlog 审计行，
   出问题按 runlog 的 `threshold_edit` 记录手工还原。
 

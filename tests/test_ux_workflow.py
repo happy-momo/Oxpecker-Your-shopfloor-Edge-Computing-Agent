@@ -286,13 +286,20 @@ def test_threshold_patch_rejects_inverted_band(tmp_path: Path) -> None:
 
 
 def test_threshold_patch_rejects_overlapping_bands(tmp_path: Path) -> None:
-    """A crit band intersecting the warn band makes level derivation ambiguous."""
+    """A crit bound strictly inside the warn interior inverts the escalation
+    order: samples trip critical while still inside the warn range. A nested
+    layout (crit wider on BOTH sides, like the shipped rpm metrics) stays
+    legal — the engine's independent low/high masks escalate it correctly."""
     c = _client(tmp_path)
-    # warn band [60..68] merged with crit band [55..70] overlaps on both sides
+    # warn band [60..68] merged with crit_max=65: 65 sits inside (60,68)
     r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
-                json={"warn_min": 60, "crit_min": 55, "crit_max": 70})
+                json={"warn_min": 60, "crit_min": 55, "crit_max": 65})
     assert r.json()["ok"] is False
-    assert "overlap" in r.json()["error"]
+    assert "warn" in r.json()["error"]
+    # the nested shape (crit wider both sides) is NOT an overlap
+    r2 = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                 json={"warn_min": 60, "crit_min": 55, "crit_max": 70})
+    assert r2.json()["ok"] is True
 
 
 def test_threshold_patch_accepts_low_side_crit(tmp_path: Path) -> None:
@@ -309,6 +316,51 @@ def test_threshold_patch_unknown_metric(tmp_path: Path) -> None:
     c = _client(tmp_path)
     r = c.patch("/api/assets/pump1/metrics/nosuch/thresholds", json={"warn_max": 1})
     assert r.json()["ok"] is False
+
+
+def test_threshold_patch_rejects_crit_inside_norm(tmp_path: Path) -> None:
+    """The weld-line simulation bug (2026-12-19): crit_max pulled inside the
+    norm range re-tags in-norm samples as critical. The merged band is
+    checked against the read-only norm bounds, not just warn/crit."""
+    c = _client(tmp_path)
+    # temp: warn_max 68, crit_max 73; a crit_max=2.0 vs norm_max... use the
+    # config's own bands: crit_max=50 sits between nothing and warn — but the
+    # sim metric has no norm_max, so seed one via the config file instead.
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    cfg["assets"][0]["metrics"][0]["norm_max"] = 65
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    from oxpecker.server.app import create_app
+    c = TestClient(create_app(tmp_path / "config.json", gateway=_Stub2()))
+    # crit_max=50 < norm_max=65 with no low-side escape → reject
+    r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                json={"crit_max": 50})
+    assert r.json()["ok"] is False
+    # the merged band violates both warn and norm ordering; the message names
+    # whichever band is checked first — assert the invariant, not the band
+    assert "escalate" in r.json()["error"]
+    # crit_max at the warn bound (68, at/above the norm bound 65) is fine —
+    # equality with the milder bound is the intended escalation semantics
+    r2 = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                 json={"crit_max": 68})
+    assert r2.json()["ok"] is True
+
+
+def test_threshold_patch_accepts_low_side_crit_below_norm(tmp_path: Path) -> None:
+    """A crit band entirely BELOW the norm band (low-side trip vs normal
+    operating range) must stay legal."""
+    c = _client(tmp_path)
+    cfg = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    m = cfg["assets"][0]["metrics"][0]
+    m["norm_min"] = 40
+    m["norm_max"] = 65
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    from oxpecker.server.app import create_app
+    c = TestClient(create_app(tmp_path / "config.json", gateway=_Stub2()))
+    # crit band [10..30] entirely below norm_min=40
+    r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                json={"crit_min": 10, "crit_max": 30})
+    assert r.json()["ok"] is True
+    assert r.json()["data"]["changed"]["crit_max"] == [73, 30]
 
 
 # --------------------------------------------------------------------------- #

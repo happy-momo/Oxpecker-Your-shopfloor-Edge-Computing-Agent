@@ -351,7 +351,12 @@ not a provider fault). 拒绝也是记录而非沉默；`prompt_too_large` 是�
 
 **Feedback loop.** Alert acknowledgements and free-text notes land in
 `feedback.jsonl` and feed the next learning pass. 告警确认与备注进入反馈账本，
-汇入下一轮学习。
+汇入下一轮学习。Feedback is consumed when a learn pass RUNS — it does not
+trigger one automatically (each learn costs a model call); notes recorded
+before a learn call land verbatim in MEMORY.md's 运维反馈记录 section even
+when the model pass fails or is rejected. 反馈在 learn 执行时被消费，不会自动
+触发学习（每次 learn 消耗一次模型调用）；learn 调用前记录的备注会确定性地落
+入 MEMORY.md 的运维反馈记录章节，即使模型轮次失败或被拒。
 
 **MEMORY.md.** Git-versioned per-asset knowledge. The learner injects recent
 evidence snapshots; validation rejects untraceable numbers, excessive

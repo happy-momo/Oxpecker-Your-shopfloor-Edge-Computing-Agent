@@ -209,6 +209,9 @@ def test_flow_qa_gate_then_answer_with_provenance(tmp_path: Path) -> None:
                json={"question": "历史状态？", "allow_stale": True}).json()
     assert r["ok"] is True
     assert r["data"]["snapshot"]["window_end"] == stale_end
+    # the override surfaces as a degraded answer (never a full-trust verdict)
+    assert r["data"]["degraded"] is True
+    assert "[confidence: low" in r["data"]["content"]
     # strict default still refuses the same workspace
     r2 = c.post("/api/assets/pump1/ask", json={"question": "历史状态？"}).json()
     assert r2["ok"] is False and r2["error"].startswith("no_fresh_snapshot")

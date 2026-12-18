@@ -263,8 +263,13 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
         if v is not None and not math.isfinite(v):
             return fail(f"{name} must be a finite number")
 
-    # validate ordering against the merged (new) band set
+    # validate ordering against the merged (new) band set — norm values are
+    # read-only here (the PATCH cannot change them) but participate in the
+    # overlap check, since a crit band pulled inside the norm range would
+    # re-tag in-norm samples as critical (weld-line test, 2026-12-19)
     merged = {
+        "norm_min": metric.norm_min,
+        "norm_max": metric.norm_max,
         "warn_min": vals["warn_min"] if vals["warn_min"] is not None else metric.warn_min,
         "warn_max": vals["warn_max"] if vals["warn_max"] is not None else metric.warn_max,
         "crit_min": vals["crit_min"] if vals["crit_min"] is not None else metric.crit_min,
@@ -276,15 +281,14 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
     if merged["crit_min"] is not None and merged["crit_max"] is not None \
             and merged["crit_min"] > merged["crit_max"]:
         return fail("crit_min must be <= crit_max")
-    # warn/crit overlap: the normal layout is crit ABOVE warn (high-side trip),
-    # but a low-side trip (crit band below warn, e.g. pressure collapse) is a
-    # legitimate configuration — reject only genuine overlap, where crit and
-    # warn bands intersect, which would make the level derivation ambiguous.
-    if merged["warn_min"] is not None and merged["crit_max"] is not None \
-            and merged["crit_max"] > merged["warn_min"] \
-            and merged["crit_min"] is not None and merged["warn_max"] is not None \
-            and merged["crit_min"] < merged["warn_max"]:
-        return fail("crit band overlaps warn band; use crit above or below warn")
+    # warn/crit overlap + crit/norm overlap: the normal layout is crit ABOVE
+    # warn and crit above norm (high-side trip), but a low-side trip (crit band
+    # below warn/norm, e.g. pressure collapse) is a legitimate configuration —
+    # reject only genuine overlaps, which make the level derivation ambiguous.
+    from .band_check import validate_band_overlap
+    overlap_err = validate_band_overlap(merged, metric_key=key)
+    if overlap_err:
+        return fail(overlap_err)
 
     cfg_path = _find_config_file(state)
     if cfg_path is None:
