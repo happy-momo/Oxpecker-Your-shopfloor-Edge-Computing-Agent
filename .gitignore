@@ -73,6 +73,9 @@ acceptance/
 # local browser/UI verification traces (console logs, screenshots scratch)
 evidence/
 
+# locally installed agent skills (impeccable etc.) — per-dev tooling, not project source
+.qoder/skills/
+
 # impeccable-ignore-start
 # Ephemeral output, runtime state, and per-dev overrides.
 # The **/ prefix covers .impeccable at the repo root or in a nested workspace.
