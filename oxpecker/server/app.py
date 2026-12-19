@@ -396,7 +396,7 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
     if dist.exists():
         app.mount("/dist", StaticFiles(directory=dist, html=True), name="dist")
 
-        # SPA deep-link fallback: a history-mode route like /dist/monitor/pump1
+        # SPA deep-link fallback: a history-mode route like /dist/monitor/press_op20
         # matches no file on disk (StaticFiles html=True only maps physical
         # <dir>/index.html), so extension-less /dist/* misses are rewritten to the
         # app shell and the router takes over. Real asset misses still 404.

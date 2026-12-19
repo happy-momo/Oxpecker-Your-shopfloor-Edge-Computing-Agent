@@ -5,11 +5,11 @@ Layout:
         config/    domain models + configuration loading
         core/      asset registry + knowledge store
         analytics/ deterministic time-series fact engine
-        ingest/    data source adapters (simulator/REST/MQTT/OPC-UA/Modbus)
+        ingest/    data source adapters (REST/MQTT/OPC-UA/Modbus)
         llm/       nanobot SDK gateway + context injection + degradation
         report/    report generation & archiving
         learn/     historical learning loop
         qa/        question-answer engine
 """
 
-__version__ = "0.9.3"
+__version__ = "0.10.0"

@@ -262,9 +262,12 @@ def test_validate_suggestion_recovers_echoed_line_only_when_exact() -> None:
 @pytest.fixture
 async def opcua_server():
     from asyncua import Server, ua
+    from conftest import _free_port
     server = Server()
     await server.init()
-    endpoint = "opc.tcp://127.0.0.1:4840/testdiscovery"
+    # random free port: a hard-coded 4840 collides with a locally running
+    # pressline simulator during live-deployment testing
+    endpoint = f"opc.tcp://127.0.0.1:{_free_port()}/testdiscovery"
     server.set_endpoint(endpoint)
     idx = await server.register_namespace("http://test.local/oxpecker")
     objects = server.nodes.objects

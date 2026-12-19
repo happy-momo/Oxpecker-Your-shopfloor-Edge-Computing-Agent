@@ -1,23 +1,26 @@
-"""End-to-end business-flow tests (0.4.4).
+"""End-to-end business-flow tests (0.4.4, migrated to real OPC UA in 0.10.0).
 
 These walk the FULL pipeline the way a plant shift actually uses it, against
-the real HTTP surface with a real simulator source and the real analysis
-engine — no mocked analytics:
+the real HTTP surface with the REAL press-line OPC UA simulator (session
+fixture) and the real analysis engine — no mocked analytics:
 
   Flow 1  collect→analyze→alert→ack(note)→feedback→audit
-          a failing pump (spike regime) produces a real critical snapshot,
-          a real alert, the operator's handling note lands in the feedback
-          ledger and the audit runlog, and a re-run does NOT re-alert while
-          the ack is active (dedup).
+          a robot servo overheat (injected through the writable LineControl
+          node) produces a real critical snapshot, a real alert, the
+          operator's handling note lands in the feedback ledger and the
+          audit runlog, and a re-run does NOT re-alert while the ack is
+          active (dedup).
   Flow 2  QA gate: no data → deterministic refusal, model untouched;
           with a fresh snapshot → answer returned with snapshot provenance.
   Flow 3  threshold PATCH → next analysis honors the new band → audited.
-  Flow 4  offline machine: consecutive empty windows → OFFLINE status →
-          data-fault alert → fleet stats reflect the MTTA/alerts.
+  Flow 4  dead PLC segment: a source pointing at an unlistened endpoint →
+          consecutive empty windows → OFFLINE status → data-fault alert →
+          fleet stats reflect the MTTA/alerts.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from datetime import datetime, timedelta, UTC
@@ -33,26 +36,41 @@ from oxpecker.config.model import AdviserConfig, AssetSpec, MetricSpec, SourceKi
 from oxpecker.core.asset_store import AssetStore  # noqa: E402
 from oxpecker.core.scheduler import Supervisor  # noqa: E402
 from oxpecker.ingest import create_source  # noqa: E402
+from simulation.pressline.server import control_node_id  # noqa: E402
 
 
-def _config(tmp: Path, *, regime: str = "clean") -> dict:
+def _node_map() -> dict[str, str]:
+    """pump1 aliases the OP60 unload robot: temp=servo temp, vibration=arm."""
+    from conftest import device_node_map
+    dev = device_node_map("robot_out")
+    return {"temp": dev["temp"], "vibration": dev["vibration"]}
+
+
+def _metrics() -> list[dict]:
+    # persist=2 over the device's 1 s re-stamp cadence: a 2.5 s window carries
+    # ~3 unique samples — enough for the overheat step to persist as critical
+    return [{"key": "temp", "unit": "degC", "warn_max": 68,
+             "crit_max": 73, "persist": 2},
+            {"key": "vibration", "unit": "mm/s", "warn_max": 7.1,
+             "crit_max": 9.0, "persist": 2}]
+
+
+def _config(tmp: Path, endpoint: str) -> dict:
     return {
         "workspace": str(tmp / "ws"),
         # loopback bind: keeps the no-PIN loopback write exemption (0.8.8 P0-3)
         "hmi_host": "127.0.0.1",
         "data_freshness_s": 300,
         "assets": [{
-            "asset_id": "pump1", "name": "Feed Pump", "kind": "pump",
-            "window_s": 60, "sample_freq_s": 1.0,
-            "metrics": [{"key": "temp", "unit": "degC", "warn_max": 68,
-                         "crit_max": 73, "persist": 2, "min_samples": 5},
-                        {"key": "vibration", "unit": "mm/s", "warn_max": 7.1,
-                         "crit_max": 9.0, "persist": 2}],
+            "asset_id": "pump1", "name": "Unload Robot", "kind": "robot",
+            # 5 s analysis window @ 1 Hz matches the robot's 1 s device tick:
+            # a short warm-up fills it past the 0.8 read-gate coverage bar
+            "window_s": 5, "sample_freq_s": 1.0,
+            "metrics": _metrics(),
         }],
         "sources": [{
-            "kind": "simulator", "asset_id": "pump1",
-            "params": {"sample_freq_s": 1.0, "regime": regime, "seed": 7,
-                         "base_temp": 78.0},
+            "kind": "opcua", "asset_id": "pump1", "url": endpoint,
+            "poll_interval_s": 0.2, "params": {"node_map": _node_map()},
         }],
     }
 
@@ -75,24 +93,22 @@ def _client(tmp: Path, cfg: dict) -> TestClient:
     return TestClient(create_app(p, gateway=_StubGateway()))
 
 
-def _supervisor(tmp: Path, cfg: dict) -> tuple[Supervisor, AssetSpec]:
+def _supervisor(tmp: Path, endpoint: str) -> tuple[Supervisor, AssetSpec]:
     """A Supervisor wired against the SAME workspace as the HTTP config."""
     ws = tmp / "ws"
     asset = AssetSpec(
-        asset_id="pump1", name="Feed Pump", kind="pump", window_s=60,
+        asset_id="pump1", name="Unload Robot", kind="robot", window_s=5,
         sample_freq_s=1.0,
         metrics=[MetricSpec(key="temp", unit="degC", warn_max=68, crit_max=73,
-                            persist=2, min_samples=5),
+                            persist=2),
                  MetricSpec(key="vibration", unit="mm/s", warn_max=7.1,
                             crit_max=9.0, persist=2)],
     )
     config = AdviserConfig(workspace=ws, assets=[asset],
-                           sources=[SourceSpec(kind=SourceKind.SIMULATOR,
-                                               asset_id="pump1",
-                                               params={"sample_freq_s": 1.0,
-                                                       "regime": "clean",
-                                                       "seed": 7,
-                                                       "base_temp": 78.0})])
+                           sources=[SourceSpec(kind=SourceKind.OPCUA,
+                                               asset_id="pump1", url=endpoint,
+                                               poll_interval_s=0.2,
+                                               params={"node_map": _node_map()})])
     store = AssetStore(ws)
     sup = Supervisor(config=config, store=store,  # type: ignore[arg-type]
                      gateway=_StubGateway(), report_gen=None,  # type: ignore[arg-type]
@@ -100,75 +116,122 @@ def _supervisor(tmp: Path, cfg: dict) -> tuple[Supervisor, AssetSpec]:
     return sup, asset
 
 
-def _snapshot_via_pipeline(sup: Supervisor, asset: AssetSpec, regime: str,
-                           base_temp: float = 78.0) -> dict:
-    """One real collect→analyze→archive round with the given simulator regime."""
-    src = create_source(SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1",
-                                   params={"sample_freq_s": 1.0, "regime": regime,
-                                           "seed": 7, "base_temp": base_temp}))
-    import asyncio
-    return asyncio.run(sup.run_once(asset, src))
+def _spec(endpoint: str) -> SourceSpec:
+    return SourceSpec(kind=SourceKind.OPCUA, asset_id="pump1", url=endpoint,
+                      poll_interval_s=0.2, params={"node_map": _node_map()})
+
+
+async def _warm_source(endpoint: str):
+    """A connected source whose poll loop is already accumulating samples.
+
+    run_once pulls [now-60s, now) — the deployed shape: the scheduler's source
+    has been polling for a while BEFORE the analysis tick. A fresh source
+    would see an empty buffer at tick time (the old simulator returned rows
+    synchronously; a real connector cannot). MUST be created inside the same
+    event loop that later pulls/closes it — the poll task is loop-bound.
+    """
+    src = create_source(_spec(endpoint))
+    now = datetime.now(UTC)
+    await src.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
+    return src
+
+
+async def _drain(src) -> None:
+    """Consume the post-run accumulation so the NEXT run_once window is fresh."""
+    end = datetime.now(UTC) + timedelta(seconds=1)
+    await src.pull(end - timedelta(seconds=120), end)
+
+
+def _snapshot_via_pipeline(sup: Supervisor, asset: AssetSpec,
+                           endpoint: str) -> dict:
+    """One real collect→analyze→archive round against the live simulator."""
+    async def run():
+        src = await _warm_source(endpoint)
+        try:
+            await asyncio.sleep(4.5)   # ~5 unique device stamps ≈ full 5 s window
+            snap = await sup.run_once(asset, src)
+            await _drain(src)
+            return snap
+        finally:
+            await src.aclose()
+    return asyncio.run(run())
+
+
+def _inject_overheat(sim, on: bool) -> None:
+    """Drive the REAL writable LineControl nodes (the HMI-side fault path)."""
+    if on:
+        sim.ua_write(control_node_id("InjectAsset"), "robot_out")
+        sim.ua_write(control_node_id("InjectFault"), 301)
+    else:
+        sim.ua_write(control_node_id("ClearFaults"), 1)
+    # _watch_control polls at 0.5 s — let it apply before the next window
+    import time
+    time.sleep(1.0)
 
 
 # --------------------------------------------------------------------------- #
 # Flow 1: collect→analyze→alert→ack(note)→feedback→audit + dedup
 # --------------------------------------------------------------------------- #
-def test_flow_collect_alert_ack_feedback_audit(tmp_path: Path) -> None:
+def test_flow_collect_alert_ack_feedback_audit(tmp_path: Path,
+                                               pressline_server) -> None:
     tmp = tmp_path
-    cfg = _config(tmp, regime="spike")
+    cfg = _config(tmp, pressline_server.endpoint)
     c = _client(tmp, cfg)
+    sup, asset = _supervisor(tmp, pressline_server.endpoint)
 
-    # 1. a real spike window through the real engine → critical snapshot
-    sup, asset = _supervisor(tmp, cfg)
-    snap = _snapshot_via_pipeline(sup, asset, regime="spike")
-    assert snap["asset_id"] == "pump1"
-    assert snap["sample_count"] > 0
-    assert snap["status"] in ("healthy", "partial")
-    # the spike regime drives temp above crit_max=73 → critical level
-    assert snap["overall_level"] == "critical", snap["headline"]
+    _inject_overheat(pressline_server, on=True)
+    try:
+        # 1. a real overheat window through the real engine → critical snapshot
+        snap = _snapshot_via_pipeline(sup, asset, pressline_server.endpoint)
+        assert snap["asset_id"] == "pump1"
+        assert snap["sample_count"] > 0
+        assert snap["status"] in ("healthy", "partial")
+        # servo temp ≈94℃ above crit_max=73 → critical level
+        assert snap["overall_level"] == "critical", snap["headline"]
 
-    # 2. the alert loop derives + persists one critical alert
-    from oxpecker.server.alerts import publish_alert
-    import asyncio
-    state = c.app.state.edge
-    asyncio.run(publish_alert(state, "pump1", snap))
-    alerts = c.get("/api/assets/pump1/alerts").json()["data"]
-    assert len(alerts) == 1 and alerts[0]["subject"] == "critical"
+        # 2. the alert loop derives + persists one critical alert
+        from oxpecker.server.alerts import publish_alert
+        state = c.app.state.edge
+        asyncio.run(publish_alert(state, "pump1", snap))
+        alerts = c.get("/api/assets/pump1/alerts").json()["data"]
+        assert len(alerts) == 1 and alerts[0]["subject"] == "critical"
 
-    # 3. run the same snapshot again → dedup holds (one active critical alert)
-    asyncio.run(publish_alert(state, "pump1", snap))
-    assert len(c.get("/api/assets/pump1/alerts").json()["data"]) == 1
+        # 3. run the same snapshot again → dedup holds (one active critical alert)
+        asyncio.run(publish_alert(state, "pump1", snap))
+        assert len(c.get("/api/assets/pump1/alerts").json()["data"]) == 1
 
-    # 4. operator acks WITH a handling note
-    ts_val = alerts[0]["ts"]
-    r = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
-               json={"ts": ts_val, "note": "更换轴承后振动恢复正常"})
-    assert r.json()["data"]["acked"] is True
+        # 4. operator acks WITH a handling note
+        ts_val = alerts[0]["ts"]
+        r = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
+                   json={"ts": ts_val, "note": "更换轴承后振动恢复正常"})
+        assert r.json()["data"]["acked"] is True
 
-    # 5. the note reached the feedback ledger (learn-loop raw material)…
-    fb = c.get("/api/assets/pump1/feedback").json()["data"]
-    assert any("告警处理" in f["note"] and "轴承" in f["note"] for f in fb)
-    # …and the ack is audited with actor + elapsed
-    rl = c.get("/api/assets/pump1/runlog", params={"limit": 50}).json()["data"]["rows"]
-    ack_rows = [e for e in rl if e["kind"] == "ack"]
-    assert ack_rows and ack_rows[0]["outcome"] == "ok"
+        # 5. the note reached the feedback ledger (learn-loop raw material)…
+        fb = c.get("/api/assets/pump1/feedback").json()["data"]
+        assert any("告警处理" in f["note"] and "轴承" in f["note"] for f in fb)
+        # …and the ack is audited with actor + elapsed
+        rl = c.get("/api/assets/pump1/runlog", params={"limit": 50}).json()["data"]["rows"]
+        ack_rows = [e for e in rl if e["kind"] == "ack"]
+        assert ack_rows and ack_rows[0]["outcome"] == "ok"
 
-    # 6. a NEW critical alert may now fire (ack freed the dedup key)…
-    snap2 = _snapshot_via_pipeline(sup, asset, regime="spike")
-    asyncio.run(publish_alert(state, "pump1", snap2))
-    fresh = [a for a in c.get("/api/assets/pump1/alerts").json()["data"]
-             if a["subject"] == "critical"]
-    assert len(fresh) == 1, "after ack, a new critical must alert exactly once"
+        # 6. a NEW critical alert may now fire (ack freed the dedup key)…
+        snap2 = _snapshot_via_pipeline(sup, asset, pressline_server.endpoint)
+        asyncio.run(publish_alert(state, "pump1", snap2))
+        fresh = [a for a in c.get("/api/assets/pump1/alerts").json()["data"]
+                 if a["subject"] == "critical"]
+        assert len(fresh) == 1, "after ack, a new critical must alert exactly once"
+    finally:
+        _inject_overheat(pressline_server, on=False)
 
 
 # --------------------------------------------------------------------------- #
 # Flow 2: QA gate — refusal without data, provenance with data
 # --------------------------------------------------------------------------- #
-def test_flow_qa_gate_then_answer_with_provenance(tmp_path: Path) -> None:
+def test_flow_qa_gate_then_answer_with_provenance(tmp_path: Path,
+                                                  pressline_server) -> None:
     tmp = tmp_path
-    cfg = _config(tmp)
+    cfg = _config(tmp, pressline_server.endpoint)
     c = _client(tmp, cfg)
-    import asyncio
     state = c.app.state.edge
     asset = state.config.asset("pump1")
 
@@ -181,10 +244,14 @@ def test_flow_qa_gate_then_answer_with_provenance(tmp_path: Path) -> None:
     assert any(e["kind"] == "qa" and e["outcome"] == "gated" for e in rl)
 
     # seed a fresh snapshot via the app's real pipeline → answer with provenance
-    src = create_source(SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1",
-                                   params={"sample_freq_s": 1.0, "regime": "clean",
-                                           "seed": 7, "base_temp": 78.0}))
-    snap = asyncio.run(state.supervisor.run_once(asset, src))
+    async def seed():
+        src = await _warm_source(pressline_server.endpoint)
+        try:
+            await asyncio.sleep(4.5)
+            return await state.supervisor.run_once(asset, src)
+        finally:
+            await src.aclose()
+    snap = asyncio.run(seed())
     assert snap["sample_count"] > 0
     r = c.post("/api/assets/pump1/ask", json={"question": "当前状态如何？"}).json()
     assert r["ok"] is True
@@ -220,26 +287,39 @@ def test_flow_qa_gate_then_answer_with_provenance(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # Flow 3: threshold PATCH → next analysis honors the new band → audited
 # --------------------------------------------------------------------------- #
-def test_flow_threshold_edit_changes_verdict(tmp_path: Path) -> None:
+def test_flow_threshold_edit_changes_verdict(tmp_path: Path,
+                                             pressline_server) -> None:
     tmp = tmp_path
-    cfg = _config(tmp, regime="spike")
+    cfg = _config(tmp, pressline_server.endpoint)
     c = _client(tmp, cfg)
-    import asyncio
     state = c.app.state.edge
     asset = state.config.asset("pump1")
-    src = create_source(SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1",
-                                   params={"sample_freq_s": 1.0, "regime": "spike",
-                                           "seed": 7, "base_temp": 78.0}))
-    snap = asyncio.run(state.supervisor.run_once(asset, src))
-    assert snap["overall_level"] == "critical"  # temp above 73
 
-    # raise crit_max above the spike → same data, no critical anymore
-    r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
-                json={"crit_max": 200}).json()
-    assert r["ok"] is True and "crit_max" in r["data"]["changed"]
-    # the edit landed on the LIVE spec the supervisor's next analysis reads
-    snap2 = asyncio.run(state.supervisor.run_once(asset, src))
-    assert snap2["overall_level"] != "critical"
+    _inject_overheat(pressline_server, on=True)
+    try:
+        async def run():
+            src = await _warm_source(pressline_server.endpoint)
+            try:
+                await asyncio.sleep(4.5)
+                first = await state.supervisor.run_once(asset, src)
+                assert first["overall_level"] == "critical"  # temp above 73
+
+                # raise crit_max above the overheat step → same data, no critical
+                r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                            json={"warn_max": 150, "crit_max": 200}).json()
+                assert r["ok"] is True and "crit_max" in r["data"]["changed"]
+                # the edit landed on the LIVE spec the next analysis reads
+                await _drain(src)
+                await asyncio.sleep(4.5)
+                second = await state.supervisor.run_once(asset, src)
+                await _drain(src)
+                return second
+            finally:
+                await src.aclose()
+        snap2 = asyncio.run(run())
+        assert snap2["overall_level"] != "critical"
+    finally:
+        _inject_overheat(pressline_server, on=False)
 
     # audited with from→to
     rl = c.get("/api/assets/pump1/runlog").json()["data"]["rows"]
@@ -250,25 +330,32 @@ def test_flow_threshold_edit_changes_verdict(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 # Flow 4: disconnection → OFFLINE → data-fault alert → stats
 # --------------------------------------------------------------------------- #
-def test_flow_offline_alert_and_stats(tmp_path: Path) -> None:
+def test_flow_offline_alert_and_stats(tmp_path: Path, dead_opcua_url) -> None:
     tmp = tmp_path
-    cfg = _config(tmp)
+    # a REAL dead segment: valid OPC UA endpoint, nothing listening
+    cfg = _config(tmp, dead_opcua_url)
     c = _client(tmp, cfg)
-    sup, asset = _supervisor(tmp, cfg)
-    import asyncio
+    sup, asset = _supervisor(tmp, dead_opcua_url)
 
     state = c.app.state.edge
     from oxpecker.server.alerts import publish_alert
 
-    # 4 consecutive empty windows (max_empty_windows default 3) → OFFLINE
-    statuses = []
-    for _ in range(4):
-        src = create_source(SourceSpec(kind=SourceKind.SIMULATOR,
-                                       asset_id="pump1",
-                                       params={"regime": "offline"}))
-        snap = asyncio.run(sup.run_once(asset, src))
-        statuses.append(snap["status"])
-        asyncio.run(publish_alert(state, "pump1", snap))
+    # 4 consecutive failed pulls (max_empty_windows default 3) → OFFLINE
+    async def four_rounds():
+        src = create_source(_spec(dead_opcua_url))
+        # fast-fail the connect wait: this test wants the empty-window path,
+        # not four full 10 s connection timeouts
+        src._timeout_s = 1.0
+        statuses = []
+        try:
+            for _ in range(4):
+                snap = await sup.run_once(asset, src)
+                statuses.append(snap["status"])
+                await publish_alert(state, "pump1", snap)
+        finally:
+            await src.aclose()
+        return statuses
+    statuses = asyncio.run(four_rounds())
     assert statuses[-1] == "offline"
     # the offline data-fault produced exactly one alert
     alerts = c.get("/api/assets/pump1/alerts").json()["data"]

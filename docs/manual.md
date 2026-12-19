@@ -194,6 +194,13 @@ archived snapshot. 0 表示不限（边缘磁盘不建议）；剪枝随每次�
 
 ## 3. Connectors 连接器
 
+Four kinds ship today: `opcua`, `modbus`, `mqtt`, `rest`. Demos and drills
+are fed by the external [press-line simulator](../simulation/README.md)
+over standard OPC UA — the demo path is the deployment path.
+
+内置四种连接器：`opcua`、`modbus`、`mqtt`、`rest`。演示与演练由外部
+[冲压线仿真器](../simulation/README.md)经标准 OPC UA 供数——演示链路即部署链路。
+
 Sources are top-level entries referencing their asset by ID:
 
 ```jsonc
@@ -395,8 +402,9 @@ replace the code/image; the workspace volume is untouched. Retention caps
 
 - **PIN**: required for any network-exposed binding. Without it, write/scan
   endpoints are loopback-only *and only when the server binds loopback*.
-  The built-in demo config is exempt (simulator + mock gateway).
+  The built-in demo config is exempt (press-line simulation + mock gateway).
   网络暴露必设 PIN；无 PIN 时写/扫描端点仅限 loopback 且服务须绑定 loopback。
+  内置 demo 配置豁免（冲压线仿真 + mock 网关）。
 - **TLS**: terminate at a reverse proxy; SSE needs `proxy_buffering off`
   and a read timeout above the task ceiling. Copy-ready nginx/Caddy configs
   in the [deployment guide](../deploy/README.md#7-tls-termination-required-in-production).

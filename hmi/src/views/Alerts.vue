@@ -13,6 +13,7 @@
 // 持续时长: now − ts, re-ticked every 30s (live duration without a per-second
 // render storm). Filters persist in localStorage (shift handover).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   createColumnHelper, FlexRender, getCoreRowModel, useVueTable,
   type ColumnDef, type RowData,
@@ -43,6 +44,7 @@ declare module '@tanstack/table-core' {
 }
 
 const rt = useRuntime()
+const { locale } = useI18n()
 
 // --------------------------------------------------------------- filters --
 function readFilter(key: string, fallback = ''): string {
@@ -67,22 +69,27 @@ watch(fAsset, (v) => saveFilter('ea_alert_asset', v || ''))
 watch(fSeverity, (v) => saveFilter('ea_alert_sev', v || ''))
 watch(fAcked, (v) => saveFilter('ea_alert_acked', v))
 
+// labelKey (not a baked label): setup-time i18n.global.t froze the chips and
+// select options in the boot language — a locale switch left them stale until
+// remount (live-journey regression). Resolve through $t at render time.
 const severities = [
-  { value: 'warn', label: i18n.global.t('meta.level.warn') },
-  { value: 'critical', label: i18n.global.t('meta.state.critical') },
-  { value: 'offline', label: i18n.global.t('meta.state.offline') },
-  { value: 'stale', label: i18n.global.t('meta.state.stale') },
+  { value: 'warn', labelKey: 'meta.level.warn' },
+  { value: 'critical', labelKey: 'meta.state.critical' },
+  { value: 'offline', labelKey: 'meta.state.offline' },
+  { value: 'stale', labelKey: 'meta.state.stale' },
 ]
 
 const ACKED_OPTS = [
-  { value: 'open', label: i18n.global.t('alerts.open') },
-  { value: 'acked', label: i18n.global.t('alerts.acked') },
-  { value: 'all', label: i18n.global.t('alerts.all') },
+  { value: 'open', labelKey: 'alerts.open' },
+  { value: 'acked', labelKey: 'alerts.acked' },
+  { value: 'all', labelKey: 'alerts.all' },
 ]
 
 // Reka Select forbids empty-string item values, so the "all" option carries a
 // sentinel and a computed accessor maps it to the filter's '' (open) state.
 const ALL_ASSETS = 'all-assets'
+const ackedLabelKey = computed(() =>
+  ACKED_OPTS.find((o) => o.value === fAcked.value)?.labelKey || 'alerts.open')
 const fAssetSel = computed<string>({
   get: () => fAsset.value || ALL_ASSETS,
   set: (v: string) => { fAsset.value = v === ALL_ASSETS ? '' : v },
@@ -216,13 +223,16 @@ function closeDialog(): void {
           :aria-pressed="fSeverity === s.value"
           @click="fSeverity = fSeverity === s.value ? '' : s.value"
         >
-          <span class="al-chip-label">{{ s.label }}</span>
+          <span class="al-chip-label">{{ $t(s.labelKey) }}</span>
           <span class="al-chip-n mono">{{ counts[s.value] || 0 }}</span>
         </button>
       </div>
 
       <div class="al-filters">
-        <SelectRoot v-model="fAssetSel">
+        <!-- :key=locale — Reka caches the selected item's text internally;
+             a locale switch left the trigger showing the old language until
+             the dropdown was reopened (live-journey regression) -->
+        <SelectRoot :key="'asset-' + locale" v-model="fAssetSel">
           <SelectTrigger class="al-sel" :aria-label="$t('alerts.filterAsset')">
             <SelectValue :placeholder="fAsset ? assetName(fAsset) : $t('alerts.allAssets')" />
           </SelectTrigger>
@@ -237,16 +247,16 @@ function closeDialog(): void {
           </SelectContent>
         </SelectRoot>
 
-        <SelectRoot v-model="fAcked">
+        <SelectRoot :key="'acked-' + locale" v-model="fAcked">
           <SelectTrigger class="al-sel" :aria-label="$t('alerts.filterAcked')">
-            <SelectValue :placeholder="ACKED_OPTS.find((o) => o.value === fAcked)?.label || $t('alerts.open')" />
+            <SelectValue :placeholder="$t(ackedLabelKey)" />
           </SelectTrigger>
           <SelectContent class="al-pop" position="popper" :side-offset="4">
             <SelectItem
               v-for="o in ACKED_OPTS" :key="o.value"
               :value="o.value" class="al-pop-item"
             >
-              <SelectItemText>{{ o.label }}</SelectItemText>
+              <SelectItemText>{{ $t(o.labelKey) }}</SelectItemText>
             </SelectItem>
           </SelectContent>
         </SelectRoot>

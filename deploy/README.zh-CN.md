@@ -21,8 +21,8 @@ powershell -ExecutionPolicy Bypass -File deploy\install.ps1
 ```
 
 脚本自动探测部署形态（有 Docker → Compose；无 → Linux systemd / Windows
-原生 venv），一步完成：生成 `config.json`（Simulator 演示数据源，跑起来
-就能看到完整分析流）、生成随机 `hmi_pin` 与凭据加密密钥、构建/安装并
+原生 venv），一步完成：生成 `config.json`（冲压线演示资产，经 OPC UA
+供数，跑起来就能看到完整分析流）、生成随机 `hmi_pin` 与凭据加密密钥、构建/安装并
 启动服务、健康检查、打印访问地址与 PIN。Windows 原生路径还会注册登录
 自启计划任务（`-NoAutostart` 可关闭）。
 
@@ -32,12 +32,14 @@ bash deploy/install.sh --systemd   # 强制裸机 systemd 路径
 bash deploy/install.sh --demo      # 不生成 PIN（须 loopback 或反代之后）
 bash deploy/install.sh --port 8080
 bash deploy/install.sh --with-llm  # 连同本地推理一起部署（Ollama + 拉模型）
+bash deploy/install.sh --with-sim  # 连同冲压线 OPC UA 仿真器一起运行
 ```
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Native      # 强制原生 venv 路径
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Docker      # 强制 Docker Desktop 路径
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -WithLLM     # 连同 Ollama 一起装
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -WithSim     # 连同冲压线仿真器一起运行
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Port 8080 -NoAutostart
 ```
 
@@ -46,6 +48,12 @@ powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Port 8080 -NoAutost
 裸机路径安装主机版 Ollama 并后台拉模型。首次拉取需下载数 GB，完成前
 分析功能优雅降级，采集不受影响。也可单独启用：
 `docker compose --profile llm up -d`。
+
+`--with-sim` / `-WithSim`：启动独立的[冲压线仿真器](../simulation/README.md)，
+见 [§2.2](#22-冲压线仿真器sim-profile)。Docker 路径启用 compose 的 `sim`
+profile，并把新生成的样例配置改指 `opc.tcp://pressline-sim:4840`；裸机路径
+后台运行仿真器（systemd 单元 / Windows 登录任务 + 后台进程），监听
+`opc.tcp://127.0.0.1:4840`——样例配置默认就指向这里。
 
 产物不版本化：`deploy/config.json`（含 PIN）、`deploy/.env` /
 `deploy/credential.key`（含 `OXPECKER_CREDENTIAL_KEY`）、`deploy/data/`
@@ -102,6 +110,7 @@ docker compose up -d            # 直接拉取发布镜像（推荐，边缘机�
 | 变量 | 默认 | 用途 |
 |---|---|---|
 | `OXPECKER_PORT` | `8000` | 宿主机发布的 HMI/API 端口 |
+| `OXPECKER_SIM_PORT` | `4840` | 宿主机发布的冲压线仿真器端口（`sim` profile） |
 | `OXPECKER_CREDENTIAL_KEY` | 空 | 加密连接器凭据的 Fernet 密钥；HMI 保存凭据后必需。生成：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OXPECKER_OLLAMA_API_BASE` | 空 | 在工作区副本中重写所有 loopback provider 的 `apiBase`（显式配置的远程网关不受影响）。`llm` profile 用 `http://ollama:11434/v1`；宿主机 Ollama 用 host-gateway 地址 |
 | `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` | 须大于 `providers.timeout_s`，保证只有 Oxpecker 客户端超时先生效 |
@@ -116,10 +125,11 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.3
+  ghcr.io/happy-momo/oxpecker:0.10.0
 ```
 
-不挂配置时镜像用内置 demo 配置兜底（5 台模拟设备、DEMO 标记、**无 PIN**）——
+不挂配置时镜像用内置 demo 配置兜底：八台设备的冲压线演示——entrypoint
+在容器内拉起冲压线仿真器，agent 走真实 OPC UA 采集（DEMO 标记、**无 PIN**）——
 只适合 loopback 上的首次评估，绝不可暴露局域网。对厂区网络开放端口前，
 务必挂载自己的配置并设好 `hmi_pin`。
 
@@ -137,6 +147,31 @@ profile 追加 Ollama 容器 + 一次性初始化任务（拉取 `nanobot.runtim
 权重持久化在 `deploy/ollama/`；模型就绪前分析优雅降级，采集不受影响。
 一键脚本（`--with-llm`）会自动写好这条 `.env`。修改模型预设时请同步
 `OXPECKER_LLM_MODELS` 与 `nanobot.runtime.json`。
+
+### 2.2 冲压线仿真器（`sim` profile）
+
+汽车覆盖件冲压线 OPC UA 仿真器内置在同一镜像里，扮演真实部署的设备端——
+agent 连它和连远程厂内 PLC 完全一样。节点地址表、剧本时间线与故障注入
+节点见 [simulation/README.md](../simulation/README.md)。
+
+```bash
+# agent 容器 + 独立仿真容器（分布式演练）
+docker compose --profile sim up -d
+```
+
+- `pressline-sim` 服务把 `4840` 发布到宿主机（`OXPECKER_SIM_PORT` 可改），
+  裸机 agent 可用 `opc.tcp://127.0.0.1:4840`；compose 内的 agent 必须用
+  服务名 `opc.tcp://pressline-sim:4840`（容器自己的 loopback 不是宿主机的）。
+- `config.sample.json` 就是现成的"对接仿真器"样例；一键脚本 `--with-sim`
+  会自动改好新生成副本的端点。
+- HMI 配置步骤：配置管理器 → 新增资产 → 连接器选 `OPC UA`、填上述端点 →
+  **扫描**发现冲压线节点（含工程单位）→ 映射指标（NodeId 可直接抄
+  [simulation/README.md](../simulation/README.md) 的地址表）→ 连接测试 → 保存。
+- 裸机：`bash deploy/install.sh --with-sim`（systemd 单元 `oxpecker-sim`，
+  仅 loopback）或 `powershell ... install.ps1 -WithSim`（后台进程 + 登录
+  任务），或手动：`python -m simulation.pressline --port 4840`。
+- 故障演练：用任意 OPC UA 客户端（如 UaExpert）写 `LineControl` 节点即可
+  注入轴承磨损、模具崩刃或全线急停，在 HMI 观察告警与降级路径。
 
 ## 3. systemd 裸机
 

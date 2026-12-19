@@ -18,7 +18,6 @@ from typing import Any
 # Enums / value objects
 # --------------------------------------------------------------------------- #
 class SourceKind(str, Enum):
-    SIMULATOR = "simulator"
     MQTT = "mqtt"
     OPCUA = "opcua"
     MODBUS = "modbus"
@@ -195,7 +194,7 @@ class AssetSpec:
 class SourceSpec:
     kind: SourceKind
     asset_id: str
-    # simulator params
+    # protocol-specific params (node_map / register_map / json_path ...)
     params: dict[str, Any] = field(default_factory=dict)
     # transport
     url: str = ""
@@ -315,7 +314,7 @@ class AdviserConfig:
     # (abnormal disconnection), as opposed to a transient gap.
     max_empty_windows: int = 3
     # N9: regime label injected by the scheduler (replaces the hardcoded
-    # "degrade"); a transport label, not the simulator's internal regime.
+    # "degrade"); a transport label for the analysis snapshot.
     analysis_regime: str = "clean"
     # v0.8: read gate strictness. "strict" (default) = the read gate also
     # rejects snapshots whose state classifies as offline/unknown/insufficient

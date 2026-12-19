@@ -58,20 +58,25 @@ def test_deploy_files_present() -> None:
         assert (ROOT / rel).exists(), f"deployment artifact missing: {rel}"
 
 def test_dockerfile_boot_chain() -> None:
-    """The container entrypoint must survive argparse AND serve the SPA.
+    """The container boot chain must survive argparse AND serve the SPA.
 
-    Regression guards for three image-only failures CI's build-only job let
-    through: (1) CMD used `serve --host/--port` flags that only `web`
+    Regression guards for image-only failures CI's build-only job let through:
+    (1) the boot command used `serve --host/--port` flags that only `web`
     accepts — argparse exited on boot; (2) the HMI bundle was COPYed but
     never findable (no OXPECKER_HMI_DIST); (3) nanobot.runtime.json (the
     default defaults.config_path target) was absent from the image.
+    Since 0.10.0 CMD runs docker/entrypoint.py, which spawns the demo
+    press-line simulator then starts `oxpecker web` — the guards follow the
+    chain into that file.
     """
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    cmd = next((ln for ln in dockerfile.splitlines() if ln.startswith("CMD ")), "")
-    cmd_flat = cmd.replace(" ", "").replace("\\", "") + dockerfile.splitlines()[
-        dockerfile.splitlines().index(cmd) + 1].replace(" ", "").replace("\\", "")
-    assert 'oxpecker","web"' in cmd_flat, f"CMD must run `web`: {cmd}"
-    assert '"serve"' not in cmd_flat
+    assert "entrypoint.py" in dockerfile, "CMD must run the demo-aware entrypoint"
+    assert "COPY simulation ./simulation" in dockerfile, (
+        "the zero-config demo needs the press-line simulator in the image")
+    entry = (ROOT / "docker" / "entrypoint.py").read_text(encoding="utf-8")
+    assert '"oxpecker", "web"' in entry, f"entrypoint must run `web`: {entry[:200]}"
+    assert '"serve"' not in entry
+    assert "simulation.pressline" in entry, "demo configs must start the simulator"
     assert "OXPECKER_HMI_DIST" in dockerfile, "HMI dist must be resolvable in-image"
     assert "COPY nanobot.runtime.json" in dockerfile, (
         "default runtime config must be in the image or the LLM gateway fails"

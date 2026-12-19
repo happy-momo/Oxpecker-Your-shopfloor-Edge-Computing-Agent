@@ -7,7 +7,6 @@ import hashlib
 import ipaddress
 import json
 import math
-import os
 import re
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
@@ -21,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from ..config.loader import asset_from_dict
 from ..config.model import AssetSpec, SourceKind, SourceSpec
-from ..core.asset_store import _replace_retry
+from ..core.asset_store import persist_config_json
 from ..core.runlog import log_run_event
 from ..ingest import create_source
 from ..server.deps import AppState
@@ -31,10 +30,10 @@ from ..errors import OxError, _MSG
 router = APIRouter(prefix="/api", tags=["configuration"])
 _ASSET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _METRIC_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
-# kinds the asset form may enable today (REST needs credentials, simulator is
-# demo-only; others are not wired yet — validated in _validate_asset below)
+# kinds the asset form may enable today (REST needs credentials; others are
+# validated in _validate_asset below)
 _ENABLED_SOURCE_KINDS: tuple[SourceKind, ...] = (
-    SourceKind.SIMULATOR, SourceKind.REST, SourceKind.MQTT,
+    SourceKind.REST, SourceKind.MQTT,
     SourceKind.OPCUA, SourceKind.MODBUS,
 )
 _ALLOWED_HEADERS = {"authorization", "x-api-key"}
@@ -125,17 +124,9 @@ def _read_raw(state: AppState) -> dict[str, Any]:
 
 def _write_raw(state: AppState, raw: dict[str, Any]) -> None:
     path = _config_path(state)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    payload = json.dumps(raw, ensure_ascii=False, indent=2).encode("utf-8")
-    try:
-        with open(tmp, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        _replace_retry(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    payload = json.dumps(raw, ensure_ascii=False, indent=2)
+    # bind-mount-safe persist: single-file mounts fall back to inplace write
+    persist_config_json(path, payload)
 
 
 def _source_record(source: SourceSpec) -> dict[str, Any]:
@@ -383,20 +374,6 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         register_map = source.params.get("register_map")
         if not isinstance(register_map, dict) or set(register_map) != keys:
             raise OxError("cfg_source_register_map")
-    else:
-        allowed_params = {"regime", "sample_freq_s"}
-        unknown_params = set(source.params) - allowed_params
-        if unknown_params:
-            raise OxError("cfg_source_unsupported_params_named", kind="Simulator", params=', '.join(sorted(unknown_params)))
-        if any(metric.key not in {"temp", "vibration", "rpm"} for metric in body.metrics):
-            raise OxError("cfg_simulator_metrics")
-        simulated_frequency = source.params.get("sample_freq_s", body.sample_freq_s)
-        if not isinstance(simulated_frequency, (int, float)) or isinstance(simulated_frequency, bool) \
-                or not math.isfinite(simulated_frequency) or simulated_frequency <= 0:
-            raise OxError("cfg_simulator_sample_freq")
-        regime = source.params.get("regime", "clean")
-        if regime not in {"clean", "shift", "spike", "degrade", "offline", "fault"}:
-            raise OxError("cfg_simulator_regime")
     asset = asset_from_dict(_asset_record(body))
     spec = SourceSpec(
         kind=source.kind,
@@ -450,7 +427,7 @@ async def configuration(request: Request) -> Any:
         "assets": assets,
         "credential_store_available": state.credential_vault.available,
         "protocols": {
-            "simulator": "ready", "rest": "ready",
+            "rest": "ready",
             "mqtt": "ready", "opcua": "ready", "modbus": "ready",
         },
     })
@@ -542,7 +519,7 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
         return fail("Test window must be between 5 and 300 seconds", status=400,
                     code="cfg_test_window")
     if body.source.kind not in (
-        SourceKind.SIMULATOR, SourceKind.REST, SourceKind.MQTT,
+        SourceKind.REST, SourceKind.MQTT,
         SourceKind.OPCUA, SourceKind.MODBUS,
     ):
         return fail("This protocol is not wired up yet", status=400,

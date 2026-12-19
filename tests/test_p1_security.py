@@ -46,7 +46,9 @@ def _cfg(tmp: Path, *, trusted: list[str] | None = None,
                        "sample_freq_s": 1.0,
                        "metrics": [{"key": "temp", "unit": "degC",
                                     "norm_max": 68, "persist": 5}]}],
-           "sources": [{"kind": "simulator", "asset_id": "pump1"}]}
+           "sources": [{"kind": "opcua", "asset_id": "pump1",
+                        "url": "opc.tcp://127.0.0.1:48400",
+                        "params": {"node_map": {"temp": "ns=2;s=T"}}}]}
     if trusted is not None:
         cfg["trusted_hosts"] = trusted
     p = tmp / "config.json"

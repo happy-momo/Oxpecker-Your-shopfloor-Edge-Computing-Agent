@@ -17,6 +17,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Download, RefreshCw } from '@lucide/vue'
+import {
+  SelectContent, SelectItem, SelectItemText, SelectRoot, SelectTrigger,
+  SelectValue,
+} from 'reka-ui'
 import { downloadRunlog, fetchRunlog } from '../api'
 import { apiMsg } from '../i18n/apiMsg'
 import { useRuntime } from '../stores/runtime'
@@ -26,7 +30,7 @@ import EmptyState from '../components/EmptyState.vue'
 import { createRequestSequence } from '../utils/requestSequence'
 
 const rt = useRuntime()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // ------------------------------------------------------------------ state --
 interface RunlogRow {
@@ -247,6 +251,22 @@ const gapDays = computed<string[]>(() => {
   <div class="page au-page">
     <!-- ─── selector + kind chips + actions ──────────────────────────────── -->
     <div class="au-top">
+      <!-- asset selector: the header comment always promised one, but the
+           page shipped hard-wired to assets[0] — every other asset's ledger
+           was unreachable from the UI (live-journey regression) -->
+      <SelectRoot :key="'audit-' + locale" v-model="assetId">
+        <SelectTrigger class="au-sel" :aria-label="$t('audit.asset')">
+          <SelectValue :placeholder="rt.assetById(assetId)?.name || assetId || $t('audit.asset')" />
+        </SelectTrigger>
+        <SelectContent class="au-pop" position="popper" :side-offset="4">
+          <SelectItem
+            v-for="a in rt.assets" :key="a.asset_id"
+            :value="a.asset_id" class="au-pop-item"
+          >
+            <SelectItemText>{{ a.name }}</SelectItemText>
+          </SelectItem>
+        </SelectContent>
+      </SelectRoot>
       <div class="au-chips">
         <button
           v-for="k in KINDS"
@@ -379,6 +399,16 @@ const gapDays = computed<string[]>(() => {
 
 .au-top { display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap; }
+.au-sel { display: inline-flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
+  min-height: 34px; min-width: 0; }
+.au-sel:hover { border-color: var(--cyan-dim); }
+.au-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.au-pop { border: 1px solid var(--line-2); background: var(--bg1);
+  border-radius: var(--r-s); z-index: 70; }
+.au-pop-item { padding: 8px 12px; font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
+.au-pop-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
 .au-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .au-chip { display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line); background: var(--bg1);

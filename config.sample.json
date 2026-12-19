@@ -50,43 +50,85 @@
   },
   "assets": [
     {
-      "asset_id": "pump1",
-      "name": "AB Cement Feed Pump",
-      "kind": "pump",
-      "description": "High-pressure feed pump for the cement raw-mill slurry line.",
+      "asset_id": "press_op20",
+      "name": "OP20 2000t Draw Press",
+      "kind": "press",
+      "description": "Six-link 2000 t draw press, the line's takt source (10 SPM).",
       "sample_freq_s": 1.0,
       "window_s": 60,
       "downtime_windows": [],
       "scenario_notes": [
-        "Pump P-201 feeds raw slurry to the cement mill at 30 m3/h nominal.",
-        "Vibration above 4.5 mm/s historically preceded bearing replacement.",
-        "RPM below 1200 suggests upstream flow starvation or cavitation.",
-        "Ambient temperature around the pump house rises in summer afternoons."
+        "Motor current follows the stroke cycle: idle -> downstroke -> stamping peak (~320 A) -> return.",
+        "Slide vibration above 4.0 mm/s historically preceded guide-rail reconditioning.",
+        "Hydraulic pressure pulses with each stroke, mean about 210 bar."
       ],
       "metrics": [
-        { "key": "temp", "unit": "degC", "norm_max": 68,
-          "warn_max": 68, "warn_min": null,
-          "crit_max": 73, "persist": 5, "min_samples": 30,
-          "description": "Bearing housing temperature" },
-        { "key": "vibration", "unit": "mm/s", "norm_max": 3.0,
-          "warn_max": 3.0, "crit_max": 4.5, "persist": 5,
-          "description": "Overall bearing velocity (ISO 10816-3)" },
-        { "key": "rpm", "unit": "rpm", "norm_min": 1200, "norm_max": 1600,
-          "warn_min": 1250, "warn_max": 1620,
-          "crit_min": 1200, "crit_max": 1700, "persist": 5,
-          "description": "Shaft speed (flow starvation < 1200)" }
+        { "key": "slide_vibration", "unit": "mm/s", "norm_max": 3.5,
+          "warn_max": 4.0, "crit_max": 6.0, "persist": 5,
+          "description": "Slide guide-rail velocity (ISO 10816-3)" },
+        { "key": "oil_temp", "unit": "degC", "norm_max": 55,
+          "warn_max": 60, "crit_max": 68, "persist": 5, "min_samples": 30,
+          "description": "Hydraulic oil temperature" },
+        { "key": "motor_current_a", "unit": "A", "norm_max": 360,
+          "warn_max": 400, "crit_max": 460, "persist": 5,
+          "description": "Main motor current (stamping peak)" },
+        { "key": "cycle_time_s", "unit": "s", "norm_min": 5.5, "norm_max": 6.5,
+          "warn_min": 5.0, "warn_max": 8.0,
+          "crit_min": 4.0, "crit_max": 12.0, "persist": 5,
+          "description": "Actual stroke period (takt degradation indicator)" }
+      ]
+    },
+    {
+      "asset_id": "hydraulic",
+      "name": "Hydraulic Power Unit",
+      "kind": "hydraulic_unit",
+      "description": "Shared HPU for the press line; slow oil-temperature creep with pressure ripple usually means cooler fouling.",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "Check the water-cooling circuit / cooler fouling first on slow oil-temperature creep.",
+        "System pressure pulses with the line strokes, mean about 205 bar."
+      ],
+      "metrics": [
+        { "key": "oil_temp", "unit": "degC", "norm_max": 52,
+          "warn_max": 58, "crit_max": 65, "persist": 5, "min_samples": 30,
+          "description": "Tank oil temperature" },
+        { "key": "oil_pressure_bar", "unit": "bar", "norm_min": 180, "norm_max": 235,
+          "warn_min": 165, "warn_max": 250,
+          "crit_min": 145, "crit_max": 270, "persist": 5,
+          "description": "System pressure" },
+        { "key": "pump_vibration", "unit": "mm/s", "norm_max": 3.2,
+          "warn_max": 4.0, "crit_max": 5.6, "persist": 5,
+          "description": "Pump group velocity" }
       ]
     }
   ],
   "sources": [
     {
-      "kind": "simulator",
-      "asset_id": "pump1",
+      "kind": "opcua",
+      "asset_id": "press_op20",
+      "url": "opc.tcp://127.0.0.1:4840",
+      "poll_interval_s": 1.0,
       "params": {
-        "sample_freq_s": 1.0,
-        "regime": "degrade",
-        "uptime_h": 200,
-        "base_temp": 62.0
+        "node_map": {
+          "slide_vibration": "ns=2;s=\"PressLine\".\"OP20_DrawPress\".\"SlideVibration\"",
+          "oil_temp": "ns=2;s=\"PressLine\".\"OP20_DrawPress\".\"OilTemp\"",
+          "motor_current_a": "ns=2;s=\"PressLine\".\"OP20_DrawPress\".\"MotorCurrent\"",
+          "cycle_time_s": "ns=2;s=\"PressLine\".\"OP20_DrawPress\".\"CycleTime\""
+        }
+      }
+    },
+    {
+      "kind": "opcua",
+      "asset_id": "hydraulic",
+      "url": "opc.tcp://127.0.0.1:4840",
+      "poll_interval_s": 1.0,
+      "params": {
+        "node_map": {
+          "oil_temp": "ns=2;s=\"PressLine\".\"HPU_Hydraulics\".\"OilTemp\"",
+          "oil_pressure_bar": "ns=2;s=\"PressLine\".\"HPU_Hydraulics\".\"OilPressure\"",
+          "pump_vibration": "ns=2;s=\"PressLine\".\"HPU_Hydraulics\".\"PumpVibration\""
+        }
       }
     }
   ]

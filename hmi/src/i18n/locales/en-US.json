@@ -87,6 +87,9 @@
     "nominalLong": "{asset}: nominal conditions, running steady",
     "noSamples": "No valid samples in the current window; state unknown",
     "noSamplesMetric": "No valid samples for this metric in the current window",
+    "noSnapshot": "No snapshot collected yet; waiting for the first window",
+    "emptyWindowEnd": "Snapshot has no window timestamp; state unknown",
+    "lowCoverage": "Sample coverage below threshold; verdict is partial",
     "insufficient": "Insufficient samples: {n} present, at least {need} required"
   },
   "tasks": {
@@ -294,8 +297,7 @@
       "pump": "Pump",
       "chiller": "Chiller",
       "cooling_tower": "Cooling tower",
-      "feeder": "Feeder",
-      "simulator": "Simulated"
+      "feeder": "Feeder"
     },
     "collectDone": "Collection done — {name}",
     "breadcrumb": "Breadcrumb",
@@ -565,6 +567,7 @@
   },
   "audit": {
     "title": "Operation ledger",
+    "asset": "Asset",
     "loadFailed": "Audit records failed to load",
     "empty": "No audit records yet",
     "emptyHint": "Every collection / inspection / report / learn run is journaled; acknowledgements and threshold edits land here too",
@@ -646,7 +649,6 @@
     "sourceLegend": "Data source",
     "connector": "Connector",
     "connRest": "REST API",
-    "connSimulator": "Simulated data",
     "connMqtt": "MQTT messages",
     "restUrl": "API URL",
     "mqttUrl": "Broker URL",
@@ -685,7 +687,6 @@
     "anonymousOk": "Leave empty for anonymous access",
     "keyPassword": "Private key password",
     "keyPasswordEmpty": "Leave empty if the key is unencrypted",
-    "noteSimulator": "Simulated data supports only temp, vibration and rpm metrics — for development and demos.",
     "noteRest": "Collection cadence is governed by the system monitor interval.",
     "noteRestCred": "This connector is bound to a backend credential. Values are never echoed back; leave empty to keep the current credential.",
     "noteMqtt": "Subscribes to a JSON message stream; timestamps accept ISO-8601 or Unix seconds, mapped fields accept dot paths. Prefer mqtts:// for authenticated links; messages stay in a bounded backend cache and are never written to config backups.",

@@ -111,7 +111,7 @@ nanobot 本身有 `FallbackProvider`，但这里我们在**编排层**做任务�
    数据源连接器              确定性分析          多Provider+降级
    · MQTT/OPC-UA/Modbus TCP → AnalyticsSnapshot +上下文注入
    · REST/HTTP 拉取                              →Nanobot SDK
-   · 模拟数据源(测试/演示)                    (bot.run/stream)
+   · 外部冲压线仿真器(演示/演练,经 OPC UA)     (bot.run/stream)
         │                        │                │
         └─────────┬──────────────┴────────┬───────┘
                   ▼                       ▼
@@ -151,7 +151,8 @@ oxpecker/
       gates.py          # 确定性信任门：freshness / state 机 / strict 读门（含 MED-6 降级放行）
     ingest/
       base.py           # DataSource 抽象 + PollingSource（后台轮询/缓冲/pull 排水骨架）
-      simulator.py / mqtt.py / opcua.py / modbus.py / rest.py / discovery.py
+      mqtt.py / opcua.py / modbus.py / rest.py / discovery.py
+  simulation/pressline/ # 冲压线 OPC UA 仿真器（镜像内置，测试/演示共用，不随 wheel 分发）
     llm/
       gateway.py        # LLMGateway: 多Provider路由+降级+熔断+优先级通道+输出预算
       context.py        # 上下文构建: 资产档案+快照+检索知识+冲突披露
@@ -181,7 +182,7 @@ oxpecker/
 ## 7. 实施顺序（MVP 端到端闭环）
 
 1. **领域模型 + 资产注册表**（config + asset_store）— 先定义"设备档案/参数规格/数据源"这三类核心对象。
-2. **模拟数据源**（ingest/simulator）— 生成带漂移+故障注入的时序，离线可跑。
+2. **冲压线仿真器**（simulation/pressline）— 外部真实 OPC UA 服务器，整线节拍+故障剧本，离线可跑（0.10.0 起取代内置 simulator 数据源）。
 3. **确定性分析引擎**（analytics）— 产出 AnalyticsSnapshot。
 4. **LLMGateway + 上下文注入**（llm）— 封装 nanobot SDK，双模型降级，注入快照。
 5. **报告生成与归档**（report）— Markdown + JSON。

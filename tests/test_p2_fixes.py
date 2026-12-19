@@ -280,12 +280,12 @@ def test_task_success_reports_done(tmp_path: Path) -> None:
 # demo downtime re-injection on same-day restart
 # --------------------------------------------------------------------------- #
 def test_demo_downtime_injected_before_seeded_today(tmp_path: Path) -> None:
-    """Even when already seeded today, tower1 gets a live downtime window."""
-    from oxpecker.server.demo import seed_demo_workspace, MARKER
+    """Even when already seeded today, press_op40 gets a live die-change window."""
+    from oxpecker.server.demo import seed_demo_workspace, MARKER, SEED_VERSION
 
     class _Cfg:
         workspace = tmp_path
-        assets = [make_asset("tower1")]
+        assets = [make_asset("press_op40")]
         demo = True
 
     class _Store:
@@ -297,7 +297,7 @@ def test_demo_downtime_injected_before_seeded_today(tmp_path: Path) -> None:
 
     marker = tmp_path / MARKER
     marker.write_text(json.dumps({"date": datetime.now(UTC)
-                                  .strftime("%Y-%m-%d"), "version": 1}),
+                                  .strftime("%Y-%m-%d"), "version": SEED_VERSION}),
                       encoding="utf-8")
     # seeded today → the full seed body is skipped, but the window is set
     import asyncio

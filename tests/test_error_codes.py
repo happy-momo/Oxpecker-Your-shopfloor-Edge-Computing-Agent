@@ -30,7 +30,9 @@ def _cfg_file(tmp: Path) -> Path:
             "metrics": [{"key": "temp", "unit": "degC", "norm_max": 68,
                          "persist": 5}],
         }],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
     }
     p = tmp / "config.json"
     p.write_text(__import__("json").dumps(cfg), encoding="utf-8")

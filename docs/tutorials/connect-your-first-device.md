@@ -43,10 +43,10 @@ register map:
 }
 ```
 
-## 2. Replace the simulator source with Modbus TCP
+## 2. Point the source at your Modbus TCP device
 
-Sources are top-level and reference their asset by ID. Replace the
-`{"kind": "simulator", ...}` entry:
+Sources are top-level and reference their asset by ID. Replace the demo's
+`{"kind": "opcua", ...}` entry (it targets the press-line simulator):
 
 ```jsonc
 {

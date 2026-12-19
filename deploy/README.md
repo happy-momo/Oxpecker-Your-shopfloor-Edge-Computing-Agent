@@ -22,8 +22,8 @@ powershell -ExecutionPolicy Bypass -File deploy\install.ps1
 
 The script auto-detects the deployment shape (Docker available → Compose;
 otherwise Linux systemd / Windows native venv) and does everything in one
-pass: generates `config.json` (simulator demo source — you see the full
-analysis flow immediately), generates a random `hmi_pin` and
+pass: generates `config.json` (press-line demo assets fed over OPC UA — you
+see the full analysis flow immediately), generates a random `hmi_pin` and
 credential-encryption key, builds/installs and starts the service,
 health-checks it, and prints the URL and PIN. The Windows native path also
 registers a logon scheduled task for autostart (disable: `-NoAutostart`).
@@ -34,12 +34,14 @@ bash deploy/install.sh --systemd   # force the bare-metal systemd path
 bash deploy/install.sh --demo      # no PIN generated (loopback or behind a proxy only)
 bash deploy/install.sh --port 8080
 bash deploy/install.sh --with-llm  # also deploy local inference (Ollama + model pull)
+bash deploy/install.sh --with-sim  # also run the press-line OPC UA simulator
 ```
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Native      # force the native venv path
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Docker      # force the Docker Desktop path
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -WithLLM     # also install Ollama + models
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -WithSim     # also run the press-line simulator
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Port 8080 -NoAutostart
 ```
 
@@ -49,6 +51,14 @@ powershell -ExecutionPolicy Bypass -File deploy\install.ps1 -Port 8080 -NoAutost
 path installs host Ollama and pulls models in the background. First pull
 downloads GBs — until it finishes, analysis degrades gracefully while
 ingestion keeps running. Standalone: `docker compose --profile llm up -d`.
+
+`--with-sim` / `-WithSim`: starts the standalone
+[press-line simulator](../simulation/README.md) — see
+[§2.2](#22-press-line-simulator-sim-profile). On the Docker path it enables
+the compose `sim` profile and repoints a freshly generated sample config to
+`opc.tcp://pressline-sim:4840`; on the bare-metal path it runs the simulator
+in the background (systemd unit / Windows logon task + background process) on
+`opc.tcp://127.0.0.1:4840`, which the sample config already targets.
 
 Generated artifacts are never versioned: `deploy/config.json` (contains the
 PIN), `deploy/.env` / `deploy/credential.key` (contain
@@ -114,6 +124,7 @@ Environment knobs (set in the shell or `deploy/.env` — never commit secrets):
 | Variable | Default | Purpose |
 |---|---|---|
 | `OXPECKER_PORT` | `8000` | Host port published for the HMI/API |
+| `OXPECKER_SIM_PORT` | `4840` | Host port published for the press-line simulator (`sim` profile) |
 | `OXPECKER_CREDENTIAL_KEY` | empty | Fernet key encrypting connector credentials; required once the HMI stores credentials. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OXPECKER_OLLAMA_API_BASE` | empty | Rewrites every loopback provider `apiBase` in a workspace copy of the runtime config (explicit remote gateways are left alone). With the `llm` profile use `http://ollama:11434/v1`; for host-run Ollama use a host-gateway address |
 | `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` | Must stay above `providers.timeout_s` so the Oxpecker client timeout is the only deadline that fires |
@@ -128,13 +139,14 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.3
+  ghcr.io/happy-momo/oxpecker:0.10.0
 ```
 
-With no config bind-mount the image boots its built-in demo fleet (5 simulator
-assets, demo banner, **no PIN**) — fine for a first evaluation on loopback,
-never for LAN exposure. Mount your own config with `hmi_pin` set before
-opening the port to the plant network.
+With no config bind-mount the image boots its built-in eight-asset press-line
+demo: the entrypoint starts the press-line simulator inside the container and
+the agent collects over real OPC UA (demo banner, **no PIN**) — fine for a
+first evaluation on loopback, never for LAN exposure. Mount your own config
+with `hmi_pin` set before opening the port to the plant network.
 
 ### 2.1 Optional local inference (`llm` profile)
 
@@ -152,6 +164,36 @@ progress with `docker logs -f oxpecker-ollama-init`). Weights persist in
 ingestion keeps running. The one-command installer (`--with-llm`) writes the
 `.env` entry for you. Keep `OXPECKER_LLM_MODELS` in sync with
 `nanobot.runtime.json` if you change the model presets.
+
+### 2.2 Press-line simulator (`sim` profile)
+
+The automotive press-line OPC UA simulator ships inside the same image and
+plays the device side of a real deployment — the agent connects to it exactly
+like a remote plant PLC. See [simulation/README.md](../simulation/README.md)
+for the node address table, scenario timeline, and fault-injection nodes.
+
+```bash
+# agent container + standalone simulator container (distributed drill)
+docker compose --profile sim up -d
+```
+
+- The `pressline-sim` service publishes `4840` to the host
+  (`OXPECKER_SIM_PORT` to change it), so a bare-metal agent can use
+  `opc.tcp://127.0.0.1:4840`. Agents INSIDE compose must use the service name:
+  `opc.tcp://pressline-sim:4840` (their own loopback is not the host's).
+- `config.sample.json` is a ready-made "connect to the simulator" example;
+  the installer's `--with-sim` repoints a fresh copy automatically.
+- In the HMI: Configuration manager → add asset → connector `OPC UA`,
+  endpoint as above → **Scan** discovers the press-line nodes with engineering
+  units → map metrics (node ids from
+  [simulation/README.md](../simulation/README.md)) → connection test → save.
+- Bare metal: `bash deploy/install.sh --with-sim` (systemd unit
+  `oxpecker-sim`, loopback-only) or
+  `powershell ... install.ps1 -WithSim` (background process + logon task), or
+  manually: `python -m simulation.pressline --port 4840`.
+- Fault drills: write the `LineControl` nodes with any OPC UA client (e.g.
+  UaExpert) to inject bearing wear, die crash, or a line-wide e-stop and watch
+  alerts and degraded paths fire in the HMI.
 
 ## 3. Bare-metal systemd
 

@@ -1,9 +1,10 @@
 """End-to-end deterministic tests for the Oxpecker pipeline.
 
-These run fully offline: they exercise the config loader, asset store, simulator
-source, analytics engine, and report archiver with a stub LLM gateway — no model
-API is called. The goal is to prove the fact-extraction and archiving layers work
-before any provider is configured.
+These run fully offline: they exercise the config loader, asset store, the
+REAL press-line OPC UA source (session simulator), analytics engine, and
+report archiver with a stub LLM gateway — no model API is called. The goal
+is to prove the fact-extraction and archiving layers work before any
+provider is configured.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 # ensure the inner package is importable regardless of CWD
@@ -19,13 +19,9 @@ _HERE = Path(__file__).resolve().parent.parent / "oxpecker"
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import pytest  # noqa: E402
-
 from oxpecker.config.model import (  # noqa: E402
     AssetSpec,
     MetricSpec,
-    SourceKind,
-    SourceSpec,
 )
 from oxpecker.core import AssetStore  # noqa: E402
 from oxpecker.analytics import analyze  # noqa: E402
@@ -33,6 +29,8 @@ from oxpecker.ingest import create_source  # noqa: E402
 
 
 def make_asset() -> AssetSpec:
+    # legacy metric keys, real OP20 semantics: temp→OilTemp, vibration→
+    # SlideVibration, rpm→MotorCurrent (amp band, NOT the old 1200–1600 rpm)
     return AssetSpec(
         asset_id="pump1",
         name="Test Pump",
@@ -41,42 +39,65 @@ def make_asset() -> AssetSpec:
         metrics=[
             MetricSpec(key="temp", unit="degC", warn_max=68, crit_max=73, persist=5),
             MetricSpec(key="vibration", unit="mm/s", warn_max=3.0, crit_max=4.5, persist=5),
-            MetricSpec(key="rpm", unit="rpm", norm_min=1200, norm_max=1600),
+            MetricSpec(key="rpm", unit="A", norm_min=60, norm_max=400),
         ],
     )
 
 
-@pytest.mark.parametrize("regime", ["clean", "shift", "spike", "degrade"])
-def test_analytics_detects_regimes(regime: str) -> None:
+def test_analytics_over_real_opcua_window(opcua_source_spec) -> None:
+    """A live window from the real simulator analyzes into a fact snapshot.
+
+    The OP20 PLC re-stamps every 1 s, so hygiene dedups the 0.2 s polls down
+    to the device's unique timestamps — n counts real device samples, not
+    polls. A 6 s window covers a full stroke: the stamping peak may push
+    vibration to warn for one sample, so only the slow oil_temp must be info
+    (wear escalation is covered by the press-line model/server tests)."""
+    from conftest import collect_window, device_node_map
+
     asset = make_asset()
-    src = create_source(SourceSpec(
-        kind=SourceKind.SIMULATOR, asset_id="pump1",
-        params={"regime": regime, "sample_freq_s": 1.0, "uptime_h": 200},
-    ))
-    end = datetime.now(UTC)
-    start = end - timedelta(seconds=60)
-    samples = asyncio.run(src.pull(start, end))
-    assert len(samples) == 60
-    snap = analyze(asset, samples, source="sim", regime=regime)
-    # every metric must produce a fact snapshot
+    dev = device_node_map("press_op20")
+    src = create_source(opcua_source_spec(
+        "press_op20", asset_id="pump1",
+        node_map={"temp": dev["oil_temp"], "vibration": dev["slide_vibration"],
+                  "rpm": dev["motor_current_a"]}))
+
+    async def run():
+        try:
+            return await collect_window(src, seconds=6.0)
+        finally:
+            await src.aclose()
+
+    samples = asyncio.run(run())
+    assert len(samples) >= 8  # raw polls: 6 s @ 0.2 s, device-clock straddle tolerant
+    snap = analyze(asset, samples, source="opcua")
+    # every metric must produce a fact snapshot over the same sanitized batch
     assert len(snap.metrics) == 3
+    n0 = snap.metrics[0].n
     for m in snap.metrics:
-        assert m.n == 60
+        assert m.n == n0 and m.n >= 3
         assert m.mean is not None
-    # degrade regime must raise temp slope and/or vibration warning
-    if regime == "degrade":
-        assert snap.overall_level.value in ("warn", "critical")
+    temp = next(m for m in snap.metrics if m.key == "temp")
+    assert temp.level.value == "info"
 
 
-def test_snapshot_json_roundtrip() -> None:
+def test_snapshot_json_roundtrip(opcua_source_spec) -> None:
+    from conftest import collect_window, device_node_map
+
     asset = make_asset()
-    src = create_source(SourceSpec(
-        kind=SourceKind.SIMULATOR, asset_id="pump1", params={"regime": "clean"},
-    ))
-    end = datetime.now(UTC)
-    start = end - timedelta(seconds=60)
-    samples = asyncio.run(src.pull(start, end))
-    snap = analyze(asset, samples, source="sim", regime="clean")
+    dev = device_node_map("press_op20")
+    src = create_source(opcua_source_spec(
+        "press_op20", asset_id="pump1",
+        node_map={"temp": dev["oil_temp"], "vibration": dev["slide_vibration"],
+                  "rpm": dev["motor_current_a"]}))
+
+    async def run():
+        try:
+            return await collect_window(src, seconds=3.0)
+        finally:
+            await src.aclose()
+
+    samples = asyncio.run(run())
+    snap = analyze(asset, samples, source="opcua")
     d = snap.to_dict()
     # JSON-serializable (no numpy types leaking)
     json.dumps(d)

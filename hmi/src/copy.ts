@@ -26,6 +26,12 @@ export function localizeConditionText(value: string | null | undefined): string 
   if (value === 'no samples in window') return t('conditions.noSamples')
   if (value === 'no samples for metric') return t('conditions.noSamplesMetric')
 
+  // gate reason codes (analytics/gates.py GateResult.reason) — without these
+  // the raw snake_case key leaked into the asset header (live-journey finding)
+  if (value === 'no_snapshot') return t('conditions.noSnapshot')
+  if (value === 'empty_window_end') return t('conditions.emptyWindowEnd')
+  if (value === 'low_coverage') return t('conditions.lowCoverage')
+
   const insufficient = value.match(/^n=(\d+)<min_samples=(\d+)$/)
   if (insufficient) return t('conditions.insufficient', { n: insufficient[1], need: insufficient[2] })
 

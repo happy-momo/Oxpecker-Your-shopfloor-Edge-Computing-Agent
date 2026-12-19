@@ -17,7 +17,7 @@ services:
     # `docker compose up -d --build` builds locally from the checkout instead
     # (development / custom patches). Keep this tag in sync with the newest
     # release (CHANGELOG.md top entry); `latest` tracks the same release.
-    image: ghcr.io/happy-momo/oxpecker:0.9.3
+    image: ghcr.io/happy-momo/oxpecker:0.10.0
     build:
       context: ..
       dockerfile: Dockerfile
@@ -56,6 +56,32 @@ services:
       resources:
         limits:
           memory: 1g
+
+  # ── optional press-line simulator (`docker compose --profile sim up -d`) ──
+  # Runs the SAME image as a standalone OPC UA device-side simulator, so the
+  # agent container connects to it over the compose network exactly like a
+  # remote plant PLC. The published host port lets a bare-metal agent use
+  # opc.tcp://127.0.0.1:4840. Agents INSIDE compose cannot use 127.0.0.1
+  # (their own loopback) — the installers rewrite fresh sample configs to
+  # opc.tcp://pressline-sim:4840 when --with-sim is requested.
+  pressline-sim:
+    image: ghcr.io/happy-momo/oxpecker:0.10.0
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    profiles: ["sim"]
+    container_name: oxpecker-pressline-sim
+    restart: unless-stopped
+    working_dir: /app
+    entrypoint: ["python", "-m", "simulation.pressline",
+                 "--bind", "0.0.0.0", "--port", "4840"]
+    ports:
+      - "${OXPECKER_SIM_PORT:-4840}:4840"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ── optional local inference (`docker compose --profile llm up -d`) ──────
   # Ollama serves the models the checked-in nanobot.runtime.json expects;

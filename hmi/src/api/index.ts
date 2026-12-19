@@ -63,7 +63,7 @@ export interface ConfigurationMutationResult {
 }
 
 export interface ConnectorSource {
-  kind: 'simulator' | 'rest' | 'mqtt' | 'opcua' | 'modbus'
+  kind: 'rest' | 'mqtt' | 'opcua' | 'modbus'
   url?: string
   topic?: string
   poll_interval_s?: number

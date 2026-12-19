@@ -197,12 +197,14 @@ def test_classify_planned_downtime() -> None:
         == AssetState.PLANNED_DOWNTIME
 
 
-async def _regime_injected_once(tmp_path: Path) -> str:
+async def _regime_injected_once(tmp_path: Path, endpoint: str) -> str:
+    from conftest import pump1_node_map
     config = AdviserConfig(
         workspace=tmp_path, assets=[make_asset()],
         analysis_regime="clean",
-        sources=[SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1",
-                            params={"regime": "clean"})],
+        sources=[SourceSpec(kind=SourceKind.OPCUA, asset_id="pump1",
+                            url=endpoint, poll_interval_s=0.2,
+                            params={"node_map": pump1_node_map()})],
     )
     store = AssetStore(tmp_path)
     class _Learn:
@@ -219,12 +221,23 @@ async def _regime_injected_once(tmp_path: Path) -> str:
                      report_gen=None, learner=_Learn(),  # type: ignore
                      default_regime=config.analysis_regime)
     src = create_source(config.sources[0])
-    snap = await sup.run_once(config.assets[0], src)
+    try:
+        # warm the real poll loop, then let samples accumulate — run_once
+        # pulls [now-window, now) and needs data ALREADY in the buffer
+        from datetime import datetime, timedelta, UTC
+        now = datetime.now(UTC)
+        await src.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
+        await asyncio.sleep(2.5)
+        snap = await sup.run_once(config.assets[0], src)
+    finally:
+        await src.aclose()
     return snap["regime"]
 
 
-def test_regime_injected() -> None:
-    regime = asyncio.run(_regime_injected_once(Path(__file__).resolve().parent / "_tmp_regime"))
+def test_regime_injected(pressline_server) -> None:
+    regime = asyncio.run(_regime_injected_once(
+        Path(__file__).resolve().parent / "_tmp_regime",
+        pressline_server.endpoint))
     assert regime == "clean"  # not the legacy hardcoded "degrade"
 
 

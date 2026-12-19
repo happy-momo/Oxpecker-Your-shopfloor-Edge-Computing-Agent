@@ -27,7 +27,7 @@ body:
     id: repro
     attributes:
       label: Reproduction steps
-      description: The smallest config + command sequence that triggers it. A few-line `config.json` (simulator source is fine) usually suffices.
+      description: The smallest config + command sequence that triggers it. A few-line `config.json` (an OPC UA source against the press-line simulator is fine) usually suffices.
       placeholder: |
         1. `cp config.sample.json config.json && edit`
         2. `oxpecker run config.json <asset_id>`

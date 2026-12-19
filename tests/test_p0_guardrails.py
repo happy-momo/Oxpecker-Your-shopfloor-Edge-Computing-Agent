@@ -54,7 +54,9 @@ def _thresholds_config(tmp: Path) -> Path:
            "hmi_pin": "none",
            "assets": [{"asset_id": "pump1", "name": "p", "window_s": 60,
                        "sample_freq_s": 1.0, "metrics": [metric]}],
-           "sources": [{"kind": "simulator", "asset_id": "pump1"}]}
+           "sources": [{"kind": "opcua", "asset_id": "pump1",
+                        "url": "opc.tcp://127.0.0.1:48400",
+                        "params": {"node_map": {"temp": "ns=2;s=T"}}}]}
     p = tmp / "config.json"
     p.write_text(json.dumps(cfg), encoding="utf-8")
     return p
@@ -110,3 +112,102 @@ def test_noop_patch_writes_no_backup(tmp_path: Path) -> None:
     assert r.status_code == 200
     assert not list(tmp_path.glob("config.json.bak-*")), \
         "a no-op edit must not churn backups"
+
+
+# --------------------------------------------------------------------- #
+# single-file bind mount: the documented `-v ./config.json:/app/config.json`
+# deployment. /app is root-owned (tmp creation → EACCES for uid 10001) and
+# os.replace onto a mountpoint → EBUSY; only the mount inode itself is
+# writable. Live-journey regression: asset create died with
+# "[Errno 13] Permission denied: '/app/config.json.tmp'".
+
+def test_persist_falls_back_inplace_when_tmp_denied(
+        tmp_path: Path, monkeypatch) -> None:
+    import errno
+    from oxpecker.core.asset_store import persist_config_json
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text('{"assets": []}', encoding="utf-8")
+    real_write = Path.write_text
+
+    def deny_tmp(self: Path, *a, **kw):
+        if self.name.endswith(".tmp"):
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real_write(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "write_text", deny_tmp)
+    mode = persist_config_json(cfg, '{"assets": [1]}')
+    assert mode == "inplace"
+    assert json.loads(cfg.read_text(encoding="utf-8")) == {"assets": [1]}
+
+
+def test_persist_falls_back_inplace_when_replace_busy(
+        tmp_path: Path, monkeypatch) -> None:
+    import errno
+    import oxpecker.core.asset_store as store
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text("{}", encoding="utf-8")
+
+    def busy(tmp, target, **kw):
+        raise OSError(errno.EBUSY, "Device or resource busy", str(target))
+
+    monkeypatch.setattr(store, "_replace_retry", busy)
+    mode = store.persist_config_json(cfg, '{"x": 2}')
+    assert mode == "inplace"
+    assert json.loads(cfg.read_text(encoding="utf-8")) == {"x": 2}
+    assert not list(tmp_path.glob("*.tmp")), "tmp must not leak on fallback"
+
+
+def test_persist_inplace_failure_gives_mount_hint(
+        tmp_path: Path, monkeypatch) -> None:
+    import errno
+    from oxpecker.core.asset_store import persist_config_json
+
+    cfg = tmp_path / "config.json"
+    cfg.write_text("{}", encoding="utf-8")
+    real_write = Path.write_text
+    real_open = open
+
+    def deny_tmp(self: Path, *a, **kw):
+        if self.name.endswith(".tmp"):
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real_write(self, *a, **kw)
+
+    def ro_open(file, mode="r", *a, **kw):
+        if str(file) == str(cfg) and "w" in mode:
+            raise OSError(errno.EROFS, "Read-only file system", str(file))
+        return real_open(file, mode, *a, **kw)
+
+    monkeypatch.setattr(Path, "write_text", deny_tmp)
+    monkeypatch.setattr("builtins.open", ro_open)
+    try:
+        persist_config_json(cfg, "{}")
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as exc:
+        assert "bind mount" in str(exc) and "DIRECTORY" in str(exc)
+
+
+def test_patch_thresholds_survives_single_file_mount(
+        tmp_path: Path, monkeypatch) -> None:
+    """End-to-end: the threshold PATCH lands on disk even when the config
+    behaves like a single-file bind mount (no tmp file, no replace)."""
+    import errno
+    from fastapi.testclient import TestClient
+    from oxpecker.server.app import create_app
+
+    cfg = _thresholds_config(tmp_path)
+    real_write = Path.write_text
+
+    def deny_tmp(self: Path, *a, **kw):
+        if self.name.endswith(".tmp"):
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real_write(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "write_text", deny_tmp)
+    client = TestClient(create_app(cfg, gateway=_Stub()))
+    r = client.patch("/api/assets/pump1/metrics/temp/thresholds",
+                     json={"warn_max": 85})
+    assert r.status_code == 200, r.text
+    m = json.loads(cfg.read_text(encoding="utf-8"))["assets"][0]["metrics"][0]
+    assert m["warn_max"] == 85

@@ -15,6 +15,7 @@ knowledge. This store also keeps simple append-only feedback in
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -59,6 +60,53 @@ def _replace_retry(tmp: Path, target: Path, *, attempts: int = 10,
             if i == attempts - 1:
                 raise
             time.sleep(delay_s * (i + 1))
+
+
+_CONFIG_MOUNT_HINT = (
+    "config file is a single-file bind mount: atomic replace cannot swap a "
+    "mountpoint — mount the config DIRECTORY instead "
+    "(-v ./config:/app/config, config at /app/config/config.json)"
+)
+
+
+def persist_config_json(path: Path, payload: str) -> str:
+    """Persist an edited config, with a bind-mount-safe fallback.
+
+    Preferred path is the atomic tmp+replace. But the documented deployment
+    mounts ONE file (`-v ./config.json:/app/config.json`); os.replace onto a
+    mountpoint fails (EBUSY) and the root-owned /app refuses the tmp file
+    (EACCES for the non-root runtime user). In that shape the mount inode
+    itself is writable, so truncate-and-write in place is the only route —
+    callers hold configuration_lock and keep a .bak copy, bounding the crash
+    window. Returns "atomic" or "inplace" so callers can log the mode.
+    """
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        tmp.write_text(payload, encoding="utf-8")
+        try:
+            _replace_retry(tmp, path)
+            return "atomic"
+        except OSError as exc:
+            # only a mountpoint-style failure earns the inplace fallback;
+            # anything else (e.g. a read-only mount) must surface as-is
+            if getattr(exc, "errno", None) not in (errno.EBUSY, errno.EXDEV):
+                raise
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+    except OSError as exc:
+        if getattr(exc, "errno", None) not in (
+                errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY, errno.EXDEV):
+            raise
+    try:
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError as exc:
+        raise RuntimeError(
+            f"cannot persist config ({exc}); {_CONFIG_MOUNT_HINT}") from exc
+    return "inplace"
 
 
 class AssetStore:

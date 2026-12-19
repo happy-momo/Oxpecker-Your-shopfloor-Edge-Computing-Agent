@@ -14,7 +14,7 @@ from fastapi import Request
 from pydantic import BaseModel
 
 from ..analytics.gates import gate_snapshot_for_read
-from ..core.asset_store import _replace_retry
+from ..core.asset_store import persist_config_json
 from ..core.ledger_migrate import normalize_records
 from .deps import AppState
 from .schemas import asset_to_dict, fail, metric_to_dict, ok, source_to_dict
@@ -347,10 +347,10 @@ async def _patch_thresholds_locked(state: Any, cfg_path: Path, asset_id: str,
     # something actually changes — a no-op edit must not churn backups)
     _backup_config(cfg_path)
 
-    # atomic write: tmp + os.replace — a crash mid-write must not lose the config
-    tmp = cfg_path.with_suffix(".json.tmp")
-    tmp.write_text(_json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
-    _replace_retry(tmp, cfg_path)
+    # bind-mount-safe persist: atomic tmp+replace where possible, inplace
+    # write on a single-file bind mount (crash window bounded by lock + .bak)
+    persist_config_json(cfg_path,
+                        _json.dumps(raw, ensure_ascii=False, indent=2))
 
     # apply to the in-memory spec so the running process picks it up immediately
     for name, v in vals.items():

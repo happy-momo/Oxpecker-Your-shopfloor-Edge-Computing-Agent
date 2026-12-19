@@ -617,7 +617,7 @@ def test_configuration_edit_roundtrip_preserves_connector_mappings(tmp_path: Pat
     """GET /api/configuration is what the editor re-fills from: its params must
     survive redaction, else saving an edited asset fails (OPC UA node_map /
     Modbus register_map) or silently drops the mapping (MQTT field_map).
-    The regression: the redact allowlist only covered rest + simulator, so a
+    The regression: the redact allowlist only covered rest + opcua, so a
     fetched opcua asset came back with params == {} and re-saving it was
     rejected with "节点映射必须为每个已配置指标各指定一个 NodeId".
     """

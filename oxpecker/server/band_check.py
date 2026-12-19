@@ -19,6 +19,17 @@ bound to not invert the escalation order on the side it lives on:
     no claim on the low side, so a bounded crit band below its upper bound is
     a plain low-side trip
 
+A reference band with BOTH bounds unset makes no claim on either side — it
+is skipped entirely (live-journey regression: an unset warn band paired with
+a two-sided crit band was rejected because crit_min>None-default comparisons
+treated the absent reference as a claim).
+
+A HIGH-SIDE-ONLY reference (warn_min unset, warn_max set) claims the range
+(-inf, warn_max]: a crit_min at/below warn_max is the standard escalation
+point, and anything starting at/above warn_max sits outside the claimed
+range — neither inverts. (The mirror image of _crit_upper_inverted's
+"bounded crit band below an unbounded-below reference" escape.)
+
 Illegal: on a given side, the crit bound not reaching the milder band's bound
 while the crit band also covers that side — samples trip critical while still
 inside the milder band's range, inverting the escalation:
@@ -53,7 +64,14 @@ def _crit_upper_inverted(crit_hi: float | None, crit_lo: float | None,
 def _crit_lower_inverted(crit_lo: float | None, crit_hi: float | None,
                          ref_lo: float | None, ref_hi: float | None) -> bool:
     """True when crit_min inverts the escalation order of the reference band."""
-    if crit_lo is None or ref_lo is None or crit_lo <= ref_lo:
+    if crit_lo is None:
+        return False
+    if ref_lo is not None and crit_lo <= ref_lo:
+        return False
+    if ref_lo is None and ref_hi is not None:
+        # reference claims (-inf, ref_hi]; anything starting at/above its
+        # upper bound escalates cleanly (the reference claims nothing above
+        # it), and a crit_min below that bound is the escalation point itself
         return False
     if ref_hi is not None and crit_lo >= ref_hi:
         return False  # whole crit band above a bounded reference: high-side trip
@@ -73,6 +91,8 @@ def validate_band_overlap(bands: dict[str, Any], *, metric_key: str = "") -> str
     for ref_lo_key, ref_hi_key, name in (("warn_min", "warn_max", "warn"),
                                          ("norm_min", "norm_max", "normal")):
         ref_lo, ref_hi = bands.get(ref_lo_key), bands.get(ref_hi_key)
+        if ref_lo is None and ref_hi is None:
+            continue  # unset band claims nothing — crit may bound either side
         if _crit_upper_inverted(crit_hi, crit_lo, ref_lo, ref_hi):
             msg = (f"crit_max ({crit_hi}) is below the {name} upper bound "
                    f"({ref_hi}) — critical must escalate at or beyond the "

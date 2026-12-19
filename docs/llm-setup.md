@@ -147,8 +147,8 @@ list and their `apiBase` conventions.
 2. **One real call:**
 
 ```bash
-oxpecker monitor config.json pump1     # routine status line
-oxpecker ask config.json pump1 "What is the current temperature trend?"
+oxpecker monitor config.json press_op20     # routine status line
+oxpecker ask config.json press_op20 "What is the current oil temperature trend?"
 ```
 
 3. **Degradation visibility:** outputs carry the provider actually used and

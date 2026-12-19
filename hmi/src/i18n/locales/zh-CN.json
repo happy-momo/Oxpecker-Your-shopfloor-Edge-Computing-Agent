@@ -87,6 +87,9 @@
     "nominalLong": "{asset} 各项指标均在正常范围内，设备运行平稳",
     "noSamples": "当前数据窗口无有效样本，设备状态未知",
     "noSamplesMetric": "该指标在当前数据窗口内没有有效样本",
+    "noSnapshot": "尚未采集到快照，等待第一个数据窗口",
+    "emptyWindowEnd": "快照缺少窗口时间戳，状态未知",
+    "lowCoverage": "样本覆盖率低于阈值，判定为部分可信",
     "insufficient": "样本不足：当前 {n} 个，至少需要 {need} 个"
   },
   "tasks": {
@@ -294,8 +297,7 @@
       "pump": "泵",
       "chiller": "冷水机组",
       "cooling_tower": "冷却塔",
-      "feeder": "给料机",
-      "simulator": "模拟设备"
+      "feeder": "给料机"
     },
     "collectDone": "采集完成 — {name}",
     "breadcrumb": "面包屑",
@@ -565,6 +567,7 @@
   },
   "audit": {
     "title": "操作记录",
+    "asset": "资产",
     "loadFailed": "审计记录加载失败",
     "empty": "暂无审计记录",
     "emptyHint": "调度器每次采集/巡检/报告/学习都会落账；确认与阈值修改也在这里",
@@ -646,7 +649,6 @@
     "sourceLegend": "数据接入",
     "connector": "接入方式",
     "connRest": "REST 接口",
-    "connSimulator": "模拟数据",
     "connMqtt": "MQTT 消息",
     "restUrl": "接口地址",
     "mqttUrl": "Broker 地址",
@@ -685,7 +687,6 @@
     "anonymousOk": "可留空表示匿名连接",
     "keyPassword": "私钥密码",
     "keyPasswordEmpty": "私钥未加密时留空",
-    "noteSimulator": "模拟数据仅支持 temp、vibration、rpm 指标，用于开发和演示。",
     "noteRest": "数据采集频率由系统巡检间隔统一控制。",
     "noteRestCred": "此连接器已绑定后端凭据。凭据值不会回显；留空可保持现有凭据。",
     "noteMqtt": "订阅 JSON 消息流；时间戳支持 ISO-8601 或 Unix 秒，映射字段支持点分隔路径。认证连接建议使用 mqtts://；消息只在后端有界缓存中保留，不写入配置备份。",

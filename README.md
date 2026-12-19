@@ -51,7 +51,9 @@ append-only audit log.
 **One command on the target machine.** Linux (`deploy/install.sh`) and
 Windows (`deploy\install.ps1`) installers auto-detect Docker or fall back to
 a native install, generate the HMI PIN and credential-encryption key, start
-the service with a simulator source, health-check it, and print the URL:
+the service with the press-line demo (add `--with-sim` / `-WithSim` to also
+run the standalone OPC UA simulator on a native install), health-check it,
+and print the URL:
 
 ```bash
 # Linux edge host
@@ -72,9 +74,13 @@ docker run -p 8000:8000 ghcr.io/happy-momo/oxpecker:latest
 # open http://localhost:8000
 ```
 
-The image boots a seeded five-asset demo fleet: live charts, deterministic
-verdicts, alerts with acknowledgement, Q&A, knowledge pages, and the audit
-log. The UI speaks English and 简体中文.
+The image boots a seeded eight-asset automotive press-line demo — destacker,
+2000t draw press, three 800t presses, transfer shuttle, unload robot, and
+hydraulic power unit. The entrypoint starts the built-in
+[press-line simulator](simulation/README.md) and the agent collects from it
+over the **same real OPC UA path used in production**: live charts,
+deterministic verdicts, alerts with acknowledgement, Q&A, knowledge pages,
+and the audit log. The UI speaks English and 简体中文.
 
 | Fleet overview | Alert center |
 |---|---|
@@ -123,9 +129,11 @@ Per monitored asset, on the edge host:
 connect → collect → analyze (numpy) → gate (trust decision) → interpret (LLM) → report / alert / learn
 ```
 
-1. **Connect.** Five built-in connectors — `simulator`, `REST`, `MQTT`,
-   `OPC UA`, `Modbus TCP` — behind one async interface. Credentials live in
-   an encrypted vault, never in config responses or logs.
+1. **Connect.** Four built-in connectors — `REST`, `MQTT`, `OPC UA`,
+   `Modbus TCP` — behind one async interface. Credentials live in
+   an encrypted vault, never in config responses or logs. For demos and
+   drills, the external [press-line simulator](simulation/README.md) speaks
+   standard OPC UA — the demo path is the deployment path.
 2. **Analyze.** The deterministic engine archives the snapshot and classifies
    the window: `healthy / partial / insufficient / unknown / offline /
    planned_downtime`. Trust levels are computed, never LLM-judged.
@@ -251,7 +259,7 @@ layout, configuration reference, API surface, and day-2 operations in depth.
 
 ## Product capabilities
 
-**Ingestion** — five connectors with a unified async interface; HMI-guided
+**Ingestion** — four connectors with a unified async interface; HMI-guided
 point discovery (scan → suggest → confirm) for OPC UA and Modbus; encrypted
 credential vault with connection testing; custom sources implement
 `DataSource.pull(window_start, window_end)` + `aclose()`.
@@ -288,7 +296,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.3
+  ghcr.io/happy-momo/oxpecker:0.10.0
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -352,10 +360,12 @@ ruff check oxpecker/ && mypy oxpecker/    # both clean before pushing
 cd hmi && npm ci && npm run typecheck && npm test && npm run build
 ```
 
-The suite runs without plant hardware — the simulator connector and mock
-gateway cover the pipeline, gates, server, and end-to-end flow. For HMI
-development, run `oxpecker web config.demo.json --demo` on :8000 and
-`npm run dev` in `hmi/` (proxies API/SSE, open `http://localhost:5173/dist/`).
+The suite runs without plant hardware — an in-process real OPC UA server
+(the press-line simulator) and the mock gateway cover the pipeline, gates,
+server, and end-to-end flow. For HMI development, start
+`python -m simulation.pressline` in one terminal, run
+`oxpecker web config.demo.json --demo` on :8000, and `npm run dev` in `hmi/`
+(proxies API/SSE, open `http://localhost:5173/dist/`).
 
 Extension points: new connectors in `oxpecker/ingest/` (register in the
 factory); new facts in `oxpecker/analytics/` (never ask the LLM to compute a

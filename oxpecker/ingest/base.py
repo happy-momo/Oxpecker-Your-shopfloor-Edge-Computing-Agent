@@ -1,7 +1,7 @@
 """Data source abstraction.
 
 A DataSource yields a batch of samples for one asset. Each sample is a dict of metric key -> numeric value attached to a timestamp.
-The simulator, REST, MQTT, OPC UA and Modbus TCP adapters implement this contract
+The REST, MQTT, OPC UA and Modbus TCP adapters implement this contract
 so the rest of the pipeline is transport-agnostic.
 """
 

@@ -44,6 +44,23 @@ jobs:
       - name: Run backend tests
         run: pytest -q
 
+  # ── sim smoke: press-line simulator answers a real OpcUaSource pull ────────
+  # The demo image, the compose sim profile and --with-sim all run the
+  # simulator as a subprocess — this exercises that exact path end-to-end
+  # (spawn → OPC UA connect → window pull) without docker.
+  sim-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install oxpecker
+        run: pip install -e .
+      - name: Press-line simulator smoke
+        run: python scripts/sim_smoke.py
+
   # ── hmi: vue-tsc typecheck, vitest, production build ───────────────────────
   hmi:
     runs-on: ubuntu-latest

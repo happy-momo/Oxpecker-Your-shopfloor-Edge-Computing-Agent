@@ -5,11 +5,9 @@ from .modbus import ModbusSource
 from .mqtt import MqttSource
 from .opcua import OpcUaSource
 from .rest import RestSource
-from .simulator import SimulatorSource
 from dataclasses import replace
 
 _source_classes = {
-    SimulatorSource.kind: SimulatorSource,
     RestSource.kind: RestSource,
     MqttSource.kind: MqttSource,
     OpcUaSource.kind: OpcUaSource,
@@ -50,7 +48,6 @@ __all__ = [
     "ModbusSource",
     "OpcUaSource",
     "RestSource",
-    "SimulatorSource",
     "Sample",
     "create_source",
 ]

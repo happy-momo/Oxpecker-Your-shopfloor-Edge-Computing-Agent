@@ -7,11 +7,13 @@
 #   bash deploy/install.sh --demo     # keep hmi_pin out of the generated config (loopback-only bind)
 #   bash deploy/install.sh --port 8080
 #   bash deploy/install.sh --with-llm # also deploy local inference (Ollama + model pull)
+#   bash deploy/install.sh --with-sim # also run the press-line OPC UA simulator
 #
 # What it does (both paths):
-#   1. generates deploy/config.json from config.sample.json (Simulator demo
-#      source — swap the "sources" section for real connectors later; the
-#      HMI's configuration editor can also do that at runtime);
+#   1. generates deploy/config.json from config.sample.json (OPC UA sources
+#      pointing at the press-line simulator — swap the "sources" section for
+#      real plant connectors later; the HMI's configuration editor can also
+#      do that at runtime);
 #   2. generates a random hmi_pin and a Fernet OXPECKER_CREDENTIAL_KEY
 #      (connector credential vault), printing where they were saved;
 #   3. starts the service and health-checks it, then prints the URL.
@@ -29,6 +31,7 @@ MODE="auto"       # auto | docker | systemd
 DEMO_PIN="no"
 PORT="8000"
 WITH_LLM="no"
+WITH_SIM="no"
 
 for arg in "$@"; do
   case "$arg" in
@@ -36,6 +39,7 @@ for arg in "$@"; do
     --systemd) MODE="systemd" ;;
     --demo)    DEMO_PIN="yes" ;;
     --with-llm) WITH_LLM="yes" ;;
+    --with-sim) WITH_SIM="yes" ;;
     --port)    shift; PORT="${1:-8000}" ;;
     --port=*)  PORT="${arg#*=}" ;;
     -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -82,7 +86,7 @@ path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="
 PY
     say "hmi_pin generated: $pin  (also in the secrets file)"
   fi
-  say "config written: $dest (Simulator demo source — edit \"sources\" for real connectors)"
+  say "config written: $dest (OPC UA sources → press-line simulator; edit \"sources\" for real plant connectors)"
 }
 
 # ------------------------------------------------------------------ docker --
@@ -110,13 +114,29 @@ deploy_docker() {
     echo "OXPECKER_PORT=$PORT" >> "$env"
   fi
   local profile_args=()
+  if [[ "$WITH_SIM" == "yes" ]]; then
+    # standalone simulator container; the agent reaches it by compose service
+    # name (its own loopback is NOT the host's), so rewrite the fresh sample
+    # config's endpoint accordingly
+    profile_args+=(--profile sim)
+    python3 - "$cfg" <<'PY'
+import json, sys, pathlib
+path = pathlib.Path(sys.argv[1])
+cfg = json.loads(path.read_text(encoding="utf-8"))
+for src in cfg.get("sources", []):
+    if src.get("url", "").startswith("opc.tcp://127.0.0.1:4840"):
+        src["url"] = "opc.tcp://pressline-sim:4840"
+path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+    say "config sources repointed to opc.tcp://pressline-sim:4840 (compose network)"
+  fi
   if [[ "$WITH_LLM" == "yes" ]]; then
     # gateway rewrites the runtime config's loopback apiBase to the service
     # hostname (workspace copy); the llm profile adds ollama + model puller
     if ! grep -q '^OXPECKER_OLLAMA_API_BASE=' "$env" 2>/dev/null; then
       echo "OXPECKER_OLLAMA_API_BASE=http://ollama:11434/v1" >> "$env"
     fi
-    profile_args=(--profile llm)
+    profile_args+=(--profile llm)
   fi
   # patch the compose port mapping without touching the checked-in default
   sed -i.bak "s/\"8000:8000\"/\"\${OXPECKER_PORT:-8000}:8000\"/" "$SCRIPT_DIR/docker-compose.yml"
@@ -195,6 +215,39 @@ setup_ollama_baremetal() {
     >"$pull_log" 2>&1 &
 }
 
+# ------------------------------------------------------------- simulator --
+# --with-sim on the bare-metal path: a hardened systemd unit running the
+# press-line simulator from the installed checkout, loopback-only. The sample
+# config's opc.tcp://127.0.0.1:4840 sources then just work.
+setup_sim_baremetal() {
+  local DEST="$1"
+  local SUDO=""
+  [[ "$(id -u)" -eq 0 ]] || SUDO="sudo"
+  $SUDO tee /etc/systemd/system/oxpecker-sim.service >/dev/null <<EOF
+[Unit]
+Description=Oxpecker press-line OPC UA simulator (evaluation only)
+After=network-online.target
+
+[Service]
+Type=simple
+User=oxpecker
+Group=oxpecker
+WorkingDirectory=$DEST
+ExecStart=$DEST/.venv/bin/python -m simulation.pressline --bind 127.0.0.1 --port 4840
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  $SUDO systemctl daemon-reload
+  $SUDO systemctl enable --now oxpecker-sim
+  say "press-line simulator running: opc.tcp://127.0.0.1:4840 (journalctl -u oxpecker-sim -f)"
+}
+
 # ---------------------------------------------------------------- systemd --
 deploy_systemd() {
   [[ "$(id -u)" -eq 0 ]] || have sudo || die "root/sudo required for the systemd path"
@@ -256,6 +309,9 @@ EOF
 
   if [[ "$WITH_LLM" == "yes" ]]; then
     setup_ollama_baremetal
+  fi
+  if [[ "$WITH_SIM" == "yes" ]]; then
+    setup_sim_baremetal "$DEST"
   fi
 
   say "waiting for /api/health…"

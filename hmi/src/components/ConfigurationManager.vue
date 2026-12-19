@@ -40,7 +40,7 @@ interface EditorForm {
   sample_freq_s: string
   window_s: string
   enabled: boolean
-  connector: 'simulator' | 'rest' | 'mqtt' | 'opcua' | 'modbus'
+  connector: 'rest' | 'mqtt' | 'opcua' | 'modbus'
   url: string
   timeout_s: string
   modbus_unit_id: string
@@ -142,10 +142,9 @@ const cadenceHint = computed<{ text: string; tone: 'ok' | 'warn' | 'dim' } | nul
     }
   }
 
-  // ③ 保存后预估：opcua/modbus/simulator 保存路径 poll = freq；rest/mqtt
+  // ③ 保存后预估：opcua/modbus 保存路径 poll = freq；rest/mqtt
   // 节奏由服务端/设备侧决定，前端无从预估
-  if (form.connector === 'opcua' || form.connector === 'modbus'
-    || form.connector === 'simulator') {
+  if (form.connector === 'opcua' || form.connector === 'modbus') {
     return { text: t('cm.hintOk', { expected }), tone: 'ok' }
   }
   return { text: t('cm.hintDim', { expected }), tone: 'dim' }
@@ -284,8 +283,11 @@ function onDeleteKeydown(event: KeyboardEvent): void {
   trapDialogFocus(event, deleteDialog.value, closeDelete)
 }
 
-function numericOrNull(value: string): number | null {
-  const text = value.trim()
+function numericOrNull(value: string | number): number | null {
+  // <input type=number> + v-model: Vue's looseToNumber silently turns the
+  // declared-string field into a number — .trim() on it threw and locked the
+  // save gate (live-journey regression). Coerce defensively.
+  const text = String(value ?? '').trim()
   if (!text) return null
   const number = Number(text)
   if (!Number.isFinite(number)) throw new Error(t('cm.errNumber', { text }))
@@ -451,10 +453,7 @@ function buildConfig(): AssetConfigurationInput {
     throw new Error(t('cm.errMetrics'))
   }
   const params: Record<string, unknown> = {}
-  if (form.connector === 'simulator') {
-    params.regime = 'clean'
-    params.sample_freq_s = sampleFreq
-  } else if (
+  if (
     form.connector === 'rest' || form.connector === 'mqtt'
     || form.connector === 'opcua' || form.connector === 'modbus'
   ) {
@@ -537,7 +536,7 @@ function buildConfig(): AssetConfigurationInput {
   }
 }
 
-function integerField(value: string, label: string, minimum: number): number {
+function integerField(value: string | number, label: string, minimum: number): number {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < minimum) {
     throw new Error(t('cm.errIntMin', { field: label, min: minimum }))
@@ -677,6 +676,11 @@ async function save(): Promise<void> {
     if (result.warnings.length) toast(result.warnings.join('；'), 'warn')
     else toast(editingId.value ? t('cm.savedUpdate') : t('cm.savedCreate'))
     await load()
+    // Overview cards come from the runtime store, not this page's load() —
+    // without a resync the fleet view kept the stale asset list for ~a minute
+    // (live-journey finding). Fire-and-forget: the next SSE resync retries.
+    void rt.loadOverview(true).catch(() => {})
+    void rt.loadAlerts().catch(() => {})
   } catch (error) {
     formError.value = error instanceof Error ? error.message : t('cm.saveFailed')
   } finally {
@@ -803,6 +807,8 @@ async function deleteAsset(): Promise<void> {
     deleteTarget.value = null
     restoreModalFocus()
     await load()
+    void rt.loadOverview(true).catch(() => {})
+    void rt.loadAlerts().catch(() => {})
   } catch (error) {
     deleteStep.value = 'confirm'
     backupRevision.value = ''
@@ -953,7 +959,6 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
               <label>{{ $t('cm.connector') }}
                 <select v-model="form.connector">
                   <option value="rest">{{ $t('cm.connRest') }}</option>
-                  <option value="simulator">{{ $t('cm.connSimulator') }}</option>
                   <option value="mqtt">{{ $t('cm.connMqtt') }}</option>
                   <option value="opcua">OPC UA</option>
                   <option value="modbus">Modbus TCP</option>
@@ -1059,7 +1064,6 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
               </label>
               <button v-if="(form.connector === 'mqtt' || form.connector === 'opcua') && form.credential_id" type="button"
                 class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
-              <p v-if="form.connector === 'simulator'" class="cm-note cm-wide">{{ $t('cm.noteSimulator') }}</p>
               <p v-if="form.connector === 'rest'" class="cm-note cm-wide">{{ $t('cm.noteRest') }}</p>
               <p v-if="form.connector === 'rest' && form.credential_id" class="cm-note cm-wide">{{ $t('cm.noteRestCred') }}</p>
               <p v-if="form.connector === 'mqtt'" class="cm-note cm-wide">{{ $t('cm.noteMqtt') }}</p>

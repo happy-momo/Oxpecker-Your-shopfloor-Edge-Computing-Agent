@@ -74,8 +74,8 @@ def asset_to_dict(a: Any) -> dict[str, Any]:
 
 # Per-kind params that survive GET /api/configuration / backup.json redaction.
 # Mirrors the authoritative allowlists enforced by
-# router_configuration._validate_asset (REST L248, MQTT L276, OPC UA L334,
-# simulator L374) and the Modbus register_map contract (set(register_map) ==
+# router_configuration._validate_asset (REST / MQTT / OPC UA) and the Modbus
+# register_map contract (set(register_map) ==
 # metric keys). None of these are secrets — credentials live in the vault and
 # are never echoed — they are mapping configuration the editor must re-fill
 # on edit; stripping them broke re-save (OPC UA / Modbus) or silently dropped
@@ -95,7 +95,6 @@ _REDACT_ALLOWED_PARAMS: dict[str, set[str]] = {
     SourceKind.MODBUS.value: {
         "timeout_s", "unit_id", "register_map",
     },
-    SourceKind.SIMULATOR.value: {"regime", "sample_freq_s"},
 }
 
 

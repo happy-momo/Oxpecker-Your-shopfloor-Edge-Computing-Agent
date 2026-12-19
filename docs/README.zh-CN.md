@@ -41,7 +41,8 @@ Oxpecker 是一个自托管的边缘 Agent：盯着工业设备，用自然语�
 
 **目标机上一条命令。** Linux（`deploy/install.sh`）与 Windows
 （`deploy\install.ps1`）安装器自动探测 Docker、否则走原生安装，生成 HMI PIN
-与凭据加密密钥，以模拟器数据源启动服务、健康检查并打印访问地址：
+与凭据加密密钥，以冲压线演示启动服务（原生安装可加 `--with-sim` /
+`-WithSim` 同时后台运行独立 OPC UA 仿真器）、健康检查并打印访问地址：
 
 ```bash
 # Linux 边缘主机
@@ -62,7 +63,10 @@ docker run -p 8000:8000 ghcr.io/happy-momo/oxpecker:latest
 # 浏览器打开 http://localhost:8000
 ```
 
-镜像自带五台设备的演示机群：实时曲线、确定性判定、可确认的告警、问答、
+镜像自带八台设备的汽车覆盖件冲压线演示——拆垛机、2000t 拉延主压机、
+800t 压机 ×3、穿梭输送机、卸料机器人与液压泵站。entrypoint 自动拉起内置的
+[冲压线仿真器](../simulation/README.md)，agent 通过**与生产部署完全一致的
+真实 OPC UA 链路**采集：实时曲线、确定性判定、可确认的告警、问答、
 知识页、审计日志一应俱全。界面支持简体中文与 English。
 
 | 设备总览 | 告警中心 |
@@ -108,9 +112,10 @@ Oxpecker 与现有 SCADA/Grafana 体系互补：在已有遥测之上叠加解�
 接入 → 采集 → 分析（numpy）→ 门禁（信任判定）→ 解读（LLM）→ 报告 / 告警 / 学习
 ```
 
-1. **接入。** 五种内置连接器——`simulator`、`REST`、`MQTT`、`OPC UA`、
-   `Modbus TCP`——共用统一异步接口。凭据存加密保险库，绝不出现在配置
-   响应或日志里。
+1. **接入。** 四种内置连接器——`REST`、`MQTT`、`OPC UA`、`Modbus TCP`——
+   共用统一异步接口。凭据存加密保险库，绝不出现在配置响应或日志里。
+   演示与演练由外部[冲压线仿真器](../simulation/README.md)说标准 OPC UA
+   供数——演示链路即部署链路。
 2. **分析。** 确定性引擎归档快照并给窗口定性：`healthy / partial /
    insufficient / unknown / offline / planned_downtime`。可信度由代码推导，
    不由 LLM 判断。
@@ -230,7 +235,7 @@ workspace/assets/<asset_id>/
 
 ## 产品能力
 
-**数据接入** —— 五种连接器统一异步接口；HMI 引导的点位发现（扫描 → 建议 →
+**数据接入** —— 四种连接器统一异步接口；HMI 引导的点位发现（扫描 → 建议 →
 确认）覆盖 OPC UA 与 Modbus；加密凭据保险库带连接测试；自定义数据源只需实现
 `DataSource.pull(window_start, window_end)` + `aclose()`。
 
@@ -259,7 +264,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.9.3
+  ghcr.io/happy-momo/oxpecker:0.10.0
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -320,8 +325,9 @@ ruff check oxpecker/ && mypy oxpecker/    # 推送前两项必须零告警
 cd hmi && npm ci && npm run typecheck && npm test && npm run build
 ```
 
-全套测试无需现场硬件——模拟器连接器与 mock 网关覆盖管线、门禁、服务端与
-端到端流程。HMI 开发：:8000 跑 `oxpecker web config.demo.json --demo`，
+全套测试无需现场硬件——进程内真实 OPC UA 服务器（冲压线仿真器）与 mock
+网关覆盖管线、门禁、服务端与端到端流程。HMI 开发：一个终端跑
+`python -m simulation.pressline`，:8000 跑 `oxpecker web config.demo.json --demo`，
 `hmi/` 里 `npm run dev`（代理 API/SSE，打开 `http://localhost:5173/dist/`）。
 
 扩展点：新连接器进 `oxpecker/ingest/`（工厂注册）；新事实进

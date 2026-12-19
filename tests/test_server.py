@@ -17,7 +17,8 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from oxpecker.server.app import create_app  # noqa: E402
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
+from oxpecker.ingest import create_source  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -58,7 +59,9 @@ def _write_config(tmp: Path, *, fresh_snapshot: bool, min_samples: int = 30) -> 
                 "min_samples": min_samples, "description": "bearing temp",
             }],
         }],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
         "data_freshness_s": 1800,
     }
     cfg_path = tmp / "config.json"
@@ -106,16 +109,22 @@ def _seed_fresh_snapshot(ws: Path, asset_id: str) -> None:
 
 
 def _make_app(tmp: Path, *, fresh: bool, stub: StubGateway,
-              with_source: bool = True) -> TestClient:
+              sim_endpoint: str = "") -> TestClient:
     cfg = _write_config(tmp, fresh_snapshot=fresh)
     app = create_app(cfg, gateway=stub)
-    if with_source:
-        # inject a simulator source so run-now/monitor paths have data to pull
-        # (the lifespan that normally builds sources doesn't run under TestClient)
-        from oxpecker.ingest import create_source
+    if sim_endpoint:
+        # inject a REAL OPC UA source so run-now/monitor paths have data to
+        # pull (the lifespan that normally builds sources doesn't run under
+        # TestClient). 5 s window @ 1 Hz matches the OP20 1 s device tick.
+        from conftest import pump1_node_map
         from oxpecker.config.model import SourceSpec, SourceKind
-        spec = SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1")
+        spec = SourceSpec(kind=SourceKind.OPCUA, asset_id="pump1",
+                          url=sim_endpoint, poll_interval_s=0.2,
+                          params={"node_map": pump1_node_map()})
         app.state.edge.supervisor._sources["pump1"] = create_source(spec)
+        state = app.state.edge
+        state.config.assets[0].window_s = 5
+        state.config.assets[0].metrics[0].min_samples = 0
     return TestClient(app)  # no lifespan → scheduler loop does not run
 
 
@@ -206,11 +215,23 @@ def test_reports_listing_empty(tmp_path: Path) -> None:
     assert r.json()["data"] == []
 
 
-def test_runlog_roundtrip(tmp_path: Path) -> None:
+def test_runlog_roundtrip(tmp_path: Path, pressline_server) -> None:
     stub = StubGateway()
-    c = _make_app(tmp_path, fresh=False, stub=stub)
-    # a run-now against simulator source succeeds and writes a runlog entry
-    r = c.post("/api/assets/pump1/run-now")
+    c = _make_app(tmp_path, fresh=False, stub=stub,
+                  sim_endpoint=pressline_server.endpoint)
+    # warm the real OPC UA poll loop in the portal's loop, then let the 5 s
+    # window fill — run-now pulls [now-5s, now) and needs accumulated samples
+    import asyncio
+
+    async def warm():
+        src = c.app.state.edge.supervisor._sources["pump1"]
+        now = datetime.now(UTC)
+        await src.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
+        await asyncio.sleep(4.5)
+    with c._portal_factory() as portal:
+        portal.call(warm)
+        # a run-now against the real source succeeds and writes a runlog entry
+        r = c.post("/api/assets/pump1/run-now")
     assert r.status_code == 200
     assert r.json()["ok"] is True
     rl = c.get("/api/assets/pump1/runlog", params={"limit": 10})

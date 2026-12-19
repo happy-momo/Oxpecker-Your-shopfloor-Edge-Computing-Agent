@@ -274,7 +274,7 @@ async def _cmd_web(c: _Context, host: str | None, port: int | None,
     # hatch for deliberately air-gapped/isolated deployments.
     #
     # Exception: the built-in demo config (Docker image fallback). A bare
-    # `docker run` boots the simulator fleet with the offline MockGateway —
+    # `docker run` boots the press-line simulation with the offline MockGateway —
     # nothing real to expose, and refusing to start would make the image
     # look broken in first-try evaluations. Refusal still applies to ANY
     # user-supplied config without a PIN.
@@ -285,7 +285,7 @@ async def _cmd_web(c: _Context, host: str | None, port: int | None,
             print("[web] WARNING: OXPECKER_ALLOW_OPEN_HMI=1 — unauthenticated "
                   "HMI exposed beyond loopback")
         elif builtin_demo:
-            print("[web] WARNING: built-in demo config (simulator + mock "
+            print("[web] WARNING: built-in demo config (press-line simulation + mock "
                   "gateway) serving unauthenticated on a non-loopback bind")
             print("[web]   production config MUST set \"hmi_pin\" — this "
                   "demo fallback is for evaluation only.")

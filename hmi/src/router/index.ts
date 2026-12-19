@@ -114,3 +114,22 @@ function applyTitle(): void {
 }
 router.afterEach(applyTitle)
 watch(currentLocale, () => applyTitle())
+
+// Stale-chunk guard: after an image rebuild the open tab still references the
+// previous bundle's hashed chunks — lazy route imports 404 and navigation
+// silently dies (live-journey finding). Reload once onto the target route; the
+// sessionStorage flag bounds it to a single attempt so a genuinely broken
+// build surfaces the error instead of looping.
+router.onError((error, to) => {
+  const msg = error instanceof Error ? error.message : String(error)
+  if (/Failed to fetch dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(msg)) {
+    const key = 'oxpecker_chunk_reload'
+    if (sessionStorage.getItem(key) !== to.fullPath) {
+      sessionStorage.setItem(key, to.fullPath)
+      window.location.assign(router.resolve(to).href)
+    }
+  }
+})
+router.afterEach(() => {
+  sessionStorage.removeItem('oxpecker_chunk_reload')
+})

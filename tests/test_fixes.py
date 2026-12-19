@@ -17,46 +17,7 @@ if str(_HERE) not in sys.path:
 
 from oxpecker import __version__  # noqa: E402
 from oxpecker.config.model import SourceSpec, SourceKind  # noqa: E402
-from oxpecker.ingest.simulator import SimulatorSource  # noqa: E402
-
-
-# --------------------------------------------------------------------------- #
-#  B4: simulator anchors every pull to the requested window
-# --------------------------------------------------------------------------- #
-def _spec(params: dict) -> SourceSpec:
-    return SourceSpec(kind=SourceKind.SIMULATOR, asset_id="t", params=params)
-
-
-def test_simulator_pull_anchored_to_window() -> None:
-    src = SimulatorSource(_spec({"sample_freq_s": 1.0}))
-    now = datetime.now(UTC)
-    b1 = asyncio.run(src.pull(now - timedelta(seconds=60), now))
-    later = now + timedelta(seconds=5)
-    b2 = asyncio.run(src.pull(later - timedelta(seconds=60), later))
-    assert len(b1) == 60 and len(b2) == 60
-    last_ts = datetime.fromisoformat(b2[-1]["ts"])
-    assert last_ts <= later + timedelta(seconds=1)  # no future-dated samples
-    assert abs((later - last_ts).total_seconds()) <= 2.0
-
-
-def test_simulator_offline_and_fault_regimes() -> None:
-    off = SimulatorSource(_spec({"regime": "offline"}))
-    now = datetime.now(UTC)
-    assert asyncio.run(off.pull(now - timedelta(seconds=60), now)) == []
-
-    bad = SimulatorSource(_spec({"regime": "fault"}))
-    with pytest.raises(RuntimeError):
-        asyncio.run(bad.pull(now - timedelta(seconds=60), now))
-
-
-def test_simulator_seed_param_varies_noise() -> None:
-    now = datetime.now(UTC)
-    a = asyncio.run(SimulatorSource(_spec({"seed": 11})).pull(
-        now - timedelta(seconds=60), now))
-    b = asyncio.run(SimulatorSource(_spec({"seed": 99})).pull(
-        now - timedelta(seconds=60), now))
-    assert len(a) == len(b) == 60
-    assert [s["temp"] for s in a] != [s["temp"] for s in b]
+from conftest import pump1_node_map  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -75,7 +36,9 @@ def _write_config(tmp: Path, *, warn_bands: bool = False, pin: str = "none") -> 
         "hmi_pin": pin,
         "assets": [{"asset_id": "pump1", "name": "test pump", "window_s": 60,
                     "sample_freq_s": 1.0, "metrics": [metric]}],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
         "data_freshness_s": 1800,
     }
     p = tmp / "config.json"
@@ -254,20 +217,30 @@ def test_version_and_config_demo_fields(tmp_path: Path) -> None:
     assert "demo" in cfgv
 
 
-def test_task_stream_token_filter_and_unique_tokens(tmp_path: Path) -> None:
+def test_task_stream_token_filter_and_unique_tokens(tmp_path: Path,
+                                                    pressline_server) -> None:
     from oxpecker.server.app import create_app
 
     cfg = _write_config(tmp_path)
     app = create_app(cfg, gateway=RecGateway())
-    from oxpecker.config.model import SourceSpec
-    app.state.edge.supervisor._sources["pump1"] = SourceSpec(
-        kind=SourceKind.SIMULATOR, asset_id="pump1")
-    app.state.edge.supervisor._sources["pump1"] = __import__(
-        "oxpecker.ingest", fromlist=["create_source"]).create_source(
-        SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1"))
+    from oxpecker.ingest import create_source
+    app.state.edge.supervisor._sources["pump1"] = create_source(SourceSpec(
+        kind=SourceKind.OPCUA, asset_id="pump1", url=pressline_server.endpoint,
+        poll_interval_s=0.2, params={"node_map": pump1_node_map()}))
+    # 5 s window @ 1 Hz matches the OP20 device tick; a short warm-up fills it
+    state = app.state.edge
+    state.config.assets[0].window_s = 5
+    state.config.assets[0].metrics[0].min_samples = 0
     c = TestClient(app)
 
-    r = c.post("/api/assets/pump1/run-now").json()
+    async def warm():
+        src = state.supervisor._sources["pump1"]
+        now = datetime.now(UTC)
+        await src.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
+        await asyncio.sleep(4.5)
+    with c._portal_factory() as portal:
+        portal.call(warm)
+        r = c.post("/api/assets/pump1/run-now").json()
     assert r["ok"] is True
     token = r["data"].get("token")
     assert token and len(token) >= 16  # uuid4 hex, not the legacy kind string
@@ -362,7 +335,9 @@ def test_scheduler_start_isolates_bad_source(tmp_path: Path) -> None:
                       {"asset_id": "ok1", "name": "o", "window_s": 60}],
            "sources": [
                {"kind": "mqtt", "asset_id": "bad1", "url": "not-a-url", "topic": "x"},
-               {"kind": "simulator", "asset_id": "ok1"}]}
+               {"kind": "opcua", "asset_id": "ok1",
+                "url": "opc.tcp://127.0.0.1:48400",
+                "params": {"node_map": {"temp": "ns=2;s=T"}}}]}
     p = tmp_path / "config.json"
     p.write_text(json.dumps(cfg), encoding="utf-8")
     c = load_config(p)

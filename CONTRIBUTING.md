@@ -9,7 +9,7 @@ actual equipment deployments.
 Open an issue with:
 
 - What you expected vs. what happened
-- Your setup: connector type (simulator/REST/MQTT/OPC UA/Modbus), Python
+- Your setup: connector type (REST/MQTT/OPC UA/Modbus), Python
   version, deployment shape (local/Docker/systemd)
 - For interpretation-quality problems: the snapshot JSON (from
   `<workspace>/assets/<asset>/snapshots/`) alongside the report or answer —
@@ -34,8 +34,8 @@ ruff check oxpecker/
 mypy oxpecker/
 ```
 
-The full suite runs without plant hardware or model accounts (simulator
-connector + mock gateway).
+The full suite runs without plant hardware or model accounts (an in-process
+real OPC UA server — the press-line simulator — plus the mock gateway).
 
 For HMI work:
 
@@ -58,7 +58,8 @@ npm run dev
 4. **Keep the nanobot dependency on public APIs.** Oxpecker does not modify
    nanobot's source and only imports its public SDK surface.
 5. **Deterministic tests.** New pipeline behavior needs a test that runs
-   without plant hardware (simulator + mock gateway).
+   without plant hardware (in-process press-line OPC UA fixture + mock
+   gateway).
 
 ## Pull requests
 

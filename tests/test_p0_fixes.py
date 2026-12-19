@@ -219,7 +219,9 @@ def test_build_state_demo_forces_mock_gateway(tmp_path: Path) -> None:
              "sample_freq_s": 1.0,
              "metrics": [{"key": "temp", "unit": "degC"}]},
         ],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
     }), encoding="utf-8")
 
     state = build_state(cfg, demo=True)

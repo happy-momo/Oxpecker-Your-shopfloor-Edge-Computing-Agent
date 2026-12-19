@@ -32,8 +32,9 @@ async def _run_once_with_empty_source(tmp_path: Path) -> tuple[dict, AssetStore]
     config = AdviserConfig(
         workspace=tmp_path, assets=[make_asset()],
         analysis_regime="clean",
-        sources=[SourceSpec(kind=SourceKind.SIMULATOR, asset_id="pump1",
-                            params={"regime": "clean"})],
+        sources=[SourceSpec(kind=SourceKind.OPCUA, asset_id="pump1",
+                            url="opc.tcp://127.0.0.1:48400",
+                            params={"node_map": {"temp": "ns=2;s=T"}})],
     )
     store = AssetStore(tmp_path)
     from oxpecker.ingest import create_source

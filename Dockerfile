@@ -54,11 +54,18 @@ COPY --from=hmi-build /build/dist ./hmi/dist
 ENV OXPECKER_HMI_DIST=/app/hmi/dist
 
 # Built-in fallback config: a bare `docker run` (no config bind-mount — the
-# CI smoke test and first-try evaluations) boots the demo fleet (5 simulator
-# assets, demo mode, no PIN) instead of dying on FileNotFoundError before the
-# web server ever binds. Production deployments bind-mount their own config
-# over this path, so the fallback never ships real settings.
+# CI smoke test and first-try evaluations) boots the demo press line (8 OPC UA
+# assets fed by the in-container simulator, demo mode, no PIN) instead of
+# dying on FileNotFoundError before the web server ever binds. Production
+# deployments bind-mount their own config over this path, so the fallback
+# never ships real settings.
 COPY config.demo.json ./config.json
+
+# Press-line simulator + entrypoint: the entrypoint spawns the simulator on
+# loopback when the active config is the demo one, so the zero-config demo
+# exercises the REAL OPC UA ingest path (same as a deployed plant connection).
+COPY simulation ./simulation
+COPY docker/entrypoint.py ./entrypoint.py
 
 # Default workspace INSIDE the container; mount a volume here (or point
 # --workspace elsewhere) so snapshots/reports/knowledge survive restarts.
@@ -78,8 +85,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD python -c "import urllib.request,sys; \
     sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status < 500 else 1)"
 
-# config.json is bind-mounted (see compose / unit docs). `web` (not `serve`)
-# is the container entrypoint: `serve` runs the headless supervisor loop and
-# takes no --host/--port — a previous CMD using it crashed at argparse on boot.
-CMD ["oxpecker", "web", "/app/config.json", \
-     "--host", "0.0.0.0", "--port", "8000"]
+# config.json is bind-mounted (see compose / unit docs). The entrypoint
+# starts the demo simulator when needed, then runs `oxpecker web` (not
+# `serve`: the headless supervisor loop takes no --host/--port).
+CMD ["python", "/app/entrypoint.py"]

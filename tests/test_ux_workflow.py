@@ -158,7 +158,9 @@ def _write_config(tmp: Path) -> Path:
         "assets": [{"asset_id": "pump1", "name": "p", "window_s": 60,
                     "metrics": [{"key": "temp", "unit": "degC",
                                  "warn_max": 68, "crit_max": 73}]}],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
     }
     p = tmp / "config.json"
     p.write_text(json.dumps(cfg), encoding="utf-8")
@@ -312,6 +314,50 @@ def test_threshold_patch_accepts_low_side_crit(tmp_path: Path) -> None:
     assert r.json()["data"]["changed"]["crit_max"] == [73, 50]
 
 
+def test_band_check_unset_reference_claims_nothing() -> None:
+    """Live-journey regression (press-line walkthrough): editing only warn_max
+    on a metric whose warn_min was unset got rejected — the absent warn band
+    was treated as a claim against the metric's own two-sided crit band. A
+    band with BOTH bounds unset must be skipped entirely."""
+    from oxpecker.server.band_check import validate_band_overlap
+    # two-sided crit, warn fully unset → legal (high-side layout)
+    assert validate_band_overlap({
+        "norm_min": None, "norm_max": 3.5,
+        "warn_min": None, "warn_max": 4.6,
+        "crit_min": 4.5, "crit_max": 6.0,
+    }) is None
+    # warn high-side only: crit_min at/below warn_max is the escalation point
+    assert validate_band_overlap({
+        "norm_min": None, "norm_max": 3.5,
+        "warn_min": None, "warn_max": 4.6,
+        "crit_min": 4.0, "crit_max": 6.0,
+    }) is None
+    # a HIGH-SIDE-ONLY reference claims (-inf, warn_max]: crit_min anywhere
+    # is legal — below the bound it is the escalation point, above it the
+    # reference claims nothing (mirror of the upper-side escape)
+    assert validate_band_overlap({
+        "norm_min": None, "norm_max": 3.5,
+        "warn_min": None, "warn_max": 5.5,
+        "crit_min": 6.0, "crit_max": None,
+    }) is None
+    # a real inversion needs a BOUNDED reference: crit_min inside (warn_min,
+    # warn_max) trips critical while samples are still inside the warn band
+    err = validate_band_overlap({
+        "norm_min": None, "norm_max": 3.5,
+        "warn_min": 4.0, "warn_max": 5.5,
+        "crit_min": 4.5, "crit_max": 6.0,
+    })
+    assert err is not None and "crit_min" in err
+    # crit band entirely above warn_max is a plain high-side trip
+    assert validate_band_overlap({
+        "norm_min": None, "norm_max": 3.5,
+        "warn_min": None, "warn_max": 4.6,
+        "crit_min": 5.0, "crit_max": 6.0,
+    }) is None
+    # everything unset → nothing to invert
+    assert validate_band_overlap({}) is None
+
+
 def test_threshold_patch_unknown_metric(tmp_path: Path) -> None:
     c = _client(tmp_path)
     r = c.patch("/api/assets/pump1/metrics/nosuch/thresholds", json={"warn_max": 1})
@@ -449,7 +495,7 @@ def test_per_asset_mutex_serializes_concurrent_runs(tmp_path: Path) -> None:
     class SlowSrc:
         active = 0
         peak = 0
-        kind = "simulator"
+        kind = "fake-slow"
         async def pull(self, start, end):
             SlowSrc.active += 1
             SlowSrc.peak = max(SlowSrc.peak, SlowSrc.active)

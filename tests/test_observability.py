@@ -151,7 +151,9 @@ def _app_client(tmp_path: Path, gateway):
         "hmi_pin": _PIN,
         "assets": [{"asset_id": "pump1", "name": "p", "window_s": 60,
                     "metrics": [{"key": "temp", "unit": "degC"}]}],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
     }
     (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
     return TestClient(create_app(tmp_path / "config.json", gateway=gateway))

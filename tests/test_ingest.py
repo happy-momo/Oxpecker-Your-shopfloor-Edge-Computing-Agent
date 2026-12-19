@@ -346,11 +346,9 @@ def test_unknown_source_kind_raises_value_error() -> None:
         create_source(spec)
 
 
-def test_simulator_and_rest_construct() -> None:
-    from oxpecker.ingest import create_source, RestSource, SimulatorSource
+def test_rest_construct() -> None:
+    from oxpecker.ingest import create_source, RestSource
 
-    assert isinstance(create_source(SourceSpec(kind=SourceKind.SIMULATOR,
-                                               asset_id="p1")), SimulatorSource)
     assert isinstance(create_source(_spec()), RestSource)
 
 

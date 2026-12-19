@@ -4,6 +4,68 @@
 
 ---
 
+## 0.10.0 — 2026-12-19（冲压线仿真数据源重构：内置 simulator 移除，全链路真实 OPC UA）
+
+**破坏性变更**：内置 `simulator` 数据源类型整体移除（配置/HMI/错误码/测试）。
+所有演示、仿真与测试改由独立冲压线 OPC UA 仿真器（`simulation/pressline`）
+通过生产同源的真实 OPC UA 链路供数——演示链路与部署链路完全一致。
+
+### 冲压线仿真器（simulation/pressline，新仓库根包）
+
+- **纯物理模型**：汽车覆盖件冲压线 8 资产 ×5 设备类型（拆垛机/2000t 六连杆主压机/
+  800t 压机 ×3/穿梭输送机/卸料机器人/液压泵站），整线 10 SPM 共享冲次钟；
+  主压机电流呈 待机→下压→峰值→回程 循环波形，振动随冲次调制，油温随负载慢积分。
+- **整线状态机与联动**：Auto/换模/急停/午休；OP20 停机时下游 starvation；
+  SICAR 风格模式字/故障字（非官方实现，文档明示）与 S7-1500 风格字符串 NodeId。
+- **故障剧本**：默认 story 时间线（OP40 换模→OP20 轴承磨损→OP30 模具崩刃→
+  机器人伺服过热→液压站油温漂移）+ `--scenario`/`--seed` + 可写 LineControl
+  节点运行时注入；OP50 慢 tick（1.5s）天然制造覆盖率缺口。
+- **部署形态**：镜像内置仿真器（entrypoint 检测 demo 配置自动拉起，零配置
+  `docker run` 即演示）；compose `sim` profile 独立仿真容器分布式演练；
+  安装器 `--with-sim`/`-WithSim` 裸机后台仿真；CI 新增 sim-smoke 真实拉数冒烟。
+
+### 后端与 HMI（breaking）
+
+- 删除 `oxpecker/ingest/simulator.py` 与 `SourceKind.SIMULATOR`；配置校验/
+  错误码（`cfg_simulator_*` 三码删除）/schemas 白名单/readiness 映射同步清理。
+- `server/demo.py` 重写：播种只保留不依赖数据源的历史账本（alerts/runlog/
+  feedback/冲压语境知识），快照与报告交给真实调度器从仿真器采集；
+  press_op40 计划停机窗口每次启动重锚定。
+- HMI 连接器选项删 simulator（api/ConfigurationManager/SourceScan/i18n 双语）。
+- `config.demo.json` 重写为 8 冲压资产 ×8 OPC UA 源；`config.sample.json` 改为
+  部署对接仿真器样例。
+
+### 测试迁移（24 文件）
+
+- session 级进程内**真实 asyncua 服务器 fixture**（随机端口/固定 seed），
+  预热+窗口排空的部署形态时序；regime 语义改真实路径（fault/offline→死端口
+  真实连接失败，spike→LineControl 注入，degrade→模型级 wear 断言）。
+- 新增 `tests/test_pressline.py`：模型单测（波形/状态机/剧本/seed 复现）+
+  服务器集成（NodeId/单位/SourceTimestamp/慢 tick 覆盖率/注入-清除/discovery）。
+- 全量 574 项 pytest / ruff / mypy / vitest 26 项 / vite build 全绿。
+
+### 部署形态实测修复（Playwright 用户旅程，agent+sim 双容器）
+
+四段真实浏览器旅程（PIN 登录→配置管理器扫描/映射/保存→阈值在线编辑→
+报告/QA→告警确认→审计 runlog→中英切换→三视口）发现并修复后全部复测通过：
+
+- **单文件挂载写配置失败**（`-v ./config.json:/app/config.json` + 非 root 容器
+  下 .tmp EACCES / 挂载点 replace EBUSY）：新增 `persist_config_json` 原子写→
+  原位 truncate-write 回退（errno 分类，持锁+备份不变），资产 CRUD 与阈值
+  PATCH 共用；4 项挂载回归测试。
+- **阈值带校验误拒**：未设 warn_min 时单改 warn_max 被"区间重叠"拦截——
+  band_check 双界全空参考带跳过；high-side-only 参考带主张 (-inf, max]，
+  crit_min 任意位置不倒置（与上侧豁免镜像对称）；真正倒置需有界参考带。
+- **HMI 六项**：数字输入 looseToNumber 致 `.trim()` 崩溃锁死保存门禁
+  （String 强转防御）；告警页筛选 chips/select 语言切换残留旧文案
+  （labelKey+渲染期 $t+locale 重挂）；审计页补资产选择器；no_snapshot 等
+  门禁码裸码泄漏详情页（copy.ts 映射+双语）；保存/删除后 Overview 滞后
+  ~40s（主动刷新，实测 ≤5.7s）；重建后旧标签页陈旧 chunk 导航失败
+  （router.onError 限一次自愈 reload）。
+- 急停/崩刃故障注入→三资产 critical 告警→清除→恢复，API 级演练验证通过。
+
+---
+
 ## 0.9.3 — 2026-12-18（HMI 全站精修：可读性/触控/键盘统一，会话过期恢复闭环）
 
 Operate 模式全站 polish（读得清、点得准、窄屏不挤压），保留深色工业风、信息架构

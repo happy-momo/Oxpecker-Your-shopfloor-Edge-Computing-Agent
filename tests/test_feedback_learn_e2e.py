@@ -28,7 +28,9 @@ def _write_config(tmp: Path) -> Path:
                     "metrics": [{"key": "temp", "unit": "degC",
                                  "warn_max": 68, "crit_max": 73,
                                  "persist": 5}]}],
-        "sources": [{"kind": "simulator", "asset_id": "pump1"}],
+        "sources": [{"kind": "opcua", "asset_id": "pump1",
+                     "url": "opc.tcp://127.0.0.1:48400",
+                     "params": {"node_map": {"temp": "ns=2;s=T"}}}],
     }
     p = tmp / "config.json"
     p.write_text(json.dumps(cfg), encoding="utf-8")

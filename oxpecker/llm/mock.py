@@ -35,7 +35,7 @@ class MockGateway:
     ``failure_spec`` injects deterministic failures so demos can rehearse the
     production error paths (provider_failed / timeouts) that a
     always-succeeding mock can never exercise:
-        {"assets": ["feeder1"], "modes": ["qa"], "every": 2, "error": "..."}
+        {"assets": ["press_op50"], "modes": ["qa"], "every": 2, "error": "..."}
     means: for the listed assets+modes, every 2nd call fails with the error.
     Counting is per (asset, mode) so the demo scenario is reproducible.
     """

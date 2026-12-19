@@ -338,7 +338,7 @@ class _ShardSource:
     ACROSS sources, so a class-level tracker counts in-flight pulls.
     """
 
-    kind = "simulator"
+    kind = "fake-shard"
 
     # shared across all instances (per-test reinit via reset())
     _inflight: int = 0
@@ -442,7 +442,7 @@ def test_run_tick_delivers_snapshots(tmp_path: Path) -> None:
 class _FakePolling(PollingSource):
     """Minimal PollingSource: session is a counter, reads tick a clock."""
 
-    kind = "simulator"  # kind only labels logs
+    kind = "fake-poll"  # kind only labels logs
 
     def __init__(self, spec, *, fail_reads: int = 0):
         super().__init__(spec)
@@ -470,7 +470,7 @@ class _FakePolling(PollingSource):
 
 
 def _poll_spec(tmp_path: Path, poll: float = 0.1) -> SourceSpec:
-    return SourceSpec(kind=SourceKind.SIMULATOR, asset_id="a0",
+    return SourceSpec(kind=SourceKind.OPCUA, asset_id="a0",
                       poll_interval_s=poll)
 
 

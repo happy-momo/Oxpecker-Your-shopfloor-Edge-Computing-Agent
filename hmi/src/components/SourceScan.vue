@@ -54,7 +54,7 @@ function matchesQuery(p: DiscoveredPoint, query: string): boolean {
 
 const props = defineProps<{
   /** connector kind chosen in the parent editor (drives the scan form) */
-  kind: 'simulator' | 'rest' | 'mqtt' | 'opcua' | 'modbus'
+  kind: 'rest' | 'mqtt' | 'opcua' | 'modbus'
   url: string
   topic: string
   credentialId: string
