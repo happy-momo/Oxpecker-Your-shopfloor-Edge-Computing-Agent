@@ -2,6 +2,7 @@
   "workspace": "workspace-demo",
   "demo": true,
   "monitor_interval_s": 30,
+  "window_assembly": "watermark",
   "data_freshness_s": 1800,
   "coverage_threshold": 0.8,
   "max_empty_windows": 3,

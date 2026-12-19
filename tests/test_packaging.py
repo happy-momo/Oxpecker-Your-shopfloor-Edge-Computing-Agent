@@ -7,6 +7,7 @@ version a user sees is the version the repo ships.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -50,6 +51,19 @@ def test_quick_start_uses_repo_configs() -> None:
     before they configure anything."""
     for name in ("config.sample.json", "config.demo.json", "nanobot.runtime.json"):
         assert (ROOT / name).exists(), f"README quick start references {name}, but it is missing at the repo root"
+
+
+def test_shipped_configs_use_watermark_assembly() -> None:
+    """Live zero-config smoke regression: config.demo.json omitted
+    window_assembly, so the legacy full-window pull drained the OPC UA buffer
+    every tick and the next 60 s window only saw the samples of the last
+    monitor interval — coverage pinned at 0.5, every demo card stuck partial.
+    Buffered connectors (OPC UA/MQTT) REQUIRE watermark assembly; both shipped
+    configs must declare it."""
+    for name in ("config.demo.json", "config.sample.json"):
+        cfg = json.loads((ROOT / name).read_text(encoding="utf-8"))
+        assert cfg.get("window_assembly") == "watermark", (
+            f"{name} must use watermark assembly for its OPC UA sources")
 
 
 def test_deploy_files_present() -> None:

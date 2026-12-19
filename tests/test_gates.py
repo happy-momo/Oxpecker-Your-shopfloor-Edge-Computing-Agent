@@ -197,6 +197,58 @@ def test_classify_planned_downtime() -> None:
         == AssetState.PLANNED_DOWNTIME
 
 
+async def _downtime_with_live_samples(tmp_path: Path, endpoint: str) -> dict:
+    """run_once on an asset INSIDE its downtime window while samples flow."""
+    from conftest import pump1_node_map
+    now = datetime.now(UTC)
+    asset = make_asset()
+    asset.downtime_windows = [
+        {"start": (now - timedelta(minutes=1)).isoformat(),
+         "end": (now + timedelta(minutes=5)).isoformat()},
+    ]
+    config = AdviserConfig(
+        workspace=tmp_path, assets=[asset],
+        sources=[SourceSpec(kind=SourceKind.OPCUA, asset_id="pump1",
+                            url=endpoint, poll_interval_s=0.2,
+                            params={"node_map": pump1_node_map()})],
+    )
+    store = AssetStore(tmp_path)
+
+    class _Learn:
+        def buffer_snapshot(self, *a, **k):
+            pass
+
+    class _Gw:
+        async def astart(self): pass
+        async def aclose(self): pass
+        async def run(self, *a, **k): return LLMResult(content="")
+
+    sup = Supervisor(config=config, store=store, gateway=_Gw(),  # type: ignore
+                     report_gen=None, learner=_Learn(),  # type: ignore
+                     default_regime=config.analysis_regime)
+    from oxpecker.ingest import create_source
+    src = create_source(config.sources[0])
+    try:
+        now = datetime.now(UTC)
+        await src.pull(now - timedelta(seconds=1), now + timedelta(seconds=1))
+        await asyncio.sleep(4.5)
+        return await sup.run_once(asset, src)
+    finally:
+        await src.aclose()
+
+
+def test_planned_downtime_overrides_live_data_verdict(pressline_server, tmp_path: Path) -> None:
+    """Zero-config smoke regression: OP40 idle-reports samples during its die
+    change (zero takt, standby current), so the non-empty analyze path produced
+    a HEALTHY snapshot and the card read healthy through the declared window.
+    Planned downtime is a CONFIG declaration — it must win over the data
+    verdict on the non-empty path too, not only on empty windows."""
+    snap = asyncio.run(_downtime_with_live_samples(tmp_path, pressline_server.endpoint))
+    assert snap.get("sample_count", 0) > 0, "fixture must deliver live samples"
+    assert snap["status"] == AssetState.PLANNED_DOWNTIME.value
+    assert snap["trust"] == "none"
+
+
 async def _regime_injected_once(tmp_path: Path, endpoint: str) -> str:
     from conftest import pump1_node_map
     config = AdviserConfig(

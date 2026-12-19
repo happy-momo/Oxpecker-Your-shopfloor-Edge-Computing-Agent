@@ -25,8 +25,9 @@ from typing import Any, Awaitable, Callable
 from loguru import logger
 
 from ..analytics import analyze, empty_snapshot
-from ..analytics.gates import classify_snapshot_state, gate_snapshot_for_read
-from ..config.model import AdviserConfig, AssetSpec, ModelRole, SourceSpec
+from ..analytics.gates import (classify_snapshot_state, gate_snapshot_for_read,
+                               in_planned_downtime, trust_from_state)
+from ..config.model import AdviserConfig, AssetSpec, AssetState, ModelRole, SourceSpec
 from ..core.asset_store import AssetStore
 from ..core.runlog import log_run_event
 from ..core.window_assembly import WindowBuffer, compute_pull_bounds
@@ -404,6 +405,14 @@ class Supervisor:
             return await self._archive_empty(asset, st, now, started,
                                        reason=f"analyze failed: {exc}", kind="exception")
         snap_dict = snapshot.to_dict()
+        # Planned downtime is a CONFIG declaration and wins over the data
+        # verdict (classify_snapshot_state precedence) — the empty-window path
+        # already applies it, but a machine in a declared die change may still
+        # idle-report samples (zero takt, standby current). Without this overlay
+        # the press-line demo's OP40 read healthy through its own change window.
+        if in_planned_downtime(asset, now):
+            snap_dict["status"] = AssetState.PLANNED_DOWNTIME.value
+            snap_dict["trust"] = trust_from_state(AssetState.PLANNED_DOWNTIME).value
         await self._save_and_prune_async(asset.asset_id, snap_dict)
         self.learner.buffer_snapshot(asset.asset_id, snap_dict)
         log_run_event(self.store, asset.asset_id, "run_once", "ok",

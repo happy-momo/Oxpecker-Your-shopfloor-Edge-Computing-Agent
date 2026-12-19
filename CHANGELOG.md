@@ -42,7 +42,7 @@
   真实连接失败，spike→LineControl 注入，degrade→模型级 wear 断言）。
 - 新增 `tests/test_pressline.py`：模型单测（波形/状态机/剧本/seed 复现）+
   服务器集成（NodeId/单位/SourceTimestamp/慢 tick 覆盖率/注入-清除/discovery）。
-- 全量 574 项 pytest / ruff / mypy / vitest 26 项 / vite build 全绿。
+- 全量 576 项 pytest / ruff / mypy / vitest 26 项 / vite build 全绿。
 
 ### 部署形态实测修复（Playwright 用户旅程，agent+sim 双容器）
 
@@ -63,6 +63,11 @@
   ~40s（主动刷新，实测 ≤5.7s）；重建后旧标签页陈旧 chunk 导航失败
   （router.onError 限一次自愈 reload）。
 - 急停/崩刃故障注入→三资产 critical 告警→清除→恢复，API 级演练验证通过。
+- **零配置 docker run 冒烟两项修复**：config.demo.json 漏配
+  `window_assembly: watermark`（legacy 全窗口拉取排空缓冲，覆盖率钉在
+  0.5、全部卡片 partial）；计划停机只在空窗口路径生效——换模中的设备
+  仍上报待机样本时非空分析路径判 healthy，run_once 补加配置声明优先的
+  downtime 覆盖（OP40 开场即呈现 planned_downtime）。两项均有回归测试。
 
 ---
 
