@@ -210,13 +210,22 @@ def test_control_nodes_inject_and_clear(pressline_server) -> None:
         vt = await node.read_data_type_as_variant_type()
         await node.write_value(ua.DataValue(ua.Variant(value, vt)))
 
+    async def _read_until(node, ok, timeout_s=15.0):
+        # The control poll (0.5 s) and the station tick (1.0 s) are
+        # independent loops — a fixed sleep races them on slow CI runners.
+        deadline = asyncio.get_running_loop().time() + timeout_s
+        while True:
+            value = await node.read_value()
+            if ok(value) or asyncio.get_running_loop().time() >= deadline:
+                return value
+            await asyncio.sleep(0.25)
+
     async def run():
         async with Client(url=pressline_server.endpoint) as client:
             await _write(client.get_node(control_node_id("InjectAsset")), "robot_out")
             await _write(client.get_node(control_node_id("InjectFault")), 301)
-            await asyncio.sleep(1.2)  # _watch_control polls at 0.5 s
-            temp = await client.get_node(
-                node_id_for("OP60_UnloadRobot", "ServoTemp")).read_value()
+            temp = await _read_until(client.get_node(
+                node_id_for("OP60_UnloadRobot", "ServoTemp")), lambda v: v > 90.0)
             assert temp > 90.0
             fault = await client.get_node(
                 node_id_for("OP60_UnloadRobot", "FaultCode")).read_value()
@@ -224,9 +233,8 @@ def test_control_nodes_inject_and_clear(pressline_server) -> None:
             # the injection node auto-resets after applying
             assert await client.get_node(control_node_id("InjectFault")).read_value() == 0
             await _write(client.get_node(control_node_id("ClearFaults")), 1)
-            await asyncio.sleep(1.2)
-            temp2 = await client.get_node(
-                node_id_for("OP60_UnloadRobot", "ServoTemp")).read_value()
+            temp2 = await _read_until(client.get_node(
+                node_id_for("OP60_UnloadRobot", "ServoTemp")), lambda v: v < 70.0)
             assert temp2 < 70.0
     try:
         asyncio.run(run())
