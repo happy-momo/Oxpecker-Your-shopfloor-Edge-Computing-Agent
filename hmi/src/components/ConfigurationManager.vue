@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown } from '@lucide/vue'
 import {
@@ -74,6 +74,13 @@ const configLocked = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const editorOpen = ref(false)
+// exit phase: v-if would hard-cut the dialog; closing flips a data-state and
+// the overlay/dialog fade+settle out before unmount (same as Pin/Ack dialogs)
+const editorClosing = ref(false)
+const deleteClosing = ref(false)
+let editorCloseTimer = 0
+let deleteCloseTimer = 0
+const CM_EXIT_MS = 240 // --dur-2, keep in sync with cm-out/cm-ov-out
 const editingId = ref('')
 const formError = ref('')
 const testResult = ref<ConnectorTestResult | null>(null)
@@ -279,6 +286,47 @@ function onEditorKeydown(event: KeyboardEvent): void {
   trapDialogFocus(event, editorDialog.value, () => { void discardEditor() })
 }
 
+/** Play the exit animation, then unmount. Rapid clicks during the phase are
+ *  no-ops; reduced-motion (or a stale timer) unmounts immediately. */
+function closeEditorNow(): void {
+  if (!editorOpen.value || editorClosing.value) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    editorOpen.value = false
+    return
+  }
+  editorClosing.value = true
+  window.clearTimeout(editorCloseTimer)
+  editorCloseTimer = window.setTimeout(() => {
+    editorClosing.value = false
+    editorOpen.value = false
+  }, CM_EXIT_MS)
+}
+
+function openEditor(): void {
+  window.clearTimeout(editorCloseTimer)
+  editorClosing.value = false
+  editorOpen.value = true
+}
+
+function closeDeleteNow(): void {
+  if (!deleteTarget.value || deleteClosing.value) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    deleteTarget.value = null
+    return
+  }
+  deleteClosing.value = true
+  window.clearTimeout(deleteCloseTimer)
+  deleteCloseTimer = window.setTimeout(() => {
+    deleteClosing.value = false
+    deleteTarget.value = null
+  }, CM_EXIT_MS)
+}
+
+onBeforeUnmount(() => {
+  window.clearTimeout(editorCloseTimer)
+  window.clearTimeout(deleteCloseTimer)
+})
+
 function onDeleteKeydown(event: KeyboardEvent): void {
   trapDialogFocus(event, deleteDialog.value, closeDelete)
 }
@@ -326,7 +374,7 @@ function openCreate(): void {
   resetForm()
   editedPollInterval.value = null
   editedSampleFreq.value = null
-  editorOpen.value = true
+  openEditor()
   focusDialog(() => editorDialog.value)
 }
 
@@ -389,7 +437,7 @@ function openEdit(asset: AssetConfiguration): void {
     persist: numberField(metric.persist) || '1',
     min_samples: numberField(metric.min_samples) || '0',
   }))
-  editorOpen.value = true
+  openEditor()
   focusDialog(() => editorDialog.value)
 }
 
@@ -671,7 +719,7 @@ async function save(): Promise<void> {
     const result = editingId.value
       ? await updateAssetConfiguration(editingId.value, config)
       : await createAssetConfiguration(config)
-    editorOpen.value = false
+    closeEditorNow()
     restoreModalFocus()
     if (result.warnings.length) toast(result.warnings.join('；'), 'warn')
     else toast(editingId.value ? t('cm.savedUpdate') : t('cm.savedCreate'))
@@ -738,7 +786,7 @@ async function discardEditor(): Promise<void> {
       toast(error instanceof Error ? t('cm.credCleanupFailed', { msg: apiMsg(error) }) : t('cm.credCleanupFailedPlain'), 'warn')
     }
   }
-  editorOpen.value = false
+  closeEditorNow()
   restoreModalFocus()
 }
 
@@ -765,6 +813,8 @@ async function clearCredential(): Promise<void> {
 
 function confirmDelete(asset: AssetConfiguration): void {
   rememberModalOpener()
+  window.clearTimeout(deleteCloseTimer)
+  deleteClosing.value = false
   formError.value = ''
   deleteTarget.value = asset
   deleteStep.value = 'confirm'
@@ -776,7 +826,7 @@ function confirmDelete(asset: AssetConfiguration): void {
 
 function closeDelete(): void {
   if (backupLoading.value || deleteStep.value === 'deleting') return
-  deleteTarget.value = null
+  closeDeleteNow()
   restoreModalFocus()
 }
 
@@ -804,7 +854,7 @@ async function deleteAsset(): Promise<void> {
     const result = await deleteAssetConfiguration(deleteTarget.value.asset_id, backupRevision.value)
     if (result.warnings.length) toast(result.warnings.join('；'), 'warn')
     else toast(t('cm.deleted'))
-    deleteTarget.value = null
+    closeDeleteNow()
     restoreModalFocus()
     await load()
     void rt.loadOverview(true).catch(() => {})
@@ -861,10 +911,11 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   </ObsPanel>
 
   <Teleport to="body">
-    <div v-if="editorOpen" class="cm-overlay" @click.self="discardEditor">
+    <div v-if="editorOpen" class="cm-overlay" :data-state="editorClosing ? 'closed' : 'open'" @click.self="discardEditor">
       <section
         ref="editorDialog"
         class="cm-dialog"
+        :data-state="editorClosing ? 'closed' : 'open'"
         role="dialog"
         aria-modal="true"
         aria-labelledby="cm-title"
@@ -1107,10 +1158,11 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
       </section>
     </div>
 
-    <div v-if="deleteTarget" class="cm-overlay" @click.self="closeDelete">
+    <div v-if="deleteTarget" class="cm-overlay" :data-state="deleteClosing ? 'closed' : 'open'" @click.self="closeDelete">
       <section
         ref="deleteDialog"
         class="cm-dialog cm-delete"
+        :data-state="deleteClosing ? 'closed' : 'open'"
         role="dialog"
         aria-modal="true"
         aria-labelledby="cm-delete-title"
@@ -1174,7 +1226,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, auto) auto;
   align-items: center; gap: 14px; padding: 11px 14px; border-radius: var(--r-m);
   background: var(--bg2); box-shadow: var(--shadow-xs); transition: var(--motion); }
-.cm-row:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm);
+.cm-row:hover { transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm);
   border-color: var(--line-soft); }
 .cm-row:last-child { border-bottom: 0; }
 .cm-identity, .cm-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
@@ -1191,7 +1243,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   transition: var(--motion);
 }
 .cm-actions button:hover, .cm-dialog-head > button:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .cm-actions .is-danger, .cm-metric-head .is-danger { color: var(--crit); }
 .cm-empty { padding: 20px 14px; color: var(--tx-dim); font-size: var(--fs-body); }
 .cm-primary, .cm-secondary, .cm-danger {
@@ -1200,19 +1252,29 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   cursor: pointer; font-size: var(--fs-body); white-space: nowrap; transition: var(--motion);
 }
 .cm-primary:hover:not(:disabled), .cm-secondary:hover:not(:disabled), .cm-danger:hover:not(:disabled) {
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .cm-primary { border-color: var(--cyan-dim); color: var(--cyan); }
 .cm-danger { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); color: var(--crit); }
 .cm-primary:disabled, .cm-secondary:disabled, .cm-danger:disabled { opacity: .48; cursor: not-allowed;
   transform: none; }
 .cm-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
-  padding: 14px; background: rgba(2, 5, 10, 0.6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  padding: 14px; background: rgba(2, 5, 10, 0.6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  animation: cm-ov-in var(--dur-2) var(--ease-out); }
+@keyframes cm-ov-in { from { opacity: 0; } to { opacity: 1; } }
+/* exit phase — closeXxxNow() holds the mount for --dur-2 while these play;
+   pointer-events off so a second click cannot re-enter a closing dialog */
+.cm-overlay[data-state="closed"] { animation: cm-ov-out var(--dur-2) var(--ease-out) forwards;
+  pointer-events: none; }
+@keyframes cm-ov-out { from { opacity: 1; } to { opacity: 0; } }
 .cm-dialog { width: min(760px, 100%); max-height: min(90vh, 900px); display: flex; flex-direction: column;
   overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-xl); background: var(--glass-strong);
   backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: var(--shadow-lg);
   animation: cm-in var(--dur-3) var(--ease-spring); }
 @keyframes cm-in { from { opacity: 0; transform: translateY(16px) scale(0.98); }
   to { opacity: 1; transform: none; } }
+.cm-dialog[data-state="closed"] { animation: cm-out var(--dur-2) var(--ease-out) forwards; }
+@keyframes cm-out { from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(8px) scale(0.985); } }
 .cm-delete { width: min(520px, 100%); padding-bottom: 6px; }
 .cm-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }

@@ -266,7 +266,7 @@ function onNavigate(name: string) {
   color: var(--cyan); border-radius: var(--r-pill); padding: 7px 22px; cursor: pointer;
   font-size: 12px; letter-spacing: 1px; transition: var(--motion); }
 .le-retry:hover { border-color: rgba(70, 226, 219, 0.25); background: var(--bg3);
-  transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+  transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm); }
 .le-retry:active { transform: scale(0.98); }
 
 /* view transition: fade + gentle upward drift (240ms, compositor-only) */

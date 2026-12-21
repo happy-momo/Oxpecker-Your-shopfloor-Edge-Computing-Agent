@@ -306,7 +306,7 @@ function kindOf(m: QaMsg): string {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 160px; transition: var(--motion); }
-.qp-select:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.qp-select:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
 .qp-select:active { transform: scale(0.98); }
 .qp-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* the popper popup AND its slot children live in the global block at the
@@ -317,14 +317,18 @@ function kindOf(m: QaMsg): string {
   font-size: var(--fs-meta); cursor: pointer; padding: 4px 8px; min-height: 34px;
   border-radius: var(--r-pill); transition: var(--motion); }
 .qp-clear:hover { color: var(--tx-hi); background: var(--bg2); }
-.qp-clear:hover { color: var(--tx-hi); }
+.qp-clear:active { transform: scale(0.96); }
 
 /* ── thread ── */
 .qp-thread { flex: 1; min-height: 0; overflow-y: auto; display: flex;
   flex-direction: column; gap: 14px; padding: 12px 2px; }
 .qp-empty { margin: auto 0; }
 
-.qp-msg { display: flex; flex-direction: column; }
+.qp-msg { display: flex; flex-direction: column;
+  animation: qp-msg-in var(--dur-2) var(--ease-out); }
+/* each new bubble settles in — the chat reads as a conversation, not a dump */
+@keyframes qp-msg-in { from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; } }
 .qp-msg-user { align-items: flex-end; }
 .qp-bubble-user { max-width: 82%; background: var(--bg2);
   border: 1px solid var(--line-2); border-radius: var(--r-m);
@@ -354,7 +358,7 @@ function kindOf(m: QaMsg): string {
   padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer; min-height: 34px;
   transition: var(--motion); }
 .qp-retry:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .qp-retry:active:not(:disabled) { transform: scale(0.96); }
 .qp-retry:disabled { opacity: .5; cursor: default; transform: none; }
 
@@ -388,7 +392,7 @@ function kindOf(m: QaMsg): string {
   width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--cyan-dim);
   background: var(--bg1); color: var(--cyan); border-radius: var(--r-pill);
   cursor: pointer; transition: var(--motion); }
-.qp-send:hover:not(:disabled) { background: var(--bg3); transform: translateY(-1px);
+.qp-send:hover:not(:disabled) { background: var(--bg3); transform: translateY(var(--hover-lift));
   box-shadow: var(--shadow-sm); }
 .qp-send:active:not(:disabled) { transform: scale(0.94); }
 .qp-send:disabled { opacity: .45; cursor: default; transform: none; }

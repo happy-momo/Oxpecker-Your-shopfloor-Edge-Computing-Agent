@@ -221,7 +221,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
             <template #actions>
               <span class="tk-ai-marker">AI</span>
             </template>
-            <div v-if="loading" class="tk-skeleton" aria-hidden="true" />
+            <div v-if="loading" class="tk-skeleton skeleton" aria-hidden="true" />
             <div v-else class="tk-mem">
               <MarkdownView :source="chapterBody" />
             </div>
@@ -310,7 +310,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
   width: 32px; height: 32px; border: 1px solid var(--line-2); background: var(--bg2);
   color: var(--tx); border-radius: var(--r-pill); cursor: pointer; transition: var(--motion); }
 .tk-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .tk-reload:disabled { opacity: .55; cursor: default; }
 .tk-spin { animation: tk-rot 1s linear infinite; }
 @keyframes tk-rot { to { transform: rotate(360deg); } }
@@ -333,9 +333,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .tk-ai-marker { color: var(--violet); font-weight: 700; letter-spacing: .14em;
   font-size: var(--fs-meta); border: 1px solid var(--violet); border-radius: var(--r-pill); padding: 0 7px; }
 .tk-mem { padding: 12px 16px 16px; max-height: 58vh; overflow-y: auto; }
-.tk-skeleton { height: 320px; background: var(--bg2);
-  background-image: linear-gradient(var(--bg3) 12%, transparent 12%);
-  background-size: 100% 34px; }
+.tk-skeleton { height: 320px; }
 
 /* learn bar */
 .tk-learn-bar { border: 1px solid var(--line); background: var(--bg1);
@@ -347,7 +345,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
 .tk-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .tk-btn:active { transform: scale(0.96); }
 
 /* ── ledger rows ── */

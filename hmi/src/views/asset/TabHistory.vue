@@ -421,7 +421,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
   cursor: pointer; transition: var(--motion);
 }
 .th-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .th-reload:disabled { opacity: .55; cursor: default; }
 .th-spin { animation: th-rot 1s linear infinite; }
 @keyframes th-rot { to { transform: rotate(360deg); } }
@@ -439,7 +439,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .th-h { display: inline-flex; align-items: center; gap: 4px; }
 .th-table th.th-time { font-family: var(--font-mono); }
 .th-row { cursor: pointer; border-radius: var(--r-m); transition: var(--motion); }
-.th-row:hover { background: var(--bg2); transform: translateY(-1px);
+.th-row:hover { background: var(--bg2); transform: translateY(var(--hover-lift));
   box-shadow: var(--shadow-sm); }
 .th-row:active { transform: scale(0.99); }
 .th-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
@@ -474,7 +474,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
   min-height: 34px; min-width: 64px; transition: var(--motion);
 }
 .th-page:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .th-page:active:not(:disabled) { transform: scale(0.96); }
 .th-page:disabled { opacity: .45; cursor: default; transform: none; }
 .th-pageinfo { font-size: var(--fs-meta); color: var(--tx-dim); }

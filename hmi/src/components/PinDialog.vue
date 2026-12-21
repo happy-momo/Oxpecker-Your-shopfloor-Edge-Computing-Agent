@@ -83,6 +83,8 @@ function submit(): void {
   background: rgba(2, 5, 10, 0.6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
   animation: pin-ov-in var(--dur-2) var(--ease-out); }
 @keyframes pin-ov-in { from { opacity: 0; } to { opacity: 1; } }
+.pin-ov[data-state="closed"] { animation: pin-ov-out var(--dur-1) var(--ease-out) forwards; }
+@keyframes pin-ov-out { from { opacity: 1; } to { opacity: 0; } }
 .pin-dialog { position: fixed; z-index: 80; left: 50%; top: 50%;
   width: 390px; max-width: calc(100vw - 32px); transform: translate(-50%, -50%);
   display: flex; flex-direction: column; gap: 10px; padding: 20px;
@@ -112,7 +114,7 @@ function submit(): void {
   border-radius: var(--r-pill); background: transparent; color: var(--tx); cursor: pointer;
   transition: var(--motion); }
 .pin-btn:hover:not(:disabled) { background: var(--bg2); border-color: var(--line-2);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .pin-btn:active:not(:disabled) { transform: scale(0.96); }
 .pin-btn:disabled { opacity: .55; cursor: wait; }
 .pin-btn-primary { border-color: rgba(70, 226, 219, .35); background: var(--cyan-dim);

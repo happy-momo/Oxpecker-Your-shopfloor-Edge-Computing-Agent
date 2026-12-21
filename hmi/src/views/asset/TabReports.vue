@@ -244,7 +244,7 @@ watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
           <template #actions>
             <span class="tr-ai-marker">AI</span>
           </template>
-          <div v-if="loadingDetail" class="tr-skeleton" aria-hidden="true" />
+          <div v-if="loadingDetail" class="tr-skeleton skeleton" aria-hidden="true" />
           <div v-else-if="current.report_md" class="tr-body">
             <MarkdownView :source="current.report_md" />
           </div>
@@ -279,7 +279,7 @@ watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
   width: 32px; height: 32px; border: 1px solid var(--line-2); background: var(--bg2);
   color: var(--tx); border-radius: var(--r-pill); cursor: pointer; transition: var(--motion); }
 .tr-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .tr-reload:disabled { opacity: .55; cursor: default; }
 .tr-spin { animation: tr-rot 1s linear infinite; }
 @keyframes tr-rot { to { transform: rotate(360deg); } }
@@ -290,7 +290,7 @@ watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
 .tr-retry:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 
 .tr-items { display: flex; flex-direction: column; gap: 4px; padding: 8px;
   max-height: 62vh; overflow-y: auto; }
@@ -301,7 +301,8 @@ watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
   transition: var(--motion);
 }
 .tr-item:last-child { border-bottom: 0; }
-.tr-item:hover { background: var(--bg2); transform: translateX(2px); }
+.tr-item:hover { background: var(--bg2); transform: translateY(var(--hover-lift)); }
+.tr-item:active { transform: scale(0.99); }
 .tr-item-on { background: var(--cyan-dim); box-shadow: inset 0 0 0 1px var(--cyan-dim); }
 .tr-item-on .tr-prov { color: var(--tx); }
 .tr-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 6px; flex-shrink: 0;
@@ -325,7 +326,7 @@ watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
   font-size: 12px; padding: 7px 14px; border-radius: var(--r-pill); cursor: pointer;
   letter-spacing: .04em; min-height: 34px; white-space: nowrap; transition: var(--motion); }
 .tr-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .tr-btn:active:not(:disabled) { transform: scale(0.96); }
 .tr-btn:disabled { opacity: .55; cursor: default; transform: none; }
 
@@ -335,9 +336,7 @@ watch(() => rt.authEpoch, () => { if (listError.value) loadList() })
 /* AI content frame — violet ONLY here (spec: 紫 = AI 解读专属色) */
 .tr-view :deep(.panel-frame) { border-color: color-mix(in srgb, var(--violet) 35%, var(--line)); }
 .tr-body { padding: 14px 16px 16px; }
-.tr-skeleton { height: 320px; background: var(--bg2);
-  background-image: linear-gradient(var(--bg3) 12%, transparent 12%);
-  background-size: 100% 34px; }
+.tr-skeleton { height: 320px; }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */

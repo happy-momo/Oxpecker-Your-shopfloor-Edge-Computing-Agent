@@ -433,18 +433,21 @@ watch(assetId, () => {
       </nav>
 
       <!-- ─── tab body ───────────────────────────────────────────────────────── -->
+      <!-- keyed wrapper: remounts on tab change so the settle animation replays;
+           the tabpanel identity (id/aria) stays on the stable outer div -->
       <div
         :id="`asset-panel-${activeTab}`"
-        class="tab-body"
         role="tabpanel"
         tabindex="0"
         :aria-labelledby="`asset-tab-${activeTab}`"
       >
-        <TabLive v-if="activeTab === 'live'" :asset-id="assetId" :refresh-tick="runRefreshTick" />
-        <TabHistory v-else-if="activeTab === 'history'" :asset-id="assetId" />
-        <TabReports v-else-if="activeTab === 'reports'" :asset-id="assetId" />
-        <TabKnowledge v-else-if="activeTab === 'knowledge'" :asset-id="assetId" />
-        <TabSettings v-else-if="activeTab === 'settings'" :asset-id="assetId" />
+        <div :key="activeTab" class="tab-body">
+          <TabLive v-if="activeTab === 'live'" :asset-id="assetId" :refresh-tick="runRefreshTick" />
+          <TabHistory v-else-if="activeTab === 'history'" :asset-id="assetId" />
+          <TabReports v-else-if="activeTab === 'reports'" :asset-id="assetId" />
+          <TabKnowledge v-else-if="activeTab === 'knowledge'" :asset-id="assetId" />
+          <TabSettings v-else-if="activeTab === 'settings'" :asset-id="assetId" />
+        </div>
       </div>
     </template>
 
@@ -484,7 +487,7 @@ watch(assetId, () => {
   cursor: pointer; padding: 0; transition: var(--motion);
 }
 .asw-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .asw-btn:active:not(:disabled) { transform: scale(0.96); }
 .asw-btn:disabled { opacity: .4; cursor: default; }
 .asw-sel {
@@ -493,7 +496,7 @@ watch(assetId, () => {
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 0; max-width: 180px; transition: var(--motion);
 }
-.asw-sel:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.asw-sel:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
 .asw-sel:active { transform: scale(0.98); }
 .asw-sel:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
 .asw-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
@@ -543,7 +546,7 @@ watch(assetId, () => {
   letter-spacing: .04em; min-height: 32px; white-space: nowrap; transition: var(--motion);
 }
 .btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .btn:active:not(:disabled) { transform: scale(0.96); }
 .btn:disabled { opacity: .6; cursor: default; transform: none; }
 .btn-ai { color: var(--violet); }
@@ -572,7 +575,10 @@ watch(assetId, () => {
   border: 1px solid var(--cyan-dim); border-radius: var(--r-pill); padding: 0 7px;
   background: rgba(70, 226, 219, 0.08); line-height: 1.6; }
 
-.tab-body { min-width: 0; margin-top: 12px; }
+.tab-body { min-width: 0; margin-top: 12px;
+  animation: tab-in var(--dur-2) var(--ease-out); }
+@keyframes tab-in { from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; } }
 
 .unknown-actions { display: flex; justify-content: center; padding-bottom: 16px; }
 

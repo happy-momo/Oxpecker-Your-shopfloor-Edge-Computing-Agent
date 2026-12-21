@@ -15,7 +15,12 @@ defineProps<{ label: string; hint?: string }>()
 
 <style scoped>
 .es { display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 6px; padding: 30px 16px; text-align: center; }
+  gap: 6px; padding: 30px 16px; text-align: center;
+  animation: es-in var(--dur-2) var(--ease-out); }
+/* quiet settle when an empty state replaces a skeleton — no illustration, but
+   the caption still arrives softly instead of popping in */
+@keyframes es-in { from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; } }
 .es-label { font-size: var(--fs-body); letter-spacing: 1.5px;
   color: var(--tx); font-weight: 600; }
 .es-hint { max-width: 65ch; font-size: var(--fs-body); color: var(--tx-dim); }
@@ -23,5 +28,6 @@ defineProps<{ label: string; hint?: string }>()
   color: var(--tx); font-size: 12px; padding: 7px 20px; border-radius: var(--r-pill);
   cursor: pointer; min-height: 32px; transition: var(--motion); }
 .es :slotted(button:hover) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+  transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm); }
+.es :slotted(button:active) { transform: scale(0.96); }
 </style>

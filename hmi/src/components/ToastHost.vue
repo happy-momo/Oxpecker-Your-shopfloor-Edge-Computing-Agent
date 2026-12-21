@@ -15,8 +15,9 @@
 // would never show. Controlled open + a local evict delay keeps the same
 // dismiss semantics WITH the animation.
 //
-// Visual: hairline panel (--bg1 / 1px --line / --r-s), left border 2px in the
-// tone color (info→cyan, warn→amber, crit→red, per stores/toast.ts).
+// Visual: glass panel (--glass-strong / blur 20 / 14px radius), tone carried
+// by the full tinted border + a faint inner wash (info→cyan, warn→amber,
+// crit→red, per stores/toast.ts).
 import { ref, watch } from 'vue'
 import { ToastProvider, ToastViewport, ToastRoot, ToastClose } from 'reka-ui'
 import { X } from '@lucide/vue'
@@ -53,12 +54,32 @@ watch(
 )
 
 function finish(h: Hosted) {
+  if (h.closing) return
   h.closing = true
   h.open = false
   store.dismiss(h.item.id)   // idempotent (dismiss on a missing id is a no-op)
   window.setTimeout(() => {
     const i = hosted.value.findIndex((x) => x.item.id === h.item.id)
-    if (i >= 0) hosted.value.splice(i, 1)
+    if (i < 0) return
+    // FLIP: the evicted toast leaves a gap — measure the survivors before the
+    // splice, then ease them from their old seats to the new ones (iOS stack
+    // settle) instead of letting the column snap upward.
+    const roots = Array.from(
+      document.querySelectorAll<HTMLElement>('.th-root:not([data-state="closed"])'))
+    const before = new Map(roots.map((el) => [el, el.getBoundingClientRect().top]))
+    hosted.value.splice(i, 1)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    requestAnimationFrame(() => {
+      for (const el of roots) {
+        if (!el.isConnected) continue
+        const dy = (before.get(el) ?? 0) - el.getBoundingClientRect().top
+        if (Math.abs(dy) < 1) continue
+        el.animate(
+          [{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
+          { duration: 260, easing: 'cubic-bezier(0.25, 0.8, 0.3, 1)' },
+        )
+      }
+    })
   }, EXIT_MS)
 }
 
@@ -92,7 +113,11 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
   </ToastProvider>
 </template>
 
-<style scoped>
+<style>
+/* GLOBAL on purpose: Reka renders ToastRoot through its own component tree,
+   so the scoped data-v attr never lands on the rendered <li> — every scoped
+   .th-root rule silently missed (the toast shipped as unstyled text). Same
+   constraint as the QaPanel popper block; th- prefixes keep collisions away. */
 .th-viewport { position: fixed; bottom: 16px; right: 16px; z-index: 90;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   margin: 0; padding: 0; list-style: none; outline: none;
@@ -101,9 +126,12 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
 .th-root { display: flex; align-items: flex-start; gap: 10px;
   background: var(--glass-strong); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--line-2);
-  border-left: 3px solid var(--tone, var(--cyan));
   border-radius: 14px; padding: 10px 14px; min-width: 240px; max-width: 360px;
-  box-shadow: var(--shadow-lg); cursor: default;
+  /* tone rides the full border + a faint inner wash, not a side stripe —
+     reads as tinted glass and survives the rounded corners cleanly */
+  border-color: color-mix(in srgb, var(--tone, var(--cyan)) 38%, var(--line-2));
+  box-shadow: var(--shadow-lg), inset 0 0 18px color-mix(in srgb, var(--tone, var(--cyan)) 6%, transparent);
+  cursor: default;
   animation: toast-in var(--dur-3) var(--ease-spring);
   transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
 @keyframes toast-in { from { opacity: 0; transform: translateX(24px) scale(0.96); }
@@ -122,9 +150,7 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
 /* swipe-out hint (Reka drives --reka-toast-swipe-move-*) */
 .th-root[data-swipe="move"] { transform: translateX(var(--reka-toast-swipe-move-x, 0));
   transition: none; }
-</style>
 
-<style>
 /* focus ring for the focusable toast root (tokens.css covers button/input but
    not [tabindex] li) */
 .th-root:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }

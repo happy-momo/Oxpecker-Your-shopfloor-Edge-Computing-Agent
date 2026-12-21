@@ -7,7 +7,7 @@
 // props.alert === null closes; emit confirmed after a successful ack so the
 // parent refreshes its rows. Bulk modes are hosted by the same dialog via
 // props.assets (asset ids to sweep) or props.fleet.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogOverlay, AlertDialogPortal, AlertDialogRoot, AlertDialogTitle } from 'reka-ui'
 import { fmtTs } from '../utils/fmt'
@@ -34,11 +34,14 @@ const rt = useRuntime()
 
 const open = computed(() => props.alert !== null || !!props.assets?.length || !!props.fleet)
 
-const isBulk = computed(() => !props.alert)
-const bulkName = computed(() =>
-  props.fleet ? i18n.global.t('ack.fleetScope') : (props.assets?.length === 1
-    ? (rt.assetById(props.assets[0])?.name || props.assets[0])
-    : i18n.global.t('ack.nAssets', { n: props.assets?.length || 0 })))
+const isBulk = computed(() => !(props.alert ?? lastAlert.value))
+const bulkName = computed(() => {
+  const fleet = props.fleet || lastFleet.value
+  const assets = props.assets ?? lastAssets.value
+  return fleet ? i18n.global.t('ack.fleetScope') : (assets?.length === 1
+    ? (rt.assetById(assets[0])?.name || assets[0])
+    : i18n.global.t('ack.nAssets', { n: assets?.length || 0 }))
+})
 
 // -------------------------------------------------------------- note input --
 const note = ref('')
@@ -52,9 +55,50 @@ const noteError = computed(() => {
   return ''
 })
 
-// reset the note each time the target changes (dialog reopen semantics)
-watch(() => props.alert, () => { note.value = '' })
+// reset the note each time the target changes (dialog reopen semantics) —
+// but not when the target clears on close: the exit phase must keep showing
+// the alert details while the dialog fades out
+watch(() => props.alert, (a) => { if (a) note.value = '' })
 watch(() => [props.assets, props.fleet], () => { note.value = '' })
+
+// ------------------------------------------------------------- exit phase --
+// The parent clears the target props on close; without a hold the portal
+// would unmount before Reka's data-state="closed" animations can play. Keep
+// rendering for --dur-2 (same pattern as QaDrawer) and freeze the last
+// target so the fading dialog still shows its content.
+const EXIT_MS = 240
+const rendered = ref(open.value)
+const closing = ref(false)
+let exitTimer = 0
+const lastAlert = ref<AlertRec | null>(null)
+const lastAssets = ref<string[] | undefined>(undefined)
+const lastFleet = ref(false)
+watch(open, (v) => {
+  if (v) {
+    lastAlert.value = props.alert
+    lastAssets.value = props.assets
+    lastFleet.value = !!props.fleet
+  }
+}, { immediate: true })
+const shownAlert = computed(() => props.alert ?? lastAlert.value)
+watch(open, (v) => {
+  window.clearTimeout(exitTimer)
+  if (v) {
+    closing.value = false
+    rendered.value = true
+  } else if (rendered.value) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      rendered.value = false
+      return
+    }
+    closing.value = true
+    exitTimer = window.setTimeout(() => {
+      closing.value = false
+      rendered.value = false
+    }, EXIT_MS)
+  }
+})
+onBeforeUnmount(() => window.clearTimeout(exitTimer))
 
 // --------------------------------------------------------------- rendering --
 function subjectKey(a: AlertRec): string {
@@ -112,9 +156,9 @@ async function confirm(): Promise<void> {
 
 <template>
   <AlertDialogRoot :open="open" @update:open="(v: boolean) => { if (!v) emit('close') }">
-    <AlertDialogPortal>
-      <AlertDialogOverlay class="ad-ov" />
-      <AlertDialogContent class="ad" :aria-describedby="undefined">
+    <AlertDialogPortal v-if="rendered">
+      <AlertDialogOverlay class="ad-ov" :data-state="closing ? 'closed' : 'open'" />
+      <AlertDialogContent class="ad" :data-state="closing ? 'closed' : 'open'" :aria-describedby="undefined">
         <AlertDialogTitle class="ad-title">
           {{ isBulk ? $t('ack.bulkTitle', { name: bulkName }) : $t('ack.title') }}
         </AlertDialogTitle>
@@ -124,20 +168,20 @@ async function confirm(): Promise<void> {
             : $t('ack.body') }}
         </AlertDialogDescription>
 
-        <!-- single-ack: the alert's own details -->
-        <div v-if="alert" class="ad-detail" :style="{ borderLeftColor: levelColor(alert) }">
+        <!-- single-ack: the alert's own details (frozen copy during exit) -->
+        <div v-if="shownAlert" class="ad-detail" :style="{ borderLeftColor: levelColor(shownAlert) }">
           <div class="ad-row">
             <span class="ad-k">{{ $t("ack.level") }}</span>
-            <span class="ad-v" :style="{ color: levelColor(alert) }">{{ levelLabel(alert) }}</span>
+            <span class="ad-v" :style="{ color: levelColor(shownAlert) }">{{ levelLabel(shownAlert) }}</span>
             <span class="ad-k">{{ $t("navTitles.asset") }}</span>
-            <span class="ad-v mono">{{ rt.assetById(alert.asset_id)?.name || alert.asset_id }}</span>
+            <span class="ad-v mono">{{ rt.assetById(shownAlert.asset_id)?.name || shownAlert.asset_id }}</span>
           </div>
           <div class="ad-row">
             <span class="ad-k">{{ $t("ack.firstSeen") }}</span>
-            <span class="ad-v mono">{{ fmtTs(alert.ts) }}</span>
+            <span class="ad-v mono">{{ fmtTs(shownAlert.ts) }}</span>
           </div>
-          <p class="ad-headline">{{ displayHeadline(alert) || '—' }}</p>
-          <p v-if="alert.reason && alert.headline" class="ad-reason">{{ alert.reason }}</p>
+          <p class="ad-headline">{{ displayHeadline(shownAlert) || '—' }}</p>
+          <p v-if="shownAlert.reason && shownAlert.headline" class="ad-reason">{{ shownAlert.reason }}</p>
         </div>
 
         <label class="ad-note-label">
@@ -211,7 +255,7 @@ async function confirm(): Promise<void> {
   font-size: var(--fs-body); padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
 .ad-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .ad-btn:active:not(:disabled) { transform: scale(0.96); }
 .ad-btn:disabled { opacity: .5; cursor: default; transform: none; }
 .ad-btn-primary { color: var(--cyan); }

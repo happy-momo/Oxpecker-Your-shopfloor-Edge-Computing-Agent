@@ -213,6 +213,11 @@ const bulkAssets = ref<string[] | undefined>(undefined)
 const bulkFleet = ref(false)
 const bulkSubject = ref<string | null>(null)
 const dialogOpen = computed(() => ackTarget.value !== null || !!bulkAssets.value || bulkFleet.value)
+// keep the component mounted through AckDialog's internal exit phase — an
+// outer v-if here would unmount it before the fade-out can play (the
+// "dialog vanishes instantly" finding); the portal renders nothing when idle
+const ackMounted = ref(false)
+watch(dialogOpen, (v) => { if (v) ackMounted.value = true }, { immediate: true })
 
 function askAck(a: AlertRec): void {
   ackTarget.value = a
@@ -429,7 +434,7 @@ function closeDialog(): void {
     </ObsPanel>
 
     <AckDialog
-      v-if="dialogOpen"
+      v-if="ackMounted"
       :alert="ackTarget"
       :assets="bulkAssets"
       :fleet="bulkFleet"
@@ -450,7 +455,7 @@ function closeDialog(): void {
   border: 1px solid var(--line); background: var(--bg1);
   border-radius: var(--r-pill); padding: 6px 12px; cursor: pointer; min-height: 32px;
   transition: var(--motion); }
-.al-chip:hover { border-color: var(--line-2); transform: translateY(-1px);
+.al-chip:hover { border-color: var(--line-2); transform: translateY(var(--hover-lift));
   box-shadow: var(--shadow-sm); }
 .al-chip:active { transform: scale(0.96); }
 .al-chip-on { border-color: var(--cyan-dim); background: var(--bg2);
@@ -463,7 +468,7 @@ function closeDialog(): void {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 0; transition: var(--motion); }
-.al-sel:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.al-sel:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
 .al-sel:active { transform: scale(0.98); }
 .al-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* the popper popup AND its slot children live in the global block at the
@@ -477,7 +482,7 @@ function closeDialog(): void {
   border-radius: var(--r-pill); cursor: pointer; min-height: 34px; white-space: nowrap;
   transition: var(--motion); }
 .al-bulk-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .al-bulk-btn:active:not(:disabled) { transform: scale(0.96); }
 .al-bulk-btn:disabled { opacity: .45; cursor: default; transform: none; }
 .al-bulk-fleet:not(:disabled) { color: var(--warn);
@@ -491,7 +496,7 @@ function closeDialog(): void {
   font-weight: 600; letter-spacing: .08em; white-space: nowrap; }
 .al-mono-col { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .al-row { cursor: pointer; border-radius: var(--r-m); transition: var(--motion); }
-.al-row:hover { background: var(--bg2); transform: translateY(-1px);
+.al-row:hover { background: var(--bg2); transform: translateY(var(--hover-lift));
   box-shadow: var(--shadow-sm); }
 .al-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .al-row td { padding: 9px 12px; color: var(--tx); vertical-align: top; }
@@ -507,15 +512,15 @@ function closeDialog(): void {
 .al-acked-tag { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
   border-radius: var(--r-pill); padding: 0 7px; }
 .al-note { display: block; margin-top: 4px; font-size: var(--fs-body); color: var(--tx-dim);
-  border-left: 2px solid var(--line-2); border-radius: 0 2px 2px 0;
-  padding: 2px 0 2px 8px; line-height: 1.5; }
+  /* quoted note: indent + slightly dimmer ink instead of a side-stripe bar */
+  padding: 2px 0 2px 10px; line-height: 1.5; }
 
 .al-act-col { width: 92px; text-align: right; white-space: nowrap; }
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
 .al-ack:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .al-ack:active { transform: scale(0.96); }
 .al-acked-done { font-size: var(--fs-meta); color: var(--tx-dim); }
 
@@ -528,7 +533,7 @@ function closeDialog(): void {
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 64px; transition: var(--motion); }
 .al-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(-1px); }
+  transform: translateY(var(--hover-lift)); }
 .al-pager-btn:disabled { opacity: .45; cursor: default; transform: none; }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
