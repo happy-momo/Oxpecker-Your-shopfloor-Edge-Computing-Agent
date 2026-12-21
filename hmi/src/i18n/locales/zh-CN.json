@@ -393,7 +393,11 @@
     "noActualChange": "没有实际变更",
     "thresholdFailed": "阈值更新失败：{msg}",
     "thresholdFailedPlain": "阈值更新失败",
-    "pagerTotal": "第 {page} / {total} 页 · 共 {n} 项"
+    "pagerTotal": "第 {page} / {total} 页 · 共 {n} 项",
+    "filterAssets": "筛选设备",
+    "filterPlaceholder": "搜索 {n} 台设备（名称 / ID）",
+    "clearFilter": "清除筛选",
+    "noAssetsMatch": "没有匹配 “{q}” 的设备"
   },
   "history": {
     "loadFailed": "历史快照加载失败",

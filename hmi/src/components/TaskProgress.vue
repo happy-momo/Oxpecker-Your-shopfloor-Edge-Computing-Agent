@@ -225,11 +225,13 @@ onBeforeUnmount(() => {
 .btn {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 7px 14px; border-radius: var(--r-s); cursor: pointer;
-  letter-spacing: .04em; min-height: 34px; white-space: nowrap;
+  font-size: var(--fs-body); padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
+  letter-spacing: .04em; min-height: 34px; white-space: nowrap; transition: var(--motion);
 }
-.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
-.btn:disabled { opacity: .6; cursor: default; }
+.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: scale(0.96); }
+.btn:disabled { opacity: .6; cursor: default; transform: none; }
 .tp-spin { animation: tp-rot 1s linear infinite; }
 @keyframes tp-rot { to { transform: rotate(360deg); } }
 

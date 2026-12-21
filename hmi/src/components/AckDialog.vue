@@ -172,15 +172,23 @@ async function confirm(): Promise<void> {
 
 <style scoped>
 .ad { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: 480px; max-width: calc(100vw - 32px); background: var(--bg1);
-  border: 1px solid var(--line-2); border-radius: var(--r-m); padding: 16px;
-  z-index: 80; outline: none; display: flex; flex-direction: column; gap: 10px; }
+  width: 480px; max-width: calc(100vw - 32px);
+  background: var(--glass-strong); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--line-2); border-radius: var(--r-xl); padding: 20px;
+  z-index: 80; outline: none; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: var(--shadow-lg);
+  animation: ad-in var(--dur-3) var(--ease-spring); }
+@keyframes ad-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+.ad[data-state="closed"] { animation: ad-out var(--dur-2) var(--ease-out) forwards; }
+@keyframes ad-out { from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -50%) scale(0.97); } }
 .ad-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--tx-hi); }
 .ad-desc { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 
 .ad-detail { border-left: 2px solid var(--warn); background: var(--bg2);
-  border-radius: var(--r-s); padding: 10px 12px; display: flex;
-  flex-direction: column; gap: 6px; }
+  border-radius: var(--r-m); padding: 10px 12px; display: flex;
+  flex-direction: column; gap: 6px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03); }
 .ad-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .ad-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
 .ad-opt { letter-spacing: 0; text-transform: none; }
@@ -190,25 +198,36 @@ async function confirm(): Promise<void> {
 
 .ad-note-label { display: flex; flex-direction: column; gap: 5px; }
 .ad-note { width: 100%; background: var(--bg2); border: 1px solid var(--line-2);
-  border-radius: var(--r-s); color: var(--tx-hi); font-size: 12px;
-  font-family: inherit; padding: 8px 10px; resize: vertical; min-height: 56px; }
+  border-radius: var(--r-m); color: var(--tx-hi); font-size: 12px;
+  font-family: inherit; padding: 9px 12px; resize: vertical; min-height: 56px;
+  box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.35);
+  transition: border-color .15s var(--ease-out), box-shadow .2s var(--ease-out); }
 .ad-note:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ad-note-foot { font-size: var(--fs-meta); color: var(--tx-dim); }
 .ad-note-err { color: var(--warn); }
 
 .ad-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .ad-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 7px 16px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; }
-.ad-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
-.ad-btn:disabled { opacity: .5; cursor: default; }
+  font-size: var(--fs-body); padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; transition: var(--motion); }
+.ad-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.ad-btn:active:not(:disabled) { transform: scale(0.96); }
+.ad-btn:disabled { opacity: .5; cursor: default; transform: none; }
 .ad-btn-primary { color: var(--cyan); }
 .ad-btn-primary:hover:not(:disabled) { color: var(--cyan); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ad, .ad-ov { animation: none !important; }
+}
 </style>
 
 <style>
-/* overlay lives in the portal — flat dim, NO backdrop-filter (spec §1.1
-   reserves blur for the QA drawer overlay only) */
-.ad-ov { position: fixed; inset: 0; background: rgba(2, 5, 10, 0.6);
-  z-index: 79; }
+/* overlay lives in the portal — soft dim + light blur for glass depth */
+.ad-ov { position: fixed; inset: 0; background: rgba(2, 5, 10, 0.55);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  z-index: 79; animation: ad-ov-in var(--dur-2) var(--ease-out); }
+@keyframes ad-ov-in { from { opacity: 0; } to { opacity: 1; } }
+.ad-ov[data-state="closed"] { animation: ad-ov-out var(--dur-1) var(--ease-out) forwards; }
+@keyframes ad-ov-out { from { opacity: 1; } to { opacity: 0; } }
 </style>

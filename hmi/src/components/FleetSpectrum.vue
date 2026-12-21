@@ -182,10 +182,13 @@ function onKey(e: KeyboardEvent, id: string) {
    * (overflow: hidden silently ate them). The strip reflows into rows and
    * keeps every asset reachable — the spectrum idea survives, just taller. */
   flex-wrap: wrap;
+  gap: 3px;
   border: 1px solid var(--line);
-  border-radius: var(--r-s);
+  border-radius: var(--r-pill);
   overflow: hidden;
   background: var(--bg1);
+  padding: 3px;
+  box-shadow: var(--shadow-sm), var(--panel-hi);
 }
 
 .seg {
@@ -201,22 +204,26 @@ function onKey(e: KeyboardEvent, id: string) {
   color: var(--bg0);
   cursor: pointer;
   text-align: left;
+  border-radius: var(--r-pill);
+  transition: filter .15s var(--ease-out), transform .15s var(--ease-out);
 }
 
 /* hover 抬亮至 --bg3（spec §3.1）— background swap, no transition (spec §1.4) */
 .seg:hover, .seg:focus-visible { background: var(--bg3); }
+.seg:hover { filter: brightness(1.12); transform: translateY(-1px); }
 
 /* crit 段光晕 + 呼吸（动效③）；glow 属于 crit 级状态（critical/offline，见 isCritGrade） */
-.seg-crit { box-shadow: inset 0 0 0 1px var(--line); }
+.seg-crit { box-shadow: inset 0 0 0 1px rgba(2, 6, 12, 0.35); }
 .seg-crit::after {
   content: '';
   position: absolute;
   inset: 0;
-  box-shadow: 0 0 12px 1px var(--seg-c);
+  border-radius: var(--r-pill);
+  box-shadow: 0 0 14px 1px var(--seg-c);
   animation: fs-breathe 2s ease-in-out infinite;
   pointer-events: none;
 }
-@keyframes fs-breathe { 50% { opacity: .45; } }
+@keyframes fs-breathe { 50% { opacity: .4; } }
 
 .seg-label {
   position: absolute;
@@ -241,7 +248,7 @@ function onKey(e: KeyboardEvent, id: string) {
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
 @media (max-width: 899.98px) {
-  .spec-wrap { min-height: 44px; }
+  .spec-wrap { min-height: 52px; border-radius: var(--r-lg); padding: 4px; }
   .seg { min-width: 72px; min-height: 44px; flex-grow: 1; }
   .seg-label { position: static; display: block; max-width: 100%; padding: 0 6px;
     overflow: hidden; text-align: center; text-overflow: ellipsis; }
@@ -251,19 +258,34 @@ function onKey(e: KeyboardEvent, id: string) {
 <style>
 /* Tooltip content needs to live outside the scoped boundary (ported to body by
    TooltipPortal) — global block, theme colors only. */
+/* popper surface: OPAQUE base — backdrop-filter inside a transformed popper
+   fails to composite on some GPU drivers and renders fully transparent */
 .spec-tip {
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 10px;
-  background: var(--bg2);
+  padding: 10px 12px;
+  background: var(--bg1);
   border: 1px solid var(--line-2);
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow-md);
   font-size: var(--fs-body);
   color: var(--tx);
   max-width: 260px;
+  /* opacity-only entrance: reka poppers position via inline transform — a CSS
+     transform here would override it and make the tip jump around the page */
+  animation: tip-in var(--dur-1) var(--ease-out);
 }
+@keyframes tip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes tip-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.spec-tip[data-state="closed"] { animation: tip-out var(--dur-1) var(--ease-out) forwards; }
 .spec-tip-name { color: var(--tx-hi); font-weight: 600; }
 .spec-tip-line { font-size: var(--fs-meta); color: var(--tx); font-family: var(--font-mono); }
 </style>

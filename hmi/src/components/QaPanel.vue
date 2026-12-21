@@ -20,7 +20,7 @@ import { useI18n } from 'vue-i18n'
 import { Lock, RefreshCw, SendHorizonal } from '@lucide/vue'
 import {
   SelectContent, SelectItem, SelectItemText, SelectRoot, SelectTrigger,
-  SelectValue,
+  SelectValue, SelectViewport,
 } from 'reka-ui'
 import { useRuntime, type AssetCard } from '../stores/runtime'
 import { useQaStore, type QaMsg } from '../stores/qa'
@@ -43,6 +43,14 @@ const { t } = useI18n()
 // asset id.
 const assets = computed<AssetCard[]>(() => rt.assets)
 const internalAssetId = ref(props.assetId || assets.value[0]?.asset_id || '')
+// dropdown filter: name/ID substring search so large fleets stay navigable
+const assetFilter = ref('')
+const filterableAssets = computed(() => {
+  const q = assetFilter.value.trim().toLowerCase()
+  if (!q) return assets.value
+  return assets.value.filter((a) =>
+    a.name.toLowerCase().includes(q) || a.asset_id.toLowerCase().includes(q))
+})
 const assetId = computed<string>(() => props.assetId || internalAssetId.value)
 watch(() => props.assetId, (v) => { if (v) internalAssetId.value = v })
 
@@ -140,17 +148,36 @@ function kindOf(m: QaMsg): string {
       <span class="qp-ctx-k">{{ $t('navTitles.asset') }}</span>
       <!-- fixed asset passed by the shell; otherwise selectable -->
       <span v-if="props.assetId" class="qp-ctx-name mono">{{ assetName }}</span>
-      <SelectRoot v-else v-model="internalAssetId">
+      <SelectRoot v-else v-model="internalAssetId" @update:open="(o: boolean) => { if (o) assetFilter = '' }">
         <SelectTrigger class="qp-select" :aria-label="$t('qa.selectAsset')">
           <SelectValue :placeholder="assetId || $t('qa.selectAsset')" />
         </SelectTrigger>
         <SelectContent class="qp-select-pop" position="popper" :side-offset="4">
-          <SelectItem
-            v-for="a in assets" :key="a.asset_id"
-            :value="a.asset_id" class="qp-select-item"
-          >
-            <SelectItemText>{{ a.name }}</SelectItemText>
-          </SelectItem>
+          <div class="qp-pop-filter" @keydown.stop>
+            <input
+              v-model="assetFilter"
+              class="qp-pop-filter-input"
+              type="search"
+              inputmode="search"
+              :aria-label="$t('asset.filterAssets')"
+              :placeholder="$t('asset.filterPlaceholder', { n: assets.length })"
+            >
+            <button
+              v-if="assetFilter" type="button"
+              class="qp-pop-filter-clear"
+              :aria-label="$t('asset.clearFilter')"
+              @click="assetFilter = ''"
+            >×</button>
+          </div>
+          <SelectViewport class="qp-pop-viewport">
+            <SelectItem
+              v-for="a in filterableAssets" :key="a.asset_id"
+              :value="a.asset_id" class="qp-select-item"
+            >
+              <SelectItemText>{{ a.name }}</SelectItemText>
+            </SelectItem>
+            <div v-if="!filterableAssets.length" class="qp-pop-no-match">{{ $t('asset.noAssetsMatch', { q: assetFilter.trim() }) }}</div>
+          </SelectViewport>
         </SelectContent>
       </SelectRoot>
 
@@ -277,17 +304,19 @@ function kindOf(m: QaMsg): string {
 .qp-ctx-name { font-size: var(--fs-body); color: var(--tx-hi); }
 .qp-select { display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
-  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; min-width: 160px; }
-.qp-select:hover { border-color: var(--cyan-dim); }
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; min-width: 160px; transition: var(--motion); }
+.qp-select:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.qp-select:active { transform: scale(0.98); }
 .qp-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.qp-select-pop { border: 1px solid var(--line-2); background: var(--bg1);
-  border-radius: var(--r-s); z-index: 70; min-width: var(--reka-select-trigger-width); }
-.qp-select-item { padding: 7px 12px; font-size: var(--fs-body); color: var(--tx);
-  cursor: pointer; }
-.qp-select-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
+/* the popper popup AND its slot children live in the global block at the
+   bottom of this file — see the comment there. Reka renders these elements
+   through its own components (SelectViewport etc.), so scoped data-v attrs
+   are not guaranteed on any of them. */
 .qp-clear { margin-left: auto; border: 0; background: none; color: var(--tx-dim);
-  font-size: var(--fs-meta); cursor: pointer; padding: 4px 8px; min-height: 34px; }
+  font-size: var(--fs-meta); cursor: pointer; padding: 4px 8px; min-height: 34px;
+  border-radius: var(--r-pill); transition: var(--motion); }
+.qp-clear:hover { color: var(--tx-hi); background: var(--bg2); }
 .qp-clear:hover { color: var(--tx-hi); }
 
 /* ── thread ── */
@@ -322,9 +351,12 @@ function kindOf(m: QaMsg): string {
 .qp-refuse-text { margin: 0; font-size: var(--fs-body); color: var(--tx); line-height: 1.6; }
 .qp-retry { margin-top: 9px; border: 1px solid var(--line-2);
   background: var(--bg1); color: var(--tx); font-size: var(--fs-body);
-  padding: 5px 13px; border-radius: var(--r-s); cursor: pointer; min-height: 34px; }
-.qp-retry:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
-.qp-retry:disabled { opacity: .5; cursor: default; }
+  padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer; min-height: 34px;
+  transition: var(--motion); }
+.qp-retry:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.qp-retry:active:not(:disabled) { transform: scale(0.96); }
+.qp-retry:disabled { opacity: .5; cursor: default; transform: none; }
 
 /* provider_failed: WARN-bordered — visually distinct from the gray gate card */
 .qp-ai-provider_failed { border-left: 2px solid var(--warn);
@@ -340,8 +372,10 @@ function kindOf(m: QaMsg): string {
 
 /* ── input row: warn border while allow_stale (degraded-mode affordance) ── */
 .qp-input-row { display: flex; align-items: flex-end; gap: 8px; flex-shrink: 0;
-  border: 1px solid var(--line-2); border-radius: var(--r-m); background: var(--bg2);
-  padding: 8px; transition: border-color .15s; }
+  border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--bg2);
+  padding: 8px; box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.3);
+  transition: border-color .2s var(--ease-out), box-shadow .2s var(--ease-out); }
+.qp-input-row:focus-within { box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.3), 0 0 0 3px rgba(70, 226, 219, 0.12); }
 .qp-input-warn { border-color: var(--warn); }
 .qp-input-row:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .qp-input-warn:focus-within { outline-color: var(--warn); }
@@ -352,10 +386,12 @@ function kindOf(m: QaMsg): string {
 .qp-input:disabled { opacity: .55; }
 .qp-send { display: inline-flex; align-items: center; justify-content: center;
   width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--cyan-dim);
-  background: var(--bg1); color: var(--cyan); border-radius: var(--r-s);
-  cursor: pointer; }
-.qp-send:hover:not(:disabled) { background: var(--bg3); }
-.qp-send:disabled { opacity: .45; cursor: default; }
+  background: var(--bg1); color: var(--cyan); border-radius: var(--r-pill);
+  cursor: pointer; transition: var(--motion); }
+.qp-send:hover:not(:disabled) { background: var(--bg3); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.qp-send:active:not(:disabled) { transform: scale(0.94); }
+.qp-send:disabled { opacity: .45; cursor: default; transform: none; }
 
 .qp-opts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
   padding-top: 8px; flex-shrink: 0; }
@@ -363,4 +399,45 @@ function kindOf(m: QaMsg): string {
   font-size: var(--fs-body); color: var(--tx-dim); min-height: 34px; }
 .qp-check { accent-color: var(--warn); width: 16px; height: 16px; margin: 0; }
 .qp-gate-hint { font-size: var(--fs-meta); color: var(--warn); }
+</style>
+
+<style>
+/* ── popper container: GLOBAL block, scoped cannot reach it ──────────────
+   reka teleports SelectContent to <body>, OUTSIDE this component's template
+   — Vue scoped styles compile to `.qp-select-pop[data-v-xxx]` and the
+   teleported root carries no data-v attribute, so a scoped rule NEVER
+   matched (the popup rendered unstyled = transparent). Slot children (filter
+   row / viewport / items) come from OUR template and keep their data-v
+   attrs, so scoped styles DO reach those — only the container needs this. */
+.qp-select-pop {
+  border: 1px solid var(--line-2);
+  background: var(--bg1);
+  border-radius: var(--r-m);
+  z-index: 70;
+  min-width: var(--reka-select-trigger-width);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  /* opacity-only entrance: reka positions poppers via an inline transform —
+     a CSS transform animation would override it and make the popup jump */
+  animation: qp-pop-in var(--dur-1) var(--ease-out);
+}
+@keyframes qp-pop-in { from { opacity: 0; } to { opacity: 1; } }
+.qp-pop-filter { position: relative; display: flex; align-items: center;
+  border-bottom: 1px solid var(--line); }
+.qp-pop-filter-input { flex: 1; background: none; border: 0; color: var(--tx-hi);
+  font-size: var(--fs-body); font-family: inherit; padding: 9px 28px 9px 12px;
+  min-height: 36px; }
+.qp-pop-filter-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.qp-pop-filter-input::placeholder { color: var(--tx-dim); }
+.qp-pop-filter-input::-webkit-search-cancel-button { display: none; }
+.qp-pop-filter-clear { position: absolute; right: 4px; font-size: var(--fs-emphasis);
+  color: var(--tx-dim); cursor: pointer; padding: 4px 8px; min-width: 30px; min-height: 30px;
+  border: 0; border-radius: var(--r-pill); background: none; }
+.qp-pop-filter-clear:hover { color: var(--tx-hi); background: var(--bg2); }
+.qp-pop-viewport { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.qp-pop-no-match { padding: 14px 12px; font-size: var(--fs-body); color: var(--tx-dim);
+  text-align: center; }
+.qp-select-item { padding: 7px 12px; font-size: var(--fs-body); color: var(--tx);
+  cursor: pointer; border-radius: var(--r-m); }
+.qp-select-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
 </style>

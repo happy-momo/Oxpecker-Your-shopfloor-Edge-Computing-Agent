@@ -35,6 +35,8 @@ const label = computed(() =>
 .tb { display: inline-flex; align-items: center; gap: 7px; }
 .tb-num { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
 .tb-pct { font-size: var(--fs-meta); opacity: .85; }
-.tb-track { width: 44px; height: 5px; background: var(--bg3); border-radius: 3px; overflow: hidden; flex-shrink: 0; }
-.tb-fill { display: block; height: 100%; border-radius: 3px; }
+.tb-track { width: 44px; height: 6px; background: var(--bg3); border-radius: var(--r-pill);
+  overflow: hidden; flex-shrink: 0; box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.5); }
+.tb-fill { display: block; height: 100%; border-radius: var(--r-pill);
+  transition: width .3s var(--ease-out); }
 </style>

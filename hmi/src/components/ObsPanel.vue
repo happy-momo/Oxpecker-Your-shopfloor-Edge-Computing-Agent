@@ -25,7 +25,7 @@ defineProps<{ title: string; meta?: string }>()
 <style scoped>
 .op { display: flex; flex-direction: column; min-width: 0; }
 .op-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  padding: 12px 16px; border-bottom: 1px solid var(--line-soft); }
 .op-side { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .op-meta { font-family: var(--font-mono); }
 .op-body { min-width: 0; }

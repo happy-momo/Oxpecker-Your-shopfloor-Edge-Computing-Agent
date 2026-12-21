@@ -20,7 +20,8 @@ defineProps<{ label: string; hint?: string }>()
   color: var(--tx); font-weight: 600; }
 .es-hint { max-width: 65ch; font-size: var(--fs-body); color: var(--tx-dim); }
 .es :slotted(button) { margin-top: 6px; border: 1px solid var(--line-2); background: var(--bg2);
-  color: var(--tx); font-size: 12px; padding: 6px 18px; border-radius: var(--r-s);
-  cursor: pointer; min-height: 30px; }
-.es :slotted(button:hover) { border-color: var(--cyan-dim); color: var(--tx-hi); }
+  color: var(--tx); font-size: 12px; padding: 7px 20px; border-radius: var(--r-pill);
+  cursor: pointer; min-height: 32px; transition: var(--motion); }
+.es :slotted(button:hover) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); box-shadow: var(--shadow-sm); }
 </style>

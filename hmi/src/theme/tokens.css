@@ -3,24 +3,62 @@
      must render dark too, not just our styled surfaces */
   color-scheme: dark;
   --bg0: #04070D; --bg1: #080F1A; --bg2: #0C1626; --bg3: #101D30;
-  --line: #14243A; --line-2: #1E3552;
+  --line: #14243A; --line-2: #1B2F49; --line-soft: rgba(20, 36, 58, 0.55);
   --tx-hi: #E9F2FC; --tx: #9FB4CC; --tx-dim: #849AB3;
-  --cyan: #3BE0D8; --cyan-dim: rgba(59,224,216,.12);
-  --violet: #A78BFA; --violet-bg: rgba(167,139,250,.08);
+  --cyan: #46E2DB; --cyan-dim: rgba(70, 226, 219, 0.12);
+  --violet: #A78BFA; --violet-bg: rgba(167, 139, 250, 0.08);
   --ok: #3DDC97; --warn: #F5B84C; --crit: #FF6B5E;
   --unknown: #273043; --stale: #7E93AC;
-  --r-s: 5px; --r-m: 8px;
+  --r-s: 8px; --r-m: 12px; --r-lg: 16px; --r-xl: 22px; --r-pill: 999px;
   /* Compact Operate type roles: prose stays 12px+, metadata 11px+.
      Decorative eyebrows alone may use the smaller tracking label. */
   --fs-eyebrow: 10px; --fs-meta: 11px; --fs-body: 12px; --fs-emphasis: 13px;
-  --focus-ring: #3BE0D8;
-  --font-sans: 'IBM Plex Sans','PingFang SC','MiSans','Noto Sans SC',system-ui,sans-serif;
+  --focus-ring: #46E2DB;
+  --font-sans: 'Inter Variable','PingFang SC','MiSans','Noto Sans SC',system-ui,sans-serif;
   --font-mono: 'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,monospace;
-  --glow-num: 0 0 18px rgba(59,224,216,.35);
+  --glow-num: 0 0 18px rgba(70, 226, 219, 0.35);
+
+  /* ── layered soft shadows (Apple-like depth) ──────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(2, 6, 12, 0.5);
+  --shadow-sm: 0 1px 2px rgba(2, 6, 12, 0.55), 0 4px 12px rgba(2, 6, 12, 0.35);
+  --shadow-md: 0 2px 6px rgba(2, 6, 12, 0.5), 0 12px 32px rgba(2, 6, 12, 0.45);
+  --shadow-lg: 0 4px 12px rgba(2, 6, 12, 0.5), 0 24px 64px rgba(2, 6, 12, 0.5);
+  --shadow-glow-cyan: 0 0 22px rgba(70, 226, 219, 0.16);
+  --shadow-glow-crit: 0 0 18px rgba(255, 107, 94, 0.18);
+
+  /* ── surfaces (glass / panels) ───────────────────────────────────────── */
+  --glass: rgba(13, 22, 38, 0.74);
+  --glass-strong: rgba(9, 16, 30, 0.85);
+  --panel-grad: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0));
+  --panel-hi: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  /* ── motion tokens ───────────────────────────────────────────────────── */
+  --ease-out: cubic-bezier(0.25, 0.8, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.4, 1);   /* slight overshoot, Apple-like */
+  --dur-1: 150ms; --dur-2: 240ms; --dur-3: 360ms;
+  /* default interaction transition — transform/shadow/colors only, keeps the
+     compositor thread off the layout pass */
+  --motion: background .15s var(--ease-out), border-color .15s var(--ease-out),
+    color .15s var(--ease-out), box-shadow .2s var(--ease-out),
+    transform .2s var(--ease-out);
+  --motion-t: transform .2s var(--ease-out), box-shadow .2s var(--ease-out);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg0); color: var(--tx-hi);
   font-family: var(--font-sans); font-size: var(--fs-emphasis); line-height: 1.55; }
+/* reserve the scrollbar lane even when reka's body scroll-lock (overflow:
+   hidden) removes it — without this every dropdown open/close reflows the
+   page horizontally (the "画面抖动" on popup toggle) */
+html { scrollbar-gutter: stable; }
+/* body-level aurora: two ultra-low-contrast radial glows so floating glass
+   panels have something to refract; kept ≤~0.05 so the monitoring grid is
+   never washed out. */
+body {
+  background-image:
+    radial-gradient(1100px 600px at 82% -8%, rgba(70, 226, 219, 0.045), transparent 62%),
+    radial-gradient(900px 560px at -6% 110%, rgba(167, 139, 250, 0.04), transparent 60%);
+  background-attachment: fixed;
+}
 .mono, .mono * { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .eyebrow { font-size: var(--fs-eyebrow); letter-spacing: 1.4px; color: var(--tx-dim);
   font-weight: 600; text-transform: uppercase; }
@@ -28,17 +66,28 @@ html, body { margin: 0; background: var(--bg0); color: var(--tx-hi);
 a { color: var(--cyan); text-decoration: none; text-underline-offset: 3px; }
 button, input, textarea, select { font-family: inherit; }
 input, textarea { caret-color: var(--cyan); }
-::selection { background: rgba(59,224,216,.24); color: var(--tx-hi); }
+::selection { background: rgba(70, 226, 219, 0.24); color: var(--tx-hi); }
 button:focus-visible, [role="button"]:focus-visible, [tabindex]:focus-visible,
 a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+::selection { background: rgba(70, 226, 219, 0.24); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 /* 通用面板/hairline 基元 */
-.panel-frame { background: var(--bg1); border: 1px solid var(--line); border-radius: var(--r-m); }
+.panel-frame {
+  background: var(--bg1); border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md), var(--panel-hi);
+}
+.panel-frame, .panel-frame .panel-frame {
+  background-image: var(--panel-grad);
+}
 .hline { height: 1px; background: var(--line); }
 .vline { width: 1px; background: var(--line); }
 .haircell { padding: 12px 14px; }
+
+/* transition helpers for interactive accents — applied by components */
+.t-interactive { transition: var(--motion); }

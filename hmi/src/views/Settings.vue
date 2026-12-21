@@ -214,27 +214,32 @@ const PARAM_ROWS = computed(() => [
 
 .st-demo-banner { border: 1px solid var(--crit); background: color-mix(in srgb, var(--crit) 10%, var(--bg1));
   color: var(--crit); font-size: 12px; letter-spacing: .14em; font-weight: 700;
-  padding: 8px 14px; border-radius: var(--r-s); text-align: center; }
+  padding: 8px 14px; border-radius: var(--r-pill); text-align: center; }
 
 .st-grid { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
-.st-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.st-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px; padding: 10px; }
 .st-cell { display: flex; flex-direction: column; gap: 3px; padding: 10px 14px;
-  border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); min-width: 0; }
+  background: var(--bg2); border: 1px solid transparent; border-radius: var(--r-m);
+  min-width: 0; box-shadow: var(--shadow-xs); transition: var(--motion); }
 .st-cell:nth-last-child(-n+1) { border-bottom: 0; }
+.st-cell:hover { transform: translateY(-1px); border-color: var(--line-soft);
+  box-shadow: var(--shadow-sm); }
 .st-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
 .st-v { font-size: var(--fs-emphasis); color: var(--tx-hi); overflow-wrap: anywhere; }
 .st-sub { font-size: var(--fs-meta); color: var(--tx-dim); font-variant-numeric: tabular-nums; }
 
-.st-perasset { border-top: 1px solid var(--line); }
+.st-perasset { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
 .st-pa-row { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
-  padding: 7px 14px; border-bottom: 1px solid var(--line); }
+  padding: 8px 14px; background: var(--bg2); border-radius: var(--r-m);
+  box-shadow: var(--shadow-xs); }
 .st-pa-row:last-child { border-bottom: 0; }
 .st-pa-name { font-size: var(--fs-body); color: var(--tx-hi); min-width: 90px; }
 .st-pa-v { font-size: var(--fs-meta); color: var(--tx-dim); font-variant-numeric: tabular-nums; }
 
 .st-note { margin: 0; padding: 8px 14px 10px; font-size: var(--fs-body);
-  color: var(--tx-dim); border-top: 1px solid var(--line); line-height: 1.5; }
+  color: var(--tx-dim); line-height: 1.5; }
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */
 @media (max-width: 699.98px) {

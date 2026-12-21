@@ -117,13 +117,13 @@ const bandRects = computed(() => {
       :points="pts"
       fill="none"
       :stroke="stroke"
-      stroke-width="1.5"
+      stroke-width="2"
       stroke-linejoin="round"
       stroke-linecap="round"
       vector-effect="non-scaling-stroke"
     />
-    <circle v-if="hasLine && end" :cx="end.x" :cy="end.y" r="1.8" :fill="stroke" />
-    <circle v-else-if="single !== null" :cx="W / 2" :cy="H / 2" r="1.8" :fill="stroke" />
+    <circle v-if="hasLine && end" :cx="end.x" :cy="end.y" r="2" :fill="stroke" />
+    <circle v-else-if="single !== null" :cx="W / 2" :cy="H / 2" r="2" :fill="stroke" />
   </svg>
 </template>
 

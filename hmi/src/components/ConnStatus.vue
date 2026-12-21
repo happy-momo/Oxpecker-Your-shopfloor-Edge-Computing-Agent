@@ -55,8 +55,8 @@ const tip = computed(() => {
 
 <style scoped>
 .cs { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body);
-  padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--r-s);
-  background: var(--bg1); white-space: nowrap; }
+  padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+  background: var(--bg1); white-space: nowrap; box-shadow: var(--shadow-xs); }
 .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tx-dim); flex-shrink: 0; }
 .cs-online .cs-dot { background: var(--ok); }
 .cs-reconnecting .cs-dot { background: var(--warn); }

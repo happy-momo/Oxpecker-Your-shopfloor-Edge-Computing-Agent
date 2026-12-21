@@ -66,11 +66,14 @@ const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
   color: var(--tx-dim);
   cursor: help;
   vertical-align: middle;
+  transition: border-color .15s var(--ease-out), color .15s var(--ease-out),
+    transform .15s var(--ease-out), box-shadow .2s var(--ease-out);
 }
 /* the 16px circle keeps dense rows tight, but the HIT area extends to 24px
    (WCAG 2.5.8 minimum) via a transparent overlay — visual rhythm unchanged */
 .it::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
-.it:hover { color: var(--cyan); border-color: var(--cyan-dim); }
+.it:hover { color: var(--cyan); border-color: var(--cyan-dim);
+  transform: translateY(-1px); box-shadow: var(--shadow-xs); }
 .it:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .it-bare { border-color: transparent; }
 </style>
@@ -78,20 +81,32 @@ const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
 <style>
 /* portal content escapes the scoped boundary (ported to <body>) — global
  * block, theme tokens only (same pattern as FleetSpectrum's .spec-tip) */
+/* popper surface: OPAQUE base — backdrop-filter inside a transformed popper
+   fails to composite on some GPU drivers and renders fully transparent */
 .it-tip {
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 2px;
   max-width: 320px;
-  padding: 8px 10px;
-  background: var(--bg2);
+  padding: 10px 12px;
+  background: var(--bg1);
   border: 1px solid var(--line-2);
-  border-radius: var(--r-s);
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow-md);
   font-size: var(--fs-body);
   line-height: 1.6;
   color: var(--tx);
+  /* opacity-only entrance: reka poppers position via inline transform — a CSS
+     transform here would override it and make the tip jump around the page */
+  animation: it-tip-in var(--dur-1) var(--ease-out);
 }
+@keyframes it-tip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.it-tip[data-state="closed"] { animation: it-tip-out var(--dur-1) var(--ease-out) forwards; }
+@keyframes it-tip-out { from { opacity: 1; } to { opacity: 0; } }
 .it-tip-title { color: var(--tx-hi); font-weight: 600; }
 .it-tip-line { color: var(--tx); }
 </style>

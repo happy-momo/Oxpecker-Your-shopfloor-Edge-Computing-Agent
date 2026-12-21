@@ -39,10 +39,11 @@ const html = computed(() =>
 .md-body :deep(ol) { margin: 0 0 10px; padding-left: 20px; }
 .md-body :deep(li) { margin: 3px 0; }
 .md-body :deep(code) { font-family: var(--font-mono); font-size: 11.5px;
-  background: var(--bg3); border-radius: 3px; padding: 1px 5px;
+  background: var(--bg3); border-radius: 5px; padding: 1px 5px;
   color: var(--cyan); }
 .md-body :deep(pre) { background: var(--bg2); border: 1px solid var(--line);
-  border-radius: var(--r-s); padding: 10px 12px; overflow-x: auto; margin: 0 0 10px; }
+  border-radius: var(--r-m); padding: 12px 14px; overflow-x: auto; margin: 0 0 10px;
+  box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.3); }
 .md-body :deep(pre code) { background: none; padding: 0; color: var(--tx); }
 .md-body :deep(table) { border-collapse: collapse; width: 100%; margin: 0 0 12px;
   font-variant-numeric: tabular-nums; font-size: 12px; }

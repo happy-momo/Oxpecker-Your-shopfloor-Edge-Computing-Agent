@@ -147,6 +147,7 @@ const fmt = (v: number | null | undefined): string => {
 
 <style scoped>
 .mb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.mb:not(:first-child) { margin-top: 2px; }
 .mb-head { display: flex; align-items: baseline; gap: 8px; }
 .mb-key { font-size: 12px; font-weight: 600; color: var(--tx-hi); letter-spacing: .04em; }
 .mb-unit { font-size: var(--fs-meta); color: var(--tx-dim); }
@@ -154,12 +155,13 @@ const fmt = (v: number | null | undefined): string => {
   font-variant-numeric: tabular-nums; }
 .mb-lv { font-size: var(--fs-meta); letter-spacing: .08em; }
 
-.mb-track { position: relative; height: 10px; border-radius: 5px;
-  background: var(--bg3); overflow: visible; display: flex; min-width: 0; }
+.mb-track { position: relative; height: 10px; border-radius: var(--r-pill);
+  background: var(--bg3); overflow: visible; display: flex; min-width: 0;
+  box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.5); }
 .mb-span { height: 100%; }
-.mb-ok { background: color-mix(in srgb, var(--ok) 22%, transparent); }
-.mb-warn { background: color-mix(in srgb, var(--warn) 30%, transparent); }
-.mb-crit { background: color-mix(in srgb, var(--crit) 34%, transparent); }
+.mb-ok { background: color-mix(in srgb, var(--ok) 24%, transparent); }
+.mb-warn { background: color-mix(in srgb, var(--warn) 32%, transparent); }
+.mb-crit { background: color-mix(in srgb, var(--crit) 36%, transparent); }
 
 /* threshold edges: 1.5px ticks in the band tone (dashed-line twin of the chart) */
 .mb-edge { position: absolute; top: -3px; bottom: -3px; width: 1.5px;
@@ -171,7 +173,7 @@ const fmt = (v: number | null | undefined): string => {
 /* current-value marker: cyan-white needle (facts are cyan) */
 .mb-marker { position: absolute; top: -4px; bottom: -4px; width: 3px;
   border-radius: 2px; background: var(--cyan); transform: translateX(-50%);
-  box-shadow: 0 0 6px var(--cyan-dim); }
+  box-shadow: 0 0 6px var(--cyan-dim), 0 0 2px rgba(70, 226, 219, 0.6); }
 .mb-flat { align-self: center; margin: 0 auto; font-size: var(--fs-meta); color: var(--tx-dim); }
 
 .mb-scale { display: flex; justify-content: space-between; font-size: var(--fs-meta);

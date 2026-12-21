@@ -774,6 +774,8 @@ watch(() => props.assetId, (v, o) => {
 }
 .tl-charts { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .tl-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* grouped-row rhythm: give the ObsPanel bodies air */
+.tl-side :deep(.op-body) { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
 
 /* ── mode switcher (only when many metrics) ─────────────────────────────── */
 .tl-mode { display: flex; align-items: center; gap: 8px; font-size: var(--fs-meta);
@@ -781,27 +783,32 @@ watch(() => props.assetId, (v, o) => {
 .tl-mode-count { letter-spacing: .06em; }
 .tl-spacer { flex: 1; }
 .tl-mode-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; letter-spacing: .04em; }
-.tl-mode-btn:hover { color: var(--tx-hi); border-color: var(--cyan-dim); }
-.tl-mode-btn.is-on { border-color: var(--cyan-dim); color: var(--cyan); }
-.tl-mode-btn:disabled { opacity: .45; cursor: default; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; letter-spacing: .04em; transition: var(--motion); }
+.tl-mode-btn:hover { color: var(--tx-hi); border-color: var(--cyan-dim);
+  transform: translateY(-1px); }
+.tl-mode-btn.is-on { border-color: var(--cyan-dim); color: var(--cyan);
+  background: var(--cyan-dim); }
+.tl-mode-btn:disabled { opacity: .45; cursor: default; transform: none; }
 
 /* ── overview rows: one compact line per metric ────────────────────────── */
-.tl-overview { display: flex; flex-direction: column; border: 1px solid var(--line);
-  border-radius: var(--r-m); background: var(--bg1); overflow: hidden; }
+.tl-overview { display: flex; flex-direction: column; gap: 6px;
+  border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: var(--bg1); padding: 10px; box-shadow: var(--shadow-md), var(--panel-hi); }
 .tl-row { display: grid; grid-template-columns: 10px minmax(96px, 150px) minmax(40px, 1fr) minmax(96px, auto) 48px;
-  align-items: center; gap: 10px; padding: 7px 12px; text-align: left;
-  background: none; border: none; border-bottom: 1px solid var(--line);
-  color: var(--tx); font: inherit; cursor: pointer; min-height: 46px; }
+  align-items: center; gap: 10px; padding: 8px 14px; text-align: left;
+  background: none; border: none; border-radius: var(--r-m);
+  color: var(--tx); font: inherit; cursor: pointer; min-height: 46px;
+  transition: var(--motion); }
 /* last row hands its divider to the pager's border-top (or the container's
  * own bottom border when there is no pager) — otherwise both paint = 2px */
 .tl-row:last-of-type { border-bottom: none; }
-.tl-row:hover { background: var(--bg2); }
+.tl-row:hover { background: var(--bg2); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.tl-row:active { transform: scale(0.99); }
 .tl-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .tl-row-warn { background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .tl-row-crit { background: color-mix(in srgb, var(--crit) 9%, transparent); }
-.tl-row-warn:hover, .tl-row-crit:hover { filter: brightness(1.25); }
+.tl-row-warn:hover, .tl-row-crit:hover { filter: brightness(1.15); }
 .tl-dot { width: 8px; height: 8px; border-radius: 50%; justify-self: center; }
 .tl-key { font-size: var(--fs-body); color: var(--tx-hi); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
@@ -814,15 +821,15 @@ watch(() => props.assetId, (v, o) => {
 /* in-place expansion: the drill-down chart renders directly under the row
  * that opened it (no pinned block at the top) — the eye stays where it
  * clicked. Cyan left rail marks the expanded slice; bg2 wash separates it. */
-.tl-expand { position: relative; background: var(--bg2);
-  border-bottom: 1px solid var(--line); }
-.tl-expand::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0;
-  width: 2px; background: var(--cyan-dim); }
+.tl-expand { position: relative; background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent),
+  var(--bg2); border-radius: var(--r-m); }
+.tl-expand::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px;
+  width: 2px; border-radius: 1px; background: var(--cyan-dim); }
 
-.tl-sep { height: 1px; background: var(--line-2); margin: 0 12px; }
-.tl-pager { display: flex; align-items: center; gap: 10px; padding: 7px 12px;
-  font-size: var(--fs-meta); color: var(--tx-dim); border-top: 1px solid var(--line);
-  flex-wrap: wrap; }
+.tl-sep { height: 1px; background: linear-gradient(90deg, transparent, var(--line-2), transparent);
+  margin: 4px 12px; border-radius: 1px; }
+.tl-pager { display: flex; align-items: center; gap: 10px; padding: 8px 4px 2px;
+  font-size: var(--fs-meta); color: var(--tx-dim); flex-wrap: wrap; }
 .tl-pager-count { letter-spacing: .04em; }
 .tl-pager .tl-mode-btn:disabled { opacity: .45; cursor: default; }
 
@@ -835,11 +842,13 @@ watch(() => props.assetId, (v, o) => {
 .mc-skeleton { height: 230px; }
 
 /* AI interpretation card — violet ONLY here (spec: 紫 = AI 解读专属色) */
-.ai { padding: 2px 2px 4px; border-left: 2px solid var(--violet); margin: 12px 14px; }
+.ai { padding: 12px 14px 14px; border-left: 2px solid var(--violet);
+  background: linear-gradient(180deg, var(--violet-bg), transparent 120%);
+  border-radius: var(--r-m); margin: 0; }
 .ai-text { margin: 0; font-size: var(--fs-emphasis); color: var(--tx-hi); line-height: 1.65; }
 /* stale read: the whole card dims + loses the violet rail so “this is not the
    current picture” is legible at a glance, mirroring dataAge's fact-stale cue */
-.ai-stale { opacity: .6; border-left-color: var(--line-2); }
+.ai-stale { opacity: .6; border-left-color: var(--line-2); background: none; }
 .ai-panel-stale { border-color: var(--line-2); }
 
 /* anomaly / advice hint rows — one line each, tag + ellipsized text; the full
@@ -860,10 +869,11 @@ watch(() => props.assetId, (v, o) => {
 .ai-actions { margin-top: 10px; display: flex; gap: 8px; }
 .ai-act { display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--violet-bg); background: transparent;
-  color: var(--violet); font-size: 11px; padding: 4px 12px; border-radius: var(--r-s);
-  cursor: pointer; min-height: 34px; letter-spacing: .04em; }
+  color: var(--violet); font-size: 11px; padding: 4px 12px; border-radius: var(--r-pill);
+  cursor: pointer; min-height: 34px; letter-spacing: .04em; transition: var(--motion); }
 .ai-act:hover { background: var(--violet-bg);
-  border-color: var(--violet); color: var(--tx-hi); }
+  border-color: var(--violet); color: var(--tx-hi); transform: translateY(-1px); }
+.ai-act:active { transform: scale(0.96); }
 .ai-act-ico { font-size: 12px; line-height: 1; }
 
 .ai-prov { margin-top: 10px; display: flex; align-items: center; gap: 8px;
@@ -872,19 +882,23 @@ watch(() => props.assetId, (v, o) => {
   border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
 
 /* alert card: state-colored left bar (spec §5.3 visual language) */
-.al { position: relative; padding: 10px 14px 10px 16px; border-bottom: 1px solid var(--line); }
+.al { position: relative; padding: 10px 14px 10px 15px; border-radius: var(--r-m);
+  background: var(--bg2); box-shadow: var(--shadow-xs); transition: var(--motion); }
 .al:last-of-type { border-bottom: 0; }
-.al::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px;
-  width: 2px; background: var(--al-c, var(--unknown)); }
+.al:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.al::before { content: ''; position: absolute; left: 6px; top: 10px; bottom: 10px;
+  width: 2px; border-radius: 1px; background: var(--al-c, var(--unknown)); }
 .al-head { display: flex; align-items: center; gap: 10px; }
 .al-tag { font-size: 11px; font-weight: 700; letter-spacing: .1em; flex-shrink: 0; }
 .al-ts { flex: 1; font-size: var(--fs-meta); color: var(--tx-dim);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; white-space: nowrap; }
-.al-ack:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
-.al-ack:disabled { opacity: .55; cursor: default; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; white-space: nowrap; transition: var(--motion); }
+.al-ack:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.al-ack:active { transform: scale(0.96); }
+.al-ack:disabled { opacity: .55; cursor: default; transform: none; }
 .al-body { margin-top: 5px; font-size: 12px; color: var(--tx); line-height: 1.5; }
 
 /* trigger metrics strip — the on-screen facts behind a warn/crit subject;
@@ -897,13 +911,15 @@ watch(() => props.assetId, (v, o) => {
    No border-top of its own: the last .al keeps its border-bottom as the
    seam (:last-of-type misses it — the fold div is the last sibling), so a
    self-drawn top line would double it. */
-.al-fold { display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+.al-fold { display: flex; align-items: center; gap: 10px; padding: 4px 4px 0;
   font-size: var(--fs-meta); color: var(--tx-dim); }
 .al-fold-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; white-space: nowrap; }
-.al-fold-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
-.al-fold-btn:disabled { opacity: .55; cursor: default; }
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; white-space: nowrap; transition: var(--motion); }
+.al-fold-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.al-fold-btn:active { transform: scale(0.96); }
+.al-fold-btn:disabled { opacity: .55; cursor: default; transform: none; }
 
 /* breakpoint: detail-tab side-rail collapse (1099.98px — asset tabs only) */
 @media (max-width: 1099.98px) {

@@ -490,27 +490,31 @@ defineExpose({ resetScan })
 .filter-count { font-size: var(--fs-meta); color: var(--tx-dim); white-space: nowrap; }
 .bulk-msg { font-size: var(--fs-body); color: var(--cyan); }
 
-.badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 8px;
+.badge { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: var(--r-pill);
   font-size: var(--fs-meta); line-height: 1.4; vertical-align: middle; border: 1px solid var(--line-2); }
 .badge-hi { color: var(--cyan); border-color: var(--cyan-dim); }
 .badge-low { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 
 .btn { display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 12px; padding: 6px 12px; border-radius: var(--r-s);
-  cursor: pointer; letter-spacing: .04em; min-height: 34px; white-space: nowrap; }
-.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
-.btn:disabled { opacity: .6; cursor: default; }
+  font-size: 12px; padding: 6px 12px; border-radius: var(--r-pill);
+  cursor: pointer; letter-spacing: .04em; min-height: 34px; white-space: nowrap;
+  transition: var(--motion); }
+.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: scale(0.96); }
+.btn:disabled { opacity: .6; cursor: default; transform: none; }
 .btn-sm { min-height: 34px; padding: 4px 10px; font-size: var(--fs-body); }
 .btn-apply { border-color: var(--cyan-dim); color: var(--cyan); }
 
 .input { background: var(--bg2); border: 1px solid var(--line-2); color: var(--tx);
-  border-radius: var(--r-s); font-size: 12px; padding: 5px 8px; width: 100%;
-  min-width: 0; }
+  border-radius: var(--r-m); font-size: 12px; padding: 6px 10px; width: 100%;
+  min-width: 0; box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.3);
+  transition: border-color .15s var(--ease-out), box-shadow .2s var(--ease-out); }
 .input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 
 .scan-table { overflow: auto; max-height: 320px; border: 1px solid var(--line-1);
-  border-radius: var(--r-s); }
+  border-radius: var(--r-m); }
 .tbl { width: 100%; min-width: 760px; border-collapse: collapse; font-size: var(--fs-body); }
 .tbl th { text-align: left; font-weight: 600; color: var(--tx-dim); font-size: var(--fs-meta);
   padding: 6px 8px; border-bottom: 1px solid var(--line-2); position: sticky; top: 0;

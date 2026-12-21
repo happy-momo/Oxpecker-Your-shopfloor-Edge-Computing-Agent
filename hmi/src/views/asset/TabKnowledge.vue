@@ -297,38 +297,41 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 }
 .tk-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .tk-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.tk-side :deep(.op-body) { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 
 .tk-layout { display: flex; flex-direction: column; gap: 0; }
 
 /* ── chapter rail ── */
-.tk-chapters { border: 1px solid var(--line); border-bottom: 0; background: var(--bg1);
-  border-radius: var(--r-m) var(--r-m) 0 0; overflow: hidden; }
+.tk-chapters { border: 1px solid var(--line); background: var(--bg1);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-md), var(--panel-hi); }
 .tk-ch-head { display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
 .tk-reload { display: inline-flex; align-items: center; justify-content: center;
   width: 32px; height: 32px; border: 1px solid var(--line-2); background: var(--bg2);
-  color: var(--tx); border-radius: var(--r-s); cursor: pointer; }
-.tk-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
+  color: var(--tx); border-radius: var(--r-pill); cursor: pointer; transition: var(--motion); }
+.tk-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
 .tk-reload:disabled { opacity: .55; cursor: default; }
 .tk-spin { animation: tk-rot 1s linear infinite; }
 @keyframes tk-rot { to { transform: rotate(360deg); } }
 
-.tk-ch-list { display: flex; overflow-x: auto; gap: 2px; padding: 6px 8px; }
+.tk-ch-list { display: flex; overflow-x: auto; gap: 4px; padding: 6px 8px; }
 .tk-ch {
   border: 0; background: none; color: var(--tx-dim); font-size: var(--fs-body);
-  padding: 6px 12px; border-radius: var(--r-s); cursor: pointer; white-space: nowrap;
+  padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer; white-space: nowrap;
   min-height: 34px; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  transition: var(--motion);
 }
 .tk-ch:hover { background: var(--bg2); color: var(--tx); }
-.tk-ch-on { background: var(--bg2); color: var(--cyan); }
+.tk-ch-on { background: var(--cyan-dim); color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan-dim); }
 
 /* ── memory body (AI content → violet frame) ── */
-.tk-mem-panel { border-radius: 0 0 var(--r-m) var(--r-m); }
+.tk-mem-panel { border-radius: var(--r-lg); }
 .tk-mem-panel :deep(.panel-frame), .tk-mem-panel.panel-frame {
   border-color: color-mix(in srgb, var(--violet) 35%, var(--line)); }
 .tk-mem-panel :deep(.op-head) { border-bottom-color: color-mix(in srgb, var(--violet) 25%, var(--line)); }
 .tk-ai-marker { color: var(--violet); font-weight: 700; letter-spacing: .14em;
-  font-size: var(--fs-meta); border: 1px solid var(--violet); border-radius: 2px; padding: 0 4px; }
+  font-size: var(--fs-meta); border: 1px solid var(--violet); border-radius: var(--r-pill); padding: 0 7px; }
 .tk-mem { padding: 12px 16px 16px; max-height: 58vh; overflow-y: auto; }
 .tk-skeleton { height: 320px; background: var(--bg2);
   background-image: linear-gradient(var(--bg3) 12%, transparent 12%);
@@ -336,19 +339,23 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
 /* learn bar */
 .tk-learn-bar { border: 1px solid var(--line); background: var(--bg1);
-  border-radius: var(--r-m); padding: 10px 12px;
-  display: flex; align-items: center; justify-content: flex-end; }
+  border-radius: var(--r-lg); padding: 10px 14px;
+  display: flex; align-items: center; justify-content: flex-end; box-shadow: var(--shadow-sm); }
 .tk-learn-row { display: flex; justify-content: center; padding-bottom: 16px; }
 .tk-retry-row { display: flex; justify-content: center; padding-bottom: 16px; }
 .tk-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; }
-.tk-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; transition: var(--motion); }
+.tk-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.tk-btn:active { transform: scale(0.96); }
 
 /* ── ledger rows ── */
-.tk-conflict { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.tk-conflict { padding: 10px 14px; border-radius: var(--r-m); transition: var(--motion); }
 .tk-conflict:last-child { border-bottom: 0; }
-.tk-conflict { background: color-mix(in srgb, var(--warn) 6%, transparent); }
+.tk-conflict { background: color-mix(in srgb, var(--warn) 6%, transparent);
+  box-shadow: var(--shadow-xs); }
+.tk-conflict:hover { box-shadow: var(--shadow-sm); }
 .tk-conflict-head { display: flex; align-items: center; gap: 8px; }
 .tk-conflict-when { margin-left: auto; font-size: var(--fs-meta); color: var(--tx-dim); }
 .tk-conflict-text, .tk-conflict-old, .tk-conflict-new {
@@ -359,7 +366,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 /* status tags — semantic tones only (ok/warn/crit), no violet in the ledger */
 .tk-tag {
   display: inline-flex; align-items: center; font-size: var(--fs-meta); font-weight: 700;
-  letter-spacing: .08em; border-radius: 2px; padding: 1px 6px;
+  letter-spacing: .08em; border-radius: var(--r-pill); padding: 1px 8px;
   border: 1px solid var(--line-2); color: var(--tx-dim); flex-shrink: 0;
 }
 .tk-tag-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
@@ -367,9 +374,12 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .tk-tag-superseded { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   background: color-mix(in srgb, var(--warn) 12%, transparent); }
 
-.tk-claims { max-height: 42vh; overflow-y: auto; }
-.tk-claim { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.tk-claims { max-height: 42vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px; }
+.tk-claim { padding: 10px 14px; border-radius: var(--r-m); background: var(--bg2);
+  box-shadow: var(--shadow-xs); transition: var(--motion); }
 .tk-claim:last-child { border-bottom: 0; }
+.tk-claim:hover { box-shadow: var(--shadow-sm); }
 .tk-claim-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .tk-claim-title { font-size: var(--fs-body); color: var(--tx-hi); letter-spacing: .03em;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

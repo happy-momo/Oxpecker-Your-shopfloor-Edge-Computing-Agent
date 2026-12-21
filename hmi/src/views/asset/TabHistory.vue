@@ -417,29 +417,35 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .th-reload {
   display: inline-flex; align-items: center; justify-content: center;
   width: 32px; height: 32px; border: 1px solid var(--line-2);
-  background: var(--bg2); color: var(--tx); border-radius: var(--r-s);
-  cursor: pointer;
+  background: var(--bg2); color: var(--tx); border-radius: var(--r-pill);
+  cursor: pointer; transition: var(--motion);
 }
-.th-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
+.th-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
 .th-reload:disabled { opacity: .55; cursor: default; }
 .th-spin { animation: th-rot 1s linear infinite; }
 @keyframes th-rot { to { transform: rotate(360deg); } }
 
 .th-wrap { min-width: 0; overflow-x: auto; }  /* 50+ metric columns → horizontal scroll, not a blown layout */
 
-/* table: hairline rows, no zebra — the observatory grid language */
-.th-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+/* table: rounded grouped rows, no zebra — the observatory grid language */
+.th-table { width: 100%; border-collapse: separate; border-spacing: 0 4px;
+  font-size: 12px; }
 .th-table th {
-  text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line-2);
+  text-align: left; padding: 6px 12px;
   color: var(--tx-dim); font-size: var(--fs-meta); font-weight: 600; letter-spacing: .08em;
   white-space: nowrap;
 }
 .th-h { display: inline-flex; align-items: center; gap: 4px; }
 .th-table th.th-time { font-family: var(--font-mono); }
-.th-row { border-bottom: 1px solid var(--line); cursor: pointer; }
-.th-row:hover { background: var(--bg2); }
+.th-row { cursor: pointer; border-radius: var(--r-m); transition: var(--motion); }
+.th-row:hover { background: var(--bg2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.th-row:active { transform: scale(0.99); }
 .th-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.th-row td { padding: 7px 12px; color: var(--tx); white-space: nowrap; }
+.th-row td { padding: 8px 12px; color: var(--tx); white-space: nowrap; }
+.th-row td:first-child { border-radius: var(--r-m) 0 0 var(--r-m); }
+.th-row td:last-child { border-radius: 0 var(--r-m) var(--r-m) 0; }
 .th-num { text-align: right; }
 .th-lv { font-weight: 600; letter-spacing: .05em; font-size: var(--fs-body); }
 .th-exp-col { width: 34px; }
@@ -448,8 +454,8 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .th-chev-open { color: var(--cyan); }
 
 /* expanded detail: MetricBand grid + machine facts */
-.th-detail-row td { padding: 10px 14px 14px; background: var(--bg2);
-  border-bottom: 1px solid var(--line); }
+.th-detail-row td { padding: 12px 16px 16px; background: var(--bg2);
+  border-radius: var(--r-m); }
 .th-detail { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .th-headline { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); }
 .th-bands { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -459,16 +465,18 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
 /* footer: count left, pager right; touch floor 34px */
 .th-foot { display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; padding: 8px 12px; border-top: 1px solid var(--line-2); flex-wrap: wrap; }
+  gap: 12px; padding: 8px 4px 2px; flex-wrap: wrap; }
 .th-count { font-size: var(--fs-meta); color: var(--tx-dim); }
 .th-pager { display: flex; align-items: center; gap: 10px; }
 .th-page {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; min-width: 64px;
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; min-width: 64px; transition: var(--motion);
 }
-.th-page:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
-.th-page:disabled { opacity: .45; cursor: default; }
+.th-page:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.th-page:active:not(:disabled) { transform: scale(0.96); }
+.th-page:disabled { opacity: .45; cursor: default; transform: none; }
 .th-pageinfo { font-size: var(--fs-meta); color: var(--tx-dim); }
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */

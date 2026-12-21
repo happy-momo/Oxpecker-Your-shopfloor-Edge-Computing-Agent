@@ -114,42 +114,47 @@ function onEntry(name: string, isQa: boolean) {
 <!-- desktop layout; the narrow bottom-tab form lives in the unscoped block below -->
 <style scoped>
 .rail {
-  width: 52px;
+  width: 60px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  background: var(--bg0);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), rgba(255, 255, 255, 0)),
+    var(--bg0);
   border-right: 1px solid var(--line);
   flex-shrink: 0;
   min-height: 0;
 }
 
 .rail-top { position: relative; display: flex; flex-direction: column; align-items: center;
-  padding: 8px 0 4px; }
+  padding: 10px 0 6px; }
 .demo-flag { writing-mode: vertical-rl; text-orientation: upright;
   font-family: var(--font-mono); font-size: 8px; letter-spacing: 1px; font-weight: 600;
   background: var(--crit); color: var(--bg0);
-  border-radius: 2px; padding: 4px 1px; margin-bottom: 4px; line-height: 1; }
+  border-radius: var(--r-s); padding: 5px 2px; margin-bottom: 6px; line-height: 1;
+  box-shadow: 0 2px 10px rgba(255, 107, 94, 0.3); }
 
 .rail-entries { display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 10px 0; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+  padding: 12px 0; flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
 .rail-entries::-webkit-scrollbar { display: none; }
 
-.rail-btn { position: relative; width: 32px; height: 32px; flex-shrink: 0;
+.rail-btn { position: relative; width: 36px; height: 36px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid transparent; border-radius: var(--r-s); background: transparent;
-  color: var(--tx-dim); cursor: pointer; padding: 0; }
-.rail-btn:hover { background: var(--bg2); color: var(--tx); border-color: var(--line); }
-.rail-btn.active, .rail-btn[aria-current="page"] { background: var(--bg2); color: var(--cyan);
-  border-color: rgba(59, 224, 216, 0.25); border-style: inset; }
+  border: 1px solid transparent; border-radius: var(--r-pill); background: transparent;
+  color: var(--tx-dim); cursor: pointer; padding: 0; transition: var(--motion); }
+.rail-btn:hover { background: var(--bg2); color: var(--tx);
+  transform: translateY(-1px); }
+.rail-btn:active { transform: scale(0.96); }
+.rail-btn.active, .rail-btn[aria-current="page"] { background: var(--cyan-dim);
+  color: var(--cyan); box-shadow: inset 0 0 0 1px rgba(70, 226, 219, 0.18), var(--shadow-glow-cyan); }
 
-.rail-badge { position: absolute; top: 0; right: 0; min-width: 15px; height: 15px;
-  padding: 0 2px; border-radius: 8px; background: var(--crit); color: var(--bg0);
-  font-size: var(--fs-eyebrow); line-height: 15px; font-weight: 600; text-align: center;
-  font-variant-numeric: tabular-nums; pointer-events: none; }
+.rail-badge { position: absolute; top: 0; right: 0; min-width: 16px; height: 16px;
+  padding: 0 4px; border-radius: var(--r-pill); background: var(--crit); color: var(--bg0);
+  font-size: var(--fs-eyebrow); line-height: 16px; font-weight: 600; text-align: center;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+  box-shadow: 0 1px 4px rgba(255, 107, 94, 0.4); }
 
 .rail-foot { display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 6px 0 10px; }
+  padding: 8px 0 12px; }
 .rail-conn { max-width: 100%; }
 .rail-conn :deep(.cs-label) { display: none; }
 .rail-conn :deep(.cs-age) { display: none; }

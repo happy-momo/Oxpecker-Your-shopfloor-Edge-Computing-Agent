@@ -19,7 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { Download, RefreshCw } from '@lucide/vue'
 import {
   SelectContent, SelectItem, SelectItemText, SelectRoot, SelectTrigger,
-  SelectValue,
+  SelectValue, SelectViewport,
 } from 'reka-ui'
 import { downloadRunlog, fetchRunlog } from '../api'
 import { apiMsg } from '../i18n/apiMsg'
@@ -47,6 +47,14 @@ interface RunlogRow {
 }
 
 const assetId = ref('')
+// dropdown filter: name/ID substring search so large fleets stay navigable
+const assetFilter = ref('')
+const filterableAssets = computed(() =>
+  rt.assets.filter((a) => {
+    const q = assetFilter.value.trim().toLowerCase()
+    if (!q) return true
+    return a.name.toLowerCase().includes(q) || a.asset_id.toLowerCase().includes(q)
+  }))
 const rows = ref<RunlogRow[]>([])
 const loading = ref(false)
 const loadingMore = ref(false)
@@ -101,6 +109,40 @@ const filtered = computed<RunlogRow[]>(() => {
     return rows.value.filter((r) => !KINDS.some((k) => k.value === r.kind))
   return rows.value.filter((r) => r.kind === fKind.value)
 })
+
+// ------------------------------------------------------------------ paging --
+// 25 rows per page, client-side over the loaded window. The backend `before`
+// cursor stays: advancing past the LAST loaded page auto-fetches the next
+// batch, so paging feels continuous instead of hitting a dead wall.
+const PAGE_SIZE = 25
+const page = ref(0)
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)))
+const pageRows = computed(() =>
+  filtered.value.slice(page.value * PAGE_SIZE, (page.value + 1) * PAGE_SIZE))
+
+/** true when a further page could exist: either more loaded rows, or the
+ *  server still holds older ones beyond the cursor */
+const canNext = computed(() =>
+  page.value + 1 < pageCount.value || (!!nextBefore.value && !loading.value))
+
+// page-bounds guard: a kind-filter switch or a fresh load must not strand the
+// pager past the last page
+watch(pageCount, () => {
+  if (page.value >= pageCount.value) page.value = pageCount.value - 1
+})
+watch(fKind, () => { page.value = 0 })
+
+/** next page; transparently fetches the next cursor batch when paging past
+ *  the loaded window. Advances only when the fetch actually grew it. */
+async function goNextPage(): Promise<void> {
+  if (loadingMore.value || loading.value) return
+  if (page.value + 1 < pageCount.value) { page.value += 1; return }
+  if (!nextBefore.value) return
+  const before = filtered.value.length
+  await loadMore()
+  if (filtered.value.length > before) page.value += 1
+}
 
 /** success-rate chip over the filtered set (spec: 成功率 chip) */
 const okRate = computed<number | null>(() => {
@@ -254,17 +296,36 @@ const gapDays = computed<string[]>(() => {
       <!-- asset selector: the header comment always promised one, but the
            page shipped hard-wired to assets[0] — every other asset's ledger
            was unreachable from the UI (live-journey regression) -->
-      <SelectRoot :key="'audit-' + locale" v-model="assetId">
+      <SelectRoot :key="'audit-' + locale" v-model="assetId" @update:open="(o: boolean) => { if (o) assetFilter = '' }">
         <SelectTrigger class="au-sel" :aria-label="$t('audit.asset')">
           <SelectValue :placeholder="rt.assetById(assetId)?.name || assetId || $t('audit.asset')" />
         </SelectTrigger>
         <SelectContent class="au-pop" position="popper" :side-offset="4">
-          <SelectItem
-            v-for="a in rt.assets" :key="a.asset_id"
-            :value="a.asset_id" class="au-pop-item"
-          >
-            <SelectItemText>{{ a.name }}</SelectItemText>
-          </SelectItem>
+          <div class="au-pop-filter" @keydown.stop>
+            <input
+              v-model="assetFilter"
+              class="au-pop-filter-input"
+              type="search"
+              inputmode="search"
+              :aria-label="$t('asset.filterAssets')"
+              :placeholder="$t('asset.filterPlaceholder', { n: rt.assets.length })"
+            >
+            <button
+              v-if="assetFilter" type="button"
+              class="au-pop-filter-clear"
+              :aria-label="$t('asset.clearFilter')"
+              @click="assetFilter = ''"
+            >×</button>
+          </div>
+          <SelectViewport class="au-pop-viewport">
+            <SelectItem
+              v-for="a in filterableAssets" :key="a.asset_id"
+              :value="a.asset_id" class="au-pop-item"
+            >
+              <SelectItemText>{{ a.name }}</SelectItemText>
+            </SelectItem>
+            <div v-if="!filterableAssets.length" class="au-pop-no-match">{{ $t('asset.noAssetsMatch', { q: assetFilter.trim() }) }}</div>
+          </SelectViewport>
         </SelectContent>
       </SelectRoot>
       <div class="au-chips">
@@ -350,7 +411,7 @@ const gapDays = computed<string[]>(() => {
             </tr>
           </thead>
           <tbody>
-            <template v-for="r in filtered" :key="`${r.timestamp}-${r.kind}-${r.outcome}`">
+            <template v-for="r in pageRows" :key="`${r.timestamp}-${r.kind}-${r.outcome}`">
               <tr class="au-row">
                 <td class="au-mono">{{ fmtTime(r) }}</td>
                 <td><span class="au-kind">{{ kindLabel(r.kind) }}</span></td>
@@ -379,14 +440,22 @@ const gapDays = computed<string[]>(() => {
 
         <div class="au-foot">
           <span class="au-count mono">
-            {{ $t('audit.loadedCount', { n: filtered.length }) }}<template v-if="total !== null">{{ $t('audit.totalCount', { n: total }) }}</template>
+            {{ $t('asset.pagerTotal', { page: page + 1, total: pageCount, n: filtered.length }) }}<template v-if="total !== null"> · {{ $t('audit.totalCount', { n: total }) }}</template>
           </span>
-          <button
-            type="button"
-            class="au-btn au-btn-labeled"
-            :disabled="!nextBefore || loadingMore"
-            @click="loadMore"
-          >{{ loadingMore ? $t('common.loading') : $t('audit.loadMore') }}</button>
+          <div class="au-pager">
+            <button
+              type="button"
+              class="au-btn"
+              :disabled="page <= 0 || loading"
+              @click="page--"
+            >{{ $t('asset.prevPage') }}</button>
+            <button
+              type="button"
+              class="au-btn"
+              :disabled="!canNext || loadingMore"
+              @click="goNextPage"
+            >{{ loadingMore ? $t('common.loading') : $t('asset.nextPage') }}</button>
+          </div>
         </div>
       </template>
     </ObsPanel>
@@ -401,20 +470,25 @@ const gapDays = computed<string[]>(() => {
   gap: 12px; flex-wrap: wrap; }
 .au-sel { display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
-  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; min-width: 0; }
-.au-sel:hover { border-color: var(--cyan-dim); }
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; min-width: 0; transition: var(--motion); }
+.au-sel:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.au-sel:active { transform: scale(0.98); }
 .au-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.au-pop { border: 1px solid var(--line-2); background: var(--bg1);
-  border-radius: var(--r-s); z-index: 70; }
-.au-pop-item { padding: 8px 12px; font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
-.au-pop-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
+/* the popper popup AND its slot children live in the global block at the
+   bottom of this file — see the comment there. Reka renders these elements
+   through its own components (SelectViewport etc.), so scoped data-v attrs
+   are not guaranteed on any of them. */
 .au-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .au-chip { display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line); background: var(--bg1);
-  border-radius: var(--r-s); padding: 5px 11px; cursor: pointer; min-height: 32px; }
-.au-chip:hover { border-color: var(--line-2); }
-.au-chip-on { border-color: var(--cyan-dim); background: var(--bg2); }
+  border-radius: var(--r-pill); padding: 5px 11px; cursor: pointer; min-height: 32px;
+  transition: var(--motion); }
+.au-chip:hover { border-color: var(--line-2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.au-chip:active { transform: scale(0.96); }
+.au-chip-on { border-color: var(--cyan-dim); background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--cyan-dim); }
 .au-chip-zero { opacity: .5; }
 .au-chip-label { font-size: var(--fs-body); color: var(--tx-dim); }
 .au-chip-n { font-size: 12px; color: var(--tx-hi); font-variant-numeric: tabular-nums; }
@@ -423,25 +497,31 @@ const gapDays = computed<string[]>(() => {
 .au-rate { font-size: 11px; color: var(--cyan); font-variant-numeric: tabular-nums; }
 .au-btn { display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; white-space: nowrap; }
-.au-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
-.au-btn:disabled { opacity: .45; cursor: default; }
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; white-space: nowrap; transition: var(--motion); }
+.au-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.au-btn:active:not(:disabled) { transform: scale(0.96); }
+.au-btn:disabled { opacity: .45; cursor: default; transform: none; }
 .au-spin { animation: au-rot 1s linear infinite; }
 @keyframes au-rot { to { transform: rotate(360deg); } }
 
 /* table */
 .au-table-wrap { max-width: 100%; overflow-x: auto; }
 .au-table-wrap:focus-visible { outline-offset: -2px; }
-.au-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: var(--fs-body); }
-.au-table th { text-align: left; padding: 8px 10px;
-  border-bottom: 1px solid var(--line-2); color: var(--tx-dim); font-size: var(--fs-meta);
+.au-table { width: 100%; min-width: 720px; border-collapse: separate;
+  border-spacing: 0 4px; font-size: var(--fs-body); }
+.au-table th { text-align: left; padding: 6px 10px;
+  color: var(--tx-dim); font-size: var(--fs-meta);
   font-weight: 600; letter-spacing: .08em; white-space: nowrap; }
 .au-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .au-num { text-align: right; }
-.au-row { border-bottom: 1px solid var(--line); }
-.au-row:hover { background: var(--bg2); }
-.au-row td { padding: 6px 10px; color: var(--tx); vertical-align: top; }
+.au-row { border-radius: var(--r-m); transition: var(--motion); }
+.au-row:hover { background: var(--bg2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.au-row td { padding: 7px 10px; color: var(--tx); vertical-align: top; }
+.au-row td:first-child { border-radius: var(--r-m) 0 0 var(--r-m); }
+.au-row td:last-child { border-radius: 0 var(--r-m) var(--r-m) 0; }
 .au-kind { font-size: var(--fs-body); color: var(--tx-hi); }
 .au-outcome { font-size: var(--fs-body); letter-spacing: .04em; }
 .au-dim { color: var(--tx-dim); font-size: var(--fs-body); }
@@ -450,14 +530,15 @@ const gapDays = computed<string[]>(() => {
 
 /* gap days */
 .au-gaps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 10px 12px; border-top: 1px solid var(--line); }
+  padding: 10px 12px; }
 .au-gap-title { font-size: var(--fs-body); color: var(--warn); }
 .au-gap { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
-  border-radius: 2px; padding: 1px 6px; }
+  border-radius: var(--r-pill); padding: 1px 8px; }
 
 .au-foot { display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line-2); }
+  gap: 10px; padding: 8px 4px 2px; flex-wrap: wrap; }
 .au-count { font-size: var(--fs-meta); color: var(--tx-dim); }
+.au-pager { display: flex; align-items: center; gap: 8px; }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
@@ -465,4 +546,44 @@ const gapDays = computed<string[]>(() => {
   .au-table th, .au-row td { padding: 7px 8px; }
   .au-reason { max-width: 180px; }
 }
+</style>
+
+<style>
+/* ── popper container: GLOBAL block, scoped cannot reach it ──────────────
+   reka teleports SelectContent to <body>, OUTSIDE this component's template
+   — Vue scoped styles compile to `.au-pop[data-v-xxx]` and the teleported
+   root carries no data-v attribute, so a scoped .au-pop rule NEVER matched
+   (the popup rendered unstyled = transparent). Slot children (filter row /
+   viewport / items) come from OUR template and keep their data-v attrs, so
+   scoped styles DO reach those — only the container needs the global block. */
+.au-pop {
+  border: 1px solid var(--line-2);
+  background: var(--bg1);
+  border-radius: var(--r-m);
+  z-index: 70;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  /* opacity-only entrance: reka positions poppers via an inline transform —
+     a CSS transform animation would override it and make the popup jump */
+  animation: au-pop-in var(--dur-1) var(--ease-out);
+}
+@keyframes au-pop-in { from { opacity: 0; } to { opacity: 1; } }
+.au-pop-filter { position: relative; display: flex; align-items: center;
+  border-bottom: 1px solid var(--line); }
+.au-pop-filter-input { flex: 1; background: none; border: 0; color: var(--tx-hi);
+  font-size: var(--fs-body); font-family: inherit; padding: 9px 28px 9px 12px;
+  min-height: 36px; }
+.au-pop-filter-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.au-pop-filter-input::placeholder { color: var(--tx-dim); }
+.au-pop-filter-input::-webkit-search-cancel-button { display: none; }
+.au-pop-filter-clear { position: absolute; right: 4px; font-size: var(--fs-emphasis);
+  color: var(--tx-dim); cursor: pointer; padding: 4px 8px; min-width: 30px; min-height: 30px;
+  border: 0; border-radius: var(--r-pill); background: none; }
+.au-pop-filter-clear:hover { color: var(--tx-hi); background: var(--bg2); }
+.au-pop-viewport { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.au-pop-no-match { padding: 14px 12px; font-size: var(--fs-body); color: var(--tx-dim);
+  text-align: center; }
+.au-pop-item { padding: 8px 12px; font-size: var(--fs-body); color: var(--tx); cursor: pointer;
+  border-radius: var(--r-m); }
+.au-pop-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
 </style>

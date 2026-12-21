@@ -14,7 +14,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ChevronLeft, ChevronRight, MessageSquare, RefreshCw } from '@lucide/vue'
 import {
   SelectContent, SelectItem, SelectItemIndicator, SelectItemText, SelectRoot,
-  SelectTrigger, SelectValue,
+  SelectTrigger, SelectValue, SelectViewport,
 } from 'reka-ui'
 import { useRuntime, type AssetCard, type SnapshotPayload } from '../stores/runtime'
 import { fetchReports, runNow } from '../api'
@@ -72,6 +72,17 @@ const known = computed(() => !!rt.assetById(assetId.value))
 const orderedCards = computed(() => rt.overviewCards)
 const fleetIndex = computed(() =>
   orderedCards.value.findIndex((c) => c.asset_id === assetId.value))
+
+// dropdown filter: large fleets need retrieval, not a wall of items. The
+// filter resets each time the dropdown opens (a stale query is a trap — the
+// current asset may be filtered out and the highlight looks broken).
+const assetFilter = ref('')
+const filteredCards = computed(() => {
+  const q = assetFilter.value.trim().toLowerCase()
+  if (!q) return orderedCards.value
+  return orderedCards.value.filter((c) =>
+    c.name.toLowerCase().includes(q) || c.asset_id.toLowerCase().includes(q))
+})
 
 // dropdown v-model: staging the pick before navigating (SelectItem value must be
 // a string; navigating inside a SelectItem click handler is racy, so we let the
@@ -302,20 +313,41 @@ watch(assetId, () => {
           @click="stepAsset(-1)"
         ><ChevronLeft :size="14" :stroke-width="1.5" /></button>
 
-        <SelectRoot v-model="selectedAsset">
+        <SelectRoot v-model="selectedAsset" @update:open="(o: boolean) => { if (o) assetFilter = '' }">
           <SelectTrigger class="asw-sel" :aria-label="$t('asset.switchAsset')">
             <span class="asw-dot" :style="{ background: stateColorOf(rt.assetById(assetId) as AssetCard) }" />
             <SelectValue :placeholder="displayName" />
           </SelectTrigger>
           <SelectContent class="asw-pop" position="popper" :side-offset="4">
-            <SelectItem
-              v-for="c in orderedCards" :key="c.asset_id"
-              :value="c.asset_id" class="asw-item"
-            >
-              <span class="asw-dot" :style="{ background: stateColorOf(c) }" />
-              <SelectItemText>{{ c.name }}</SelectItemText>
-              <SelectItemIndicator class="asw-check">✓</SelectItemIndicator>
-            </SelectItem>
+            <!-- filter row: sits OUTSIDE the scrolling viewport so it stays
+                 visible while the fleet list pages underneath -->
+            <div class="asw-filter" @keydown.stop>
+              <input
+                v-model="assetFilter"
+                class="asw-filter-input"
+                type="search"
+                inputmode="search"
+                :aria-label="$t('asset.filterAssets')"
+                :placeholder="$t('asset.filterPlaceholder', { n: orderedCards.length })"
+              >
+              <button
+                v-if="assetFilter" type="button"
+                class="asw-filter-clear"
+                :aria-label="$t('asset.clearFilter')"
+                @click="assetFilter = ''"
+              >×</button>
+            </div>
+            <SelectViewport class="asw-viewport">
+              <SelectItem
+                v-for="c in filteredCards" :key="c.asset_id"
+                :value="c.asset_id" class="asw-item"
+              >
+                <span class="asw-dot" :style="{ background: stateColorOf(c) }" />
+                <SelectItemText>{{ c.name }}</SelectItemText>
+                <SelectItemIndicator class="asw-check">✓</SelectItemIndicator>
+              </SelectItem>
+              <div v-if="!filteredCards.length" class="asw-no-match">{{ $t('asset.noAssetsMatch', { q: assetFilter.trim() }) }}</div>
+            </SelectViewport>
           </SelectContent>
         </SelectRoot>
 
@@ -437,7 +469,7 @@ watch(assetId, () => {
   font-size: var(--fs-body); }
 .crumb-trail { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .crumb-link { background: none; border: 0; padding: 5px 0; color: var(--tx-dim);
-  cursor: pointer; font-size: var(--fs-body); letter-spacing: .04em; }
+  cursor: pointer; font-size: var(--fs-body); letter-spacing: .04em; transition: var(--motion); }
 .crumb-link:hover { color: var(--cyan); }
 .crumb-sep { color: var(--tx-dim); opacity: .8; }
 .crumb-cur { color: var(--tx); letter-spacing: .06em; overflow: hidden;
@@ -448,36 +480,43 @@ watch(assetId, () => {
 .asw-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 34px; height: 34px; border: 1px solid var(--line-2);
-  background: var(--bg2); color: var(--tx); border-radius: var(--r-s);
-  cursor: pointer; padding: 0;
+  background: var(--bg2); color: var(--tx); border-radius: var(--r-pill);
+  cursor: pointer; padding: 0; transition: var(--motion);
 }
-.asw-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
+.asw-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.asw-btn:active:not(:disabled) { transform: scale(0.96); }
 .asw-btn:disabled { opacity: .4; cursor: default; }
 .asw-sel {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
-  font-size: var(--fs-body); padding: 4px 10px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; min-width: 0; max-width: 180px;
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; min-width: 0; max-width: 180px; transition: var(--motion);
 }
-.asw-sel:hover { border-color: var(--cyan-dim); }
+.asw-sel:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.asw-sel:active { transform: scale(0.98); }
 .asw-sel:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
 .asw-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
   box-shadow: 0 0 4px currentColor; }
-.asw-pop { border: 1px solid var(--line-2); background: var(--bg1);
-  border-radius: var(--r-s); z-index: 70; max-height: 300px; overflow-y: auto; }
-.asw-item { display: flex; align-items: center; gap: 8px; padding: 9px 12px;
-  font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
-.asw-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
-.asw-check { margin-left: auto; color: var(--cyan); font-size: var(--fs-body); }
+/* the popper CONTAINER (.asw-pop) AND its slot children live in the global
+   block at the bottom of this file — see the comment there. Reka renders
+   these elements through its own components (SelectViewport etc.), so scoped
+   data-v attrs are not guaranteed on any of them. */
 
 /* ── header ── */
-.head { display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 16px; flex-wrap: wrap; }
+.head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: var(--r-lg);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
+    var(--bg1);
+  padding: 16px 18px; box-shadow: var(--shadow-md), var(--panel-hi);
+}
 .head-main { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .head-name-row { display: flex; align-items: center; gap: 9px; }
 .head-name { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .01em;
   color: var(--tx-hi); overflow-wrap: anywhere; }
-.head-kind { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px;
+.head-kind { border: 1px solid var(--line-soft); border-radius: var(--r-pill); padding: 2px 10px;
   letter-spacing: .12em; }
 
 .head-verdict { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -493,38 +532,47 @@ watch(assetId, () => {
 .fact-k { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .04em; }
 .fact-v { font-size: 12px; color: var(--cyan); font-variant-numeric: tabular-nums; }
 .fact-stale { color: var(--warn); }
-.fact-sep { width: 1px; height: 12px; background: var(--line); }
+.fact-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--line-2); }
 
 .head-actions { display: flex; gap: 8px; align-items: center; }
 
 .btn {
   display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: 12px; padding: 7px 14px; border-radius: var(--r-s); cursor: pointer;
-  letter-spacing: .04em; min-height: 32px; white-space: nowrap;
+  font-size: 12px; padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
+  letter-spacing: .04em; min-height: 32px; white-space: nowrap; transition: var(--motion);
 }
-.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
-.btn:disabled { opacity: .6; cursor: default; }
+.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.btn:active:not(:disabled) { transform: scale(0.96); }
+.btn:disabled { opacity: .6; cursor: default; transform: none; }
 .btn-ai { color: var(--violet); }
 .btn-ai:hover:not(:disabled) { border-color: var(--violet); background: var(--violet-bg); color: var(--violet); }
 .spin { animation: ad-spin 1s linear infinite; }
 @keyframes ad-spin { to { transform: rotate(360deg); } }
 
-/* ── tab bar: hairline bottom border, active = cyan text + 2px cyan underline ── */
-.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+/* ── segmented tab control (Apple-style) ── */
+.tabs {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: var(--r-pill);
+  background: var(--bg2); border: 1px solid var(--line);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.4);
+}
 .tab {
   position: relative; display: inline-flex; align-items: center; gap: 7px;
-  background: none; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; border: 0; border-radius: var(--r-pill);
   color: var(--tx); font-size: var(--fs-emphasis); letter-spacing: .03em;
-  padding: 9px 14px; cursor: pointer; min-height: 40px;
+  padding: 7px 16px; cursor: pointer; min-height: 34px;
+  transition: var(--motion);
 }
-.tab:hover { color: var(--tx); }
-.tab-on { color: var(--cyan); border-bottom-color: var(--cyan); }
+.tab:hover { color: var(--tx-hi); }
+.tab-on { background: var(--cyan-dim); color: var(--cyan);
+  box-shadow: inset 0 0 0 1px var(--cyan-dim), 0 1px 4px rgba(2, 6, 12, 0.3); }
 .tab-badge { font-size: var(--fs-meta); font-weight: 700; color: var(--cyan);
-  border: 1px solid var(--cyan-dim); border-radius: 999px; padding: 0 6px;
-  background: var(--cyan-dim); line-height: 1.5; }
+  border: 1px solid var(--cyan-dim); border-radius: var(--r-pill); padding: 0 7px;
+  background: rgba(70, 226, 219, 0.08); line-height: 1.6; }
 
-.tab-body { min-width: 0; }
+.tab-body { min-width: 0; margin-top: 12px; }
 
 .unknown-actions { display: flex; justify-content: center; padding-bottom: 16px; }
 
@@ -532,16 +580,54 @@ watch(assetId, () => {
 @media (max-width: 699.98px) {
   .head-actions { width: 100%; flex-wrap: wrap; }
   .head-actions .btn { flex: 1; justify-content: center; min-height: 40px; }
-  /* scrollable, but never a MYSTERY scroll: thin themed scrollbar shows there
-     are more tabs off-screen ("Setti…" alone reads as a bug) */
-  .tabs { overflow-x: auto; scrollbar-width: thin;
-    scrollbar-color: var(--line-2) transparent; }
-  .tabs::-webkit-scrollbar { height: 3px; }
-  .tabs::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 2px; }
-  .tab { flex: 1 0 auto; justify-content: center; padding: 9px 12px; }
+  /* segmented pill scrolls when the labels overflow */
+  .tabs { overflow-x: auto; scrollbar-width: none; width: 100%; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: 1 0 auto; justify-content: center; padding: 9px 14px; }
   .crumb { flex-wrap: wrap; row-gap: 6px; }
   .crumb-trail { max-width: 100%; }
   .crumb-switch { margin-left: auto; }
   .asw-sel { max-width: min(220px, calc(100vw - 140px)); }
 }
+</style>
+
+<style>
+/* ── popper popup: GLOBAL block, scoped cannot reach it ──────────────────
+   reka teleports SelectContent to <body>, OUTSIDE this component's template,
+   and renders the container plus SelectViewport through its own components —
+   Vue scoped styles compile to `.asw-pop[data-v-xxx]` and those elements
+   carry no data-v attribute, so scoped rules NEVER matched (the popup
+   rendered unstyled = transparent). Same pattern as InfoTip's global
+   .it-tip block. Every class below is applied to teleported reka content. */
+.asw-pop {
+  border: 1px solid var(--line-2);
+  background: var(--bg1);
+  border-radius: var(--r-m);
+  z-index: 70;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  /* opacity-only entrance: reka positions poppers via an inline transform —
+     a CSS transform animation would override it and make the popup jump */
+  animation: asw-pop-in var(--dur-1) var(--ease-out);
+}
+@keyframes asw-pop-in { from { opacity: 0; } to { opacity: 1; } }
+.asw-filter { position: relative; display: flex; align-items: center;
+  border-bottom: 1px solid var(--line); }
+.asw-filter-input { flex: 1; background: none; border: 0; color: var(--tx-hi);
+  font-size: var(--fs-body); font-family: inherit; padding: 9px 28px 9px 12px;
+  min-height: 36px; }
+.asw-filter-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.asw-filter-input::placeholder { color: var(--tx-dim); }
+.asw-filter-input::-webkit-search-cancel-button { display: none; }
+.asw-filter-clear { position: absolute; right: 4px; font-size: var(--fs-emphasis);
+  color: var(--tx-dim); cursor: pointer; padding: 4px 8px; min-width: 30px; min-height: 30px;
+  border: 0; border-radius: var(--r-pill); background: none; }
+.asw-filter-clear:hover { color: var(--tx-hi); background: var(--bg2); }
+.asw-viewport { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+.asw-item { display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+  font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
+.asw-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
+.asw-check { margin-left: auto; color: var(--cyan); font-size: var(--fs-body); }
+.asw-no-match { padding: 14px 12px; font-size: var(--fs-body); color: var(--tx-dim);
+  text-align: center; }
 </style>

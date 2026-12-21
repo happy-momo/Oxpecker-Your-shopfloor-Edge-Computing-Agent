@@ -13,7 +13,7 @@ const COLORS = {
   line2: '#1E3552',    // --line-2
   bg2: '#0C1626',      // --bg2
   bg3: '#101D30',      // --bg3
-  cyan: '#3BE0D8',     // --cyan
+  cyan: '#46E2DB',     // --cyan
   ok: '#3DDC97',       // --ok
   warn: '#F5B84C',     // --warn
   crit: '#FF6B5E',     // --crit
@@ -36,10 +36,10 @@ export const EA_COLORS = {
   ok: COLORS.ok,
   warn: COLORS.warn,
   crit: COLORS.crit,
-  cyanArea: 'rgba(59,224,216,0.10)',
+  cyanArea: 'rgba(70,226,219,0.12)',
   okBand: 'rgba(61,220,151,0.05)',
-  warnBand: 'rgba(245,184,76,0.07)',
-  critBand: 'rgba(255,107,94,0.07)',
+  warnBand: 'rgba(245,184,76,0.08)',
+  critBand: 'rgba(255,107,94,0.08)',
 } as const
 
 echarts.registerTheme('ea-obs', {
@@ -63,17 +63,17 @@ echarts.registerTheme('ea-obs', {
     axisLine: { show: false },
     axisTick: { show: false },
     axisLabel: { color: COLORS.text, fontSize: 10 },
-    splitLine: { lineStyle: { color: COLORS.line } },
+    splitLine: { lineStyle: { color: 'rgba(20,36,58,0.6)' } },
   },
   dataZoom: {
-    backgroundColor: 'rgba(20,36,58,0.35)',      // --line @ 0.35
-    dataBackgroundColor: 'rgba(59,224,216,0.15)', // --cyan @ 0.15
-    fillerColor: 'rgba(59,224,216,0.10)',         // --cyan @ 0.10
+    backgroundColor: 'rgba(16,29,48,0.35)',      // --bg3 @ 0.35
+    dataBackgroundColor: 'rgba(70,226,219,0.15)', // --cyan @ 0.15
+    fillerColor: 'rgba(70,226,219,0.10)',         // --cyan @ 0.10
     handleColor: COLORS.cyan,
     textStyle: { color: COLORS.text },
   },
   tooltip: {
-    backgroundColor: 'rgba(8,15,26,0.95)',        // --bg1 @ 0.95
+    backgroundColor: 'rgba(13,22,38,0.82)',        // --glass @ 0.82
     borderColor: COLORS.line2,
     textStyle: { color: COLORS.textHi, fontSize: 12 },
   },

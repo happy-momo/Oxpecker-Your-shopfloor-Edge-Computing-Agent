@@ -99,12 +99,16 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
   max-width: min(360px, calc(100vw - 32px)); }
 
 .th-root { display: flex; align-items: flex-start; gap: 10px;
-  background: var(--bg1); border: 1px solid var(--line-2);
-  border-left: 2px solid var(--tone, var(--cyan));
-  border-radius: var(--r-s); padding: 9px 12px; min-width: 240px; max-width: 360px;
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); cursor: default;
-  transition: opacity 160ms ease, transform 160ms ease; }
-.th-root[data-state="closed"] { opacity: 0; transform: translateX(10px); }
+  background: var(--glass-strong); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--tone, var(--cyan));
+  border-radius: 14px; padding: 10px 14px; min-width: 240px; max-width: 360px;
+  box-shadow: var(--shadow-lg); cursor: default;
+  animation: toast-in var(--dur-3) var(--ease-spring);
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+@keyframes toast-in { from { opacity: 0; transform: translateX(24px) scale(0.96); }
+  to { opacity: 1; transform: none; } }
+.th-root[data-state="closed"] { opacity: 0; transform: translateX(16px) scale(0.97); }
 
 .th-msg { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: var(--tx-hi);
   word-break: break-word; }

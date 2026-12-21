@@ -423,6 +423,9 @@ onMounted(() => {
 <style scoped>
 .page { display: flex; flex-direction: column; gap: 14px; padding-bottom: 24px; }
 
+/* every ObsPanel body on the overview gets breathing room + grouped-row rhythm */
+.page :deep(.op-body) { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+
 /* ── header ── */
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .title { margin: 2px 0 0; font-size: 20px; font-weight: 600; letter-spacing: .01em; }
@@ -432,9 +435,14 @@ onMounted(() => {
 .spec-meta { display: flex; justify-content: space-between; align-items: center; }
 
 /* ── verdict rows (expanded) ── */
-.vrow { position: relative; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+.vrow { position: relative; padding: 12px 14px 10px; border-radius: var(--r-m);
+  background: var(--bg2); border: 1px solid transparent;
+  box-shadow: var(--shadow-xs); transition: var(--motion); }
 /* last vrow when NO fault rows follow (the .hline/.frow then own the divider) */
 .vrow:last-of-type:not(:last-child) { border-bottom: 0; }
+.vrow:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm);
+  border-color: var(--line-soft); }
+.vrow:active { transform: scale(0.99); }
 .vrow-main {
   position: relative;
   display: grid;
@@ -462,12 +470,14 @@ onMounted(() => {
 
 .act {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 5px 10px; border-radius: var(--r-s); cursor: pointer;
+  font-size: var(--fs-body); padding: 5px 12px; border-radius: var(--r-pill); cursor: pointer;
   letter-spacing: .04em; white-space: nowrap;
-  min-height: 34px;
+  min-height: 34px; transition: var(--motion);
 }
-.act:hover { background: var(--bg3); border-color: var(--cyan); color: var(--tx-hi); }
-.act:disabled { opacity: .55; cursor: default; }
+.act:hover { background: var(--bg3); border-color: var(--cyan); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.act:active { transform: scale(0.96); }
+.act:disabled { opacity: .55; cursor: default; transform: none; }
 .act-ai { color: var(--violet); }
 .act-ai:hover { border-color: var(--violet); background: var(--violet-bg); }
 
@@ -487,10 +497,14 @@ onMounted(() => {
   grid-template-columns: auto minmax(100px, 1fr) minmax(100px, 2fr) auto auto;
   align-items: center; gap: 10px;
   padding: 10px 14px;
+  border-radius: var(--r-m);
+  transition: var(--motion);
 }
-.frow:hover { background: var(--bg2); }
+.frow:hover { background: var(--bg2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.frow:active { transform: scale(0.99); }
 .frow-ident { display: flex; align-items: baseline; gap: 10px; min-width: 0;
-  padding: 4px; margin: -4px; border: 0; border-radius: var(--r-s);
+  padding: 4px; margin: -4px; border: 0; border-radius: var(--r-m);
   background: none; text-align: left; cursor: pointer; }
 .frow-ident:hover .frow-name { color: var(--cyan); }
 .frow-name { font-size: var(--fs-emphasis); font-weight: 600; color: var(--tx-hi);
@@ -508,11 +522,14 @@ onMounted(() => {
   align-items: center;
   min-height: 48px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
+  border-radius: var(--r-m);
   cursor: pointer;
+  transition: var(--motion);
 }
 .lrow:last-child { border-bottom: 0; }
-.lrow:hover, .lrow:focus-visible { background: var(--bg2); }
+.lrow:hover, .lrow:focus-visible { background: var(--bg2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.lrow:active { transform: scale(0.99); }
 .lrow-id { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .06em;
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow-name { font-size: var(--fs-emphasis); color: var(--tx-hi); font-weight: 500;

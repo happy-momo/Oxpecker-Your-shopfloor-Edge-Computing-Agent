@@ -216,7 +216,9 @@ function onNavigate(name: string) {
         <p class="le-msg">{{ $t('common.connFailed', { msg: rt.loadError }) }}</p>
         <button type="button" class="le-retry" @click="retryBootstrap">{{ $t('common.retry') }}</button>
       </div>
-      <router-view v-else />
+      <transition v-else name="page" mode="out-in">
+        <router-view />
+      </transition>
     </main>
   </div>
 
@@ -240,7 +242,8 @@ function onNavigate(name: string) {
 .shell { display: flex; height: 100vh; min-height: 0; }
 
 .content { flex: 1; min-width: 0; min-height: 0; overflow: hidden auto;
-  padding: 16px 20px 24px; max-width: 1520px; }
+  padding: 16px 20px 24px; max-width: 1520px;
+  scrollbar-gutter: stable; }
 
 /* QA dock yield: when the drawer is pinned open on a wide screen the main
    content reserves the 420px panel width instead of being covered by it —
@@ -260,7 +263,15 @@ function onNavigate(name: string) {
   padding: 60px 20px; text-align: center; }
 .le-msg { margin: 0; color: var(--tx); font-size: 13px; max-width: 420px; }
 .le-retry { border: 1px solid var(--line-2); background: var(--bg2);
-  color: var(--cyan); border-radius: var(--r-s); padding: 6px 18px; cursor: pointer;
-  font-size: 12px; letter-spacing: 1px; }
-.le-retry:hover { border-color: rgba(59, 224, 216, 0.25); background: var(--bg3); }
+  color: var(--cyan); border-radius: var(--r-pill); padding: 7px 22px; cursor: pointer;
+  font-size: 12px; letter-spacing: 1px; transition: var(--motion); }
+.le-retry:hover { border-color: rgba(70, 226, 219, 0.25); background: var(--bg3);
+  transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.le-retry:active { transform: scale(0.98); }
+
+/* view transition: fade + gentle upward drift (240ms, compositor-only) */
+.page-enter-active { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.page-leave-active { transition: opacity calc(var(--dur-2) * 0.6) var(--ease-out), transform calc(var(--dur-2) * 0.6) var(--ease-out); }
+.page-enter-from { opacity: 0; transform: translateY(6px); }
+.page-leave-to { opacity: 0; transform: translateY(-4px); }
 </style>

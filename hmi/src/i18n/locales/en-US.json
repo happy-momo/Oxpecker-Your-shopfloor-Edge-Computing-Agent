@@ -143,12 +143,12 @@
     "closeDrawer": "Close the Q&A drawer",
     "clear": "Clear",
     "clearAria": "Clear the current thread",
-        "thinking": "Generating an answer…",
-        "stalePlaceholder": "The answer will use older data and may be inaccurate",
-        "inputPlaceholder": "Ask a question — Enter to send / Shift+Enter for a new line",
-        "sendAria": "Send question",
-        "allowStale": "Allow answers based on older data",
-        "gateHint": "The last question was refused by the gate"
+    "thinking": "Generating an answer…",
+    "stalePlaceholder": "The answer will use older data and may be inaccurate",
+    "inputPlaceholder": "Ask a question — Enter to send / Shift+Enter for a new line",
+    "sendAria": "Send question",
+    "allowStale": "Allow answers based on older data",
+    "gateHint": "The last question was refused by the gate"
   },
   "errors": {
     "_comment": "keys mirror oxpecker/errors.py codes; en intentionally falls back to the backend's English text via apiMsg() — add a key here only to override",
@@ -393,7 +393,11 @@
     "noActualChange": "No actual change",
     "thresholdFailed": "Threshold update failed: {msg}",
     "thresholdFailedPlain": "Threshold update failed",
-    "pagerTotal": "Page {page} / {total} · {n} metrics"
+    "pagerTotal": "Page {page} / {total} · {n} metrics",
+    "filterAssets": "Filter assets",
+    "filterPlaceholder": "Search {n} assets (name / ID)",
+    "clearFilter": "Clear filter",
+    "noAssetsMatch": "No assets matching “{q}”"
   },
   "history": {
     "loadFailed": "Snapshot history failed to load",

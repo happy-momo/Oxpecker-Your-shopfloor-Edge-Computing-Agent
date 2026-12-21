@@ -15,12 +15,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  createColumnHelper, FlexRender, getCoreRowModel, useVueTable,
-  type ColumnDef, type RowData,
+  createColumnHelper, FlexRender, getCoreRowModel, getPaginationRowModel,
+  useVueTable, type ColumnDef, type RowData,
 } from '@tanstack/vue-table'
 import {
   SelectContent, SelectItem, SelectItemText, SelectRoot, SelectTrigger,
-  SelectValue,
+  SelectValue, SelectViewport,
 } from 'reka-ui'
 import { BellRing } from '@lucide/vue'
 import { useRuntime, type AlertRec } from '../stores/runtime'
@@ -94,6 +94,14 @@ const fAssetSel = computed<string>({
   get: () => fAsset.value || ALL_ASSETS,
   set: (v: string) => { fAsset.value = v === ALL_ASSETS ? '' : v },
 })
+// dropdown filter: name/ID substring search so large fleets stay navigable
+const assetFilter = ref('')
+const filterableAssets = computed(() =>
+  rt.assets.filter((a) => {
+    const q = assetFilter.value.trim().toLowerCase()
+    if (!q) return true
+    return a.name.toLowerCase().includes(q) || a.asset_id.toLowerCase().includes(q)
+  }))
 
 /** severity count chips over the UNACKED set (mono numbers) */
 const counts = computed<Record<string, number>>(() => {
@@ -166,11 +174,38 @@ const columns = computed<ColumnDef<AlertRec, any>[]>(() => [
   col.accessor((r) => fmtTs(r.ts), { id: 'ts', header: i18n.global.t('alerts.ts'), meta: { mono: true } }),
   col.accessor((r) => duration(r.ts), { id: 'dur', header: i18n.global.t('alerts.dur'), meta: { mono: true } }),
 ])
+// ------------------------------------------------------------------ paging --
+// 10 alerts per page (an operator triages a screen at a time). TanStack's
+// pagination row model slices `filtered`; filter switches reset to page 0 via
+// autoResetAllFilters-style manual watch (TanStack only auto-resets on DATA
+// identity change, not on our computed filter outputs).
+const ALERT_PAGE_SIZE = 10
+const alertPage = ref(0)
+
+watch(() => [fAcked.value, fAsset.value, fSeverity.value] as const, () => {
+  alertPage.value = 0
+})
+
 const table = useVueTable<AlertRec>({
   get data() { return filtered.value },
   get columns() { return columns.value },
   getCoreRowModel: getCoreRowModel(),
+  getPaginationRowModel: getPaginationRowModel(),
+  state: {
+    get pagination() { return { pageIndex: alertPage.value, pageSize: ALERT_PAGE_SIZE } },
+  },
+  onPaginationChange: (updater) => {
+    const next = typeof updater === 'function' ? updater(table.getState().pagination) : updater
+    alertPage.value = next.pageIndex
+  },
+  autoResetPageIndex: false,
 })
+
+const alertPageCount = computed(() => table.getPageCount())
+const canAlertPrev = computed(() => table.getCanPreviousPage())
+const canAlertNext = computed(() => table.getCanNextPage())
+function alertPrev(): void { table.previousPage() }
+function alertNext(): void { table.nextPage() }
 
 // -------------------------------------------------------------- ack flows --
 const ackTarget = ref<AlertRec | null>(null)
@@ -232,18 +267,37 @@ function closeDialog(): void {
         <!-- :key=locale — Reka caches the selected item's text internally;
              a locale switch left the trigger showing the old language until
              the dropdown was reopened (live-journey regression) -->
-        <SelectRoot :key="'asset-' + locale" v-model="fAssetSel">
+        <SelectRoot :key="'asset-' + locale" v-model="fAssetSel" @update:open="(o: boolean) => { if (o) assetFilter = '' }">
           <SelectTrigger class="al-sel" :aria-label="$t('alerts.filterAsset')">
             <SelectValue :placeholder="fAsset ? assetName(fAsset) : $t('alerts.allAssets')" />
           </SelectTrigger>
           <SelectContent class="al-pop" position="popper" :side-offset="4">
-            <SelectItem :value="ALL_ASSETS" class="al-pop-item">{{ $t("alerts.allAssets") }}</SelectItem>
-            <SelectItem
-              v-for="a in rt.assets" :key="a.asset_id"
-              :value="a.asset_id" class="al-pop-item"
-            >
-              <SelectItemText>{{ a.name }}</SelectItemText>
-            </SelectItem>
+            <div class="al-pop-filter" @keydown.stop>
+              <input
+                v-model="assetFilter"
+                class="al-pop-filter-input"
+                type="search"
+                inputmode="search"
+                :aria-label="$t('asset.filterAssets')"
+                :placeholder="$t('asset.filterPlaceholder', { n: rt.assets.length })"
+              >
+              <button
+                v-if="assetFilter" type="button"
+                class="al-pop-filter-clear"
+                :aria-label="$t('asset.clearFilter')"
+                @click="assetFilter = ''"
+              >×</button>
+            </div>
+            <SelectViewport class="al-pop-viewport">
+              <SelectItem :value="ALL_ASSETS" class="al-pop-item">{{ $t("alerts.allAssets") }}</SelectItem>
+              <SelectItem
+                v-for="a in filterableAssets" :key="a.asset_id"
+                :value="a.asset_id" class="al-pop-item"
+              >
+                <SelectItemText>{{ a.name }}</SelectItemText>
+              </SelectItem>
+              <div v-if="!filterableAssets.length" class="al-pop-no-match">{{ $t('asset.noAssetsMatch', { q: assetFilter.trim() }) }}</div>
+            </SelectViewport>
           </SelectContent>
         </SelectRoot>
 
@@ -290,7 +344,8 @@ function closeDialog(): void {
         <template #icon><BellRing :size="18" :stroke-width="1.5" /></template>
       </EmptyState>
 
-      <table v-else class="al-table">
+      <template v-else>
+      <table class="al-table">
         <thead>
           <tr>
             <th
@@ -355,6 +410,22 @@ function closeDialog(): void {
           </tr>
         </tbody>
       </table>
+
+      <!-- pager: 10 per page (ALERT_PAGE_SIZE); bulk actions above still act
+           on the WHOLE filtered set, not just the visible page -->
+      <div v-if="alertPageCount > 1" class="al-pager">
+        <span class="al-pager-count mono">
+          {{ $t('asset.pagerTotal', { page: alertPage + 1, total: alertPageCount, n: filtered.length }) }}
+        </span>
+        <span class="al-pager-spacer" />
+        <button type="button" class="al-pager-btn" :disabled="!canAlertPrev" @click="alertPrev">
+          {{ $t('asset.prevPage') }}
+        </button>
+        <button type="button" class="al-pager-btn" :disabled="!canAlertNext" @click="alertNext">
+          {{ $t('asset.nextPage') }}
+        </button>
+      </div>
+      </template>
     </ObsPanel>
 
     <AckDialog
@@ -377,61 +448,88 @@ function closeDialog(): void {
 .al-chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .al-chip { display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--line); background: var(--bg1);
-  border-radius: var(--r-s); padding: 6px 12px; cursor: pointer; min-height: 32px; }
-.al-chip:hover { border-color: var(--line-2); }
-.al-chip-on { border-color: var(--cyan-dim); background: var(--bg2); }
+  border-radius: var(--r-pill); padding: 6px 12px; cursor: pointer; min-height: 32px;
+  transition: var(--motion); }
+.al-chip:hover { border-color: var(--line-2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
+.al-chip:active { transform: scale(0.96); }
+.al-chip-on { border-color: var(--cyan-dim); background: var(--bg2);
+  box-shadow: inset 0 0 0 1px var(--cyan-dim); }
 .al-chip-label { font-size: var(--fs-body); color: var(--tx-dim); }
 .al-chip-n { font-size: var(--fs-emphasis); color: var(--tx-hi); font-variant-numeric: tabular-nums; }
 
 .al-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .al-sel { display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
-  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; min-width: 0; }
-.al-sel:hover { border-color: var(--cyan-dim); }
+  font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; min-width: 0; transition: var(--motion); }
+.al-sel:hover { border-color: var(--cyan-dim); transform: translateY(-1px); }
+.al-sel:active { transform: scale(0.98); }
 .al-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.al-pop { border: 1px solid var(--line-2); background: var(--bg1);
-  border-radius: var(--r-s); z-index: 70; }
-.al-pop-item { padding: 8px 12px; font-size: var(--fs-body); color: var(--tx); cursor: pointer; }
-.al-pop-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
+/* the popper popup AND its slot children live in the global block at the
+   bottom of this file — see the comment there. Reka renders these elements
+   through its own components (SelectViewport etc.), so scoped data-v attrs
+   are not guaranteed on any of them. */
 
 .al-bulk { display: flex; gap: 8px; }
 .al-bulk-btn { border: 1px solid var(--line-2); background: var(--bg2);
   color: var(--tx); font-size: var(--fs-body); padding: 6px 14px;
-  border-radius: var(--r-s); cursor: pointer; min-height: 34px; white-space: nowrap; }
-.al-bulk-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
-.al-bulk-btn:disabled { opacity: .45; cursor: default; }
+  border-radius: var(--r-pill); cursor: pointer; min-height: 34px; white-space: nowrap;
+  transition: var(--motion); }
+.al-bulk-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.al-bulk-btn:active:not(:disabled) { transform: scale(0.96); }
+.al-bulk-btn:disabled { opacity: .45; cursor: default; transform: none; }
 .al-bulk-fleet:not(:disabled) { color: var(--warn);
   border-color: color-mix(in srgb, var(--warn) 40%, var(--line-2)); }
 
 /* table: hairline rows, severity bar inline with the asset cell */
-.al-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.al-table th { text-align: left; padding: 8px 12px;
-  border-bottom: 1px solid var(--line-2); color: var(--tx-dim); font-size: var(--fs-meta);
+.al-table { width: 100%; border-collapse: separate; border-spacing: 0 4px;
+  font-size: 12px; }
+.al-table th { text-align: left; padding: 6px 12px;
+  color: var(--tx-dim); font-size: var(--fs-meta);
   font-weight: 600; letter-spacing: .08em; white-space: nowrap; }
 .al-mono-col { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.al-row { border-bottom: 1px solid var(--line); cursor: pointer; }
-.al-row:hover { background: var(--bg2); }
+.al-row { cursor: pointer; border-radius: var(--r-m); transition: var(--motion); }
+.al-row:hover { background: var(--bg2); transform: translateY(-1px);
+  box-shadow: var(--shadow-sm); }
 .al-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.al-row td { padding: 8px 12px; color: var(--tx); vertical-align: top; }
+.al-row td { padding: 9px 12px; color: var(--tx); vertical-align: top; }
+.al-row td:first-child { border-radius: var(--r-m) 0 0 var(--r-m); }
+.al-row td:last-child { border-radius: 0 var(--r-m) var(--r-m) 0; }
 .al-row-acked { opacity: .62; }
 
 .al-asset { display: inline-flex; align-items: center; gap: 8px; }
-.al-bar { width: 2px; height: 16px; border-radius: 1px; flex-shrink: 0; }
+.al-bar { width: 2px; height: 16px; border-radius: 2px; flex-shrink: 0; }
 .al-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .al-headline { font-size: var(--fs-emphasis); color: var(--tx-hi); }
 .al-subject { font-size: var(--fs-meta); letter-spacing: .05em; }
 .al-acked-tag { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
-  border-radius: 2px; padding: 0 5px; }
+  border-radius: var(--r-pill); padding: 0 7px; }
 .al-note { display: block; margin-top: 4px; font-size: var(--fs-body); color: var(--tx-dim);
-  border-left: 2px solid var(--line-2); padding-left: 8px; line-height: 1.5; }
+  border-left: 2px solid var(--line-2); border-radius: 0 2px 2px 0;
+  padding: 2px 0 2px 8px; line-height: 1.5; }
 
 .al-act-col { width: 92px; text-align: right; white-space: nowrap; }
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
-  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-s); cursor: pointer;
-  min-height: 34px; }
-.al-ack:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; transition: var(--motion); }
+.al-ack:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.al-ack:active { transform: scale(0.96); }
 .al-acked-done { font-size: var(--fs-meta); color: var(--tx-dim); }
+
+/* pager: count left, prev/next right — same rhythm as Audit/TabHistory */
+.al-pager { display: flex; align-items: center; gap: 10px; padding: 10px 4px 2px;
+  flex-wrap: wrap; }
+.al-pager-count { font-size: var(--fs-meta); color: var(--tx-dim); }
+.al-pager-spacer { flex: 1; }
+.al-pager-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
+  font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; min-width: 64px; transition: var(--motion); }
+.al-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.al-pager-btn:disabled { opacity: .45; cursor: default; transform: none; }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,
    detail-tab side rail = 1099.98px; do not invent new widths) */
@@ -460,4 +558,44 @@ function closeDialog(): void {
   .al-act-col { grid-column: 2; grid-row: 1; width: auto; }
   .al-ack { min-width: 56px; min-height: 40px; }
 }
+</style>
+
+<style>
+/* ── popper popup: GLOBAL block, scoped cannot reach it ──────────────────
+   reka teleports SelectContent to <body>, OUTSIDE this component's template,
+   and renders the container plus SelectViewport through its own components —
+   Vue scoped styles compile to `.al-pop[data-v-xxx]` and those elements
+   carry no data-v attribute, so scoped rules NEVER matched (the popup
+   rendered unstyled = transparent). Every class below is applied to
+   teleported reka content. */
+.al-pop {
+  border: 1px solid var(--line-2);
+  background: var(--bg1);
+  border-radius: var(--r-m);
+  z-index: 70;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  /* opacity-only entrance: reka positions poppers via an inline transform —
+     a CSS transform animation would override it and make the popup jump */
+  animation: al-pop-in var(--dur-1) var(--ease-out);
+}
+@keyframes al-pop-in { from { opacity: 0; } to { opacity: 1; } }
+.al-pop-filter { position: relative; display: flex; align-items: center;
+  border-bottom: 1px solid var(--line); }
+.al-pop-filter-input { flex: 1; background: none; border: 0; color: var(--tx-hi);
+  font-size: var(--fs-body); font-family: inherit; padding: 9px 28px 9px 12px;
+  min-height: 36px; }
+.al-pop-filter-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.al-pop-filter-input::placeholder { color: var(--tx-dim); }
+.al-pop-filter-input::-webkit-search-cancel-button { display: none; }
+.al-pop-filter-clear { position: absolute; right: 4px; font-size: var(--fs-emphasis);
+  color: var(--tx-dim); cursor: pointer; padding: 4px 8px; min-width: 30px; min-height: 30px;
+  border: 0; border-radius: var(--r-pill); background: none; }
+.al-pop-filter-clear:hover { color: var(--tx-hi); background: var(--bg2); }
+.al-pop-viewport { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.al-pop-no-match { padding: 14px 12px; font-size: var(--fs-body); color: var(--tx-dim);
+  text-align: center; }
+.al-pop-item { padding: 8px 12px; font-size: var(--fs-body); color: var(--tx); cursor: pointer;
+  border-radius: var(--r-m); }
+.al-pop-item[data-highlighted] { background: var(--bg2); color: var(--cyan); }
 </style>

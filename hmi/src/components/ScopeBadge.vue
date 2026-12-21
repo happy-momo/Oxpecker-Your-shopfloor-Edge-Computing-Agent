@@ -155,23 +155,25 @@ const lowTrust = computed(() =>
 
 <style scoped>
 /* cyan family — deterministic provenance (spec §5.2: DATA-SCOPE 青色系) */
-.sb { border: 1px solid var(--cyan-dim); background: var(--cyan-dim);
-  border-radius: var(--r-m); overflow: hidden; }
+.sb { border: 1px solid rgba(70, 226, 219, 0.18); background:
+    linear-gradient(180deg, rgba(70, 226, 219, 0.06), rgba(70, 226, 219, 0.02)),
+    var(--bg1);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-md), var(--panel-hi); }
 .sb-head { display: flex; align-items: center; gap: 8px;
-  padding: 8px 14px; border-bottom: 1px solid var(--cyan-dim); }
+  padding: 10px 16px; border-bottom: 1px solid rgba(70, 226, 219, 0.12); }
 .sb-title { font-size: var(--fs-eyebrow); letter-spacing: 2px; text-transform: uppercase;
   font-weight: 600; color: var(--cyan); font-family: var(--font-mono); }
 .sb-machine { margin-left: auto; font-size: var(--fs-meta); letter-spacing: .08em;
   color: var(--tx-dim); }
 
 .sb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 8px 18px; padding: 10px 14px 12px; }
+  gap: 10px 18px; padding: 12px 16px 14px; }
 .sb-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .sb-wide { grid-column: 1 / -1; }
 .sb-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
 .sb-v { font-size: var(--fs-body); color: var(--tx-hi); font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; }
 
-.sb-note { margin: 0; padding: 8px 14px 10px; font-size: var(--fs-body); color: var(--warn);
-  border-top: 1px solid var(--cyan-dim); line-height: 1.55; }
+.sb-note { margin: 0; padding: 10px 16px 12px; font-size: var(--fs-body); color: var(--warn);
+  border-top: 1px solid rgba(70, 226, 219, 0.12); line-height: 1.55; }
 </style>

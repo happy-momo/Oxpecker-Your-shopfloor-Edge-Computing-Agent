@@ -48,7 +48,7 @@ export const levelMeta: Record<AlertLevel, { color: string; labelKey: string }> 
 }
 
 export const trustMeta: Record<TrustLevel, { color: string; labelKey: string }> = {
-  high:   { color: '#3BE0D8', labelKey: 'meta.trust.trusted' }, // trust 一律用青色（事实可信度）
+  high:   { color: '#46E2DB', labelKey: 'meta.trust.trusted' }, // trust 一律用青色（事实可信度）
   medium: { color: '#F5B84C', labelKey: 'meta.trust.partial' },
   low:    { color: '#FF6B5E', labelKey: 'meta.trust.none' },
 }

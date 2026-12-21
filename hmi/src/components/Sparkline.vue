@@ -65,7 +65,7 @@ const end = computed(() => {
       :points="pts"
       fill="none"
       :stroke="color || 'var(--cyan)'"
-      stroke-width="1.5"
+      stroke-width="2"
       stroke-linejoin="round"
       stroke-linecap="round"
       vector-effect="non-scaling-stroke"
@@ -74,14 +74,14 @@ const end = computed(() => {
       v-if="hasLine && end"
       :cx="end.x"
       :cy="end.y"
-      r="1.8"
+      r="2"
       :fill="color || 'var(--cyan)'"
     />
     <circle
       v-else-if="single !== null"
       :cx="W / 2"
       :cy="H / 2"
-      r="1.8"
+      r="2"
       :fill="color || 'var(--cyan)'"
     />
   </svg>

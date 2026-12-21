@@ -32,7 +32,7 @@ const emit = defineEmits<{
   (e: 'update:pinned', pinned: boolean): void
 }>()
 
-const EXIT_MS = 260
+const EXIT_MS = 240
 const rendered = ref(props.open)
 let exitTimer = 0
 const exitMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : EXIT_MS
@@ -125,25 +125,29 @@ function togglePin(): void {
 </template>
 
 <style scoped>
-.qd-ov { position: fixed; inset: 0; background: rgba(2, 5, 10, 0.6);
-  backdrop-filter: blur(2px); z-index: 60;
-  animation: qd-ov-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.qd-ov { position: fixed; inset: 0; background: rgba(2, 5, 10, 0.5);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); z-index: 60;
+  animation: qd-ov-in var(--dur-3) var(--ease-out); }
 
 @keyframes qd-ov-in { from { opacity: 0; } to { opacity: 1; } }
 
-.qd-panel { position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 100vw;
-  display: flex; flex-direction: column; background: var(--bg1);
-  border-left: 1px solid var(--line-2); outline: none; z-index: 61;
-  animation: qd-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.qd-panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 100vw;
+  display: flex; flex-direction: column;
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border-left: 1px solid rgba(30, 53, 82, 0.6); outline: none; z-index: 61;
+  box-shadow: -8px 0 40px rgba(2, 6, 12, 0.5);
+  animation: qd-in var(--dur-3) var(--ease-spring); }
 
-@keyframes qd-in { from { transform: translateX(24px); opacity: 0; }
+@keyframes qd-in { from { transform: translateX(48px); opacity: 0; }
   to { transform: none; opacity: 1; } }
 
 @keyframes qd-out { from { transform: none; opacity: 1; }
-  to { transform: translateX(24px); opacity: 0; } }
+  to { transform: translateX(48px); opacity: 0; } }
 
 .qd-head { display: flex; align-items: flex-start; justify-content: space-between;
-  gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); flex-shrink: 0; }
 .qd-titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .qd-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--tx-hi);
   font-family: var(--font-mono); letter-spacing: 0.5px; }
@@ -152,10 +156,13 @@ function togglePin(): void {
 .qd-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .qd-pin, .qd-x { width: 34px; height: 34px; display: inline-flex;
   align-items: center; justify-content: center; border: 1px solid var(--line);
-  border-radius: var(--r-s); background: transparent; color: var(--tx-dim);
-  cursor: pointer; padding: 0; }
-.qd-pin:hover, .qd-x:hover { background: var(--bg2); color: var(--tx-hi); }
-.qd-pin.is-on { color: var(--cyan, #35c9dd); border-color: var(--line-2); }
+  border-radius: var(--r-pill); background: transparent; color: var(--tx-dim);
+  cursor: pointer; padding: 0; transition: var(--motion); }
+.qd-pin:hover, .qd-x:hover { background: var(--bg2); color: var(--tx-hi);
+  transform: translateY(-1px); }
+.qd-pin:active, .qd-x:active { transform: scale(0.94); }
+.qd-pin.is-on { color: var(--cyan, #35c9dd); border-color: var(--line-2);
+  background: rgba(70, 226, 219, 0.08); }
 
 .qd-body { flex: 1; min-height: 0; overflow: hidden auto; padding: 14px; }
 </style>
@@ -163,9 +170,9 @@ function togglePin(): void {
 <style>
 /* data-state driven exit phase: the scoped block owns the open-state styles,
    this global block handles Reka's closed phase + reduced motion. */
-.qd-panel[data-state="closed"] { animation: qd-out 260ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards; }
+.qd-panel[data-state="closed"] { animation: qd-out var(--dur-2) var(--ease-out) forwards; }
 
-.qd-ov[data-state="closed"] { animation: qd-ov-out 260ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards; }
+.qd-ov[data-state="closed"] { animation: qd-ov-out var(--dur-2) var(--ease-out) forwards; }
 @keyframes qd-ov-out { from { opacity: 1; } to { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
