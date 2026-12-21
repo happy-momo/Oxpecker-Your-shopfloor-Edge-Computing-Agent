@@ -93,6 +93,12 @@ Key settings:
   `OXPECKER_WORKSPACE` environment variable.
 - `hmi_pin` — **required** when exposing the service on a LAN (off by default).
 - `data_freshness_s` / `max_empty_windows` — data-trust gate thresholds.
+- `providers.*.timeout_s` — budget for a **single agent iteration**, not the
+  whole run; the total ceiling is `total_timeout_s` (0 = auto = `timeout_s` × 3,
+  matching nanobot's continuation cap). Thinking models (qwen3 family) can
+  spend 2 truncated turns on reasoning before the answer — keep `timeout_s`
+  ≥ 300 and `max_tokens` ≥ 4096 for them, or learn/report will fail out of
+  the box. Non-thinking models can go lower.
 
 ## 2. Docker / Compose
 
@@ -127,7 +133,7 @@ Environment knobs (set in the shell or `deploy/.env` — never commit secrets):
 | `OXPECKER_SIM_PORT` | `4840` | Host port published for the press-line simulator (`sim` profile) |
 | `OXPECKER_CREDENTIAL_KEY` | empty | Fernet key encrypting connector credentials; required once the HMI stores credentials. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OXPECKER_OLLAMA_API_BASE` | empty | Rewrites every loopback provider `apiBase` in a workspace copy of the runtime config (explicit remote gateways are left alone). With the `llm` profile use `http://ollama:11434/v1`; for host-run Ollama use a host-gateway address |
-| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` | Must stay above `providers.timeout_s` so the Oxpecker client timeout is the only deadline that fires |
+| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `900` | Must stay above the gateway's total deadline (`providers.timeout_s` × 3 by default) so the Oxpecker client timeout is the only deadline that fires |
 
 `OXPECKER_WORKSPACE=/data` is already set inside the image — all state lands
 on the mounted volume regardless of what `config.json` says.

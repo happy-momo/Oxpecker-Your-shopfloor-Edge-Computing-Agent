@@ -200,6 +200,82 @@ def test_timeout_moves_to_next_provider(tmp_path: Path) -> None:
     assert res.degraded is True
 
 
+class _HookBot(_FakeBot):
+    """Fake Nanobot exercising the real hooks surface: calls the watchdog at
+    iteration boundaries exactly like CompositeHook does for reraise=True."""
+
+    def __init__(self, turn_delays: dict[str, list[float]], **kw):
+        super().__init__(**kw)
+        self.turn_delays = turn_delays  # preset -> per-iteration sleeps
+
+    async def run(self, prompt, *, session_key="", model_preset=None,
+                  model=None, attributes=None, hooks=None, **kw):
+        self.calls.append(model_preset or "")
+        for delay in self.turn_delays.get(model_preset or "", [0.0]):
+            for h in hooks or []:
+                await h.before_iteration(None)  # reraise=True: abort propagates
+            await asyncio.sleep(delay)
+        return _FakeBotResult(content="ok")
+
+
+def test_iteration_watchdog_aborts_stuck_turn(tmp_path: Path) -> None:
+    """A turn exceeding timeout_s aborts at the NEXT iteration boundary and
+    degrades — without burning the (much larger) total budget."""
+    bot = _HookBot({"online-p": [0.2, 0.0], "offline-p": [0.0]})
+    gw = _gateway(tmp_path, bot,
+                  online=ProviderSpec(role=ModelRole.ONLINE, model_preset="online-p",
+                                      timeout_s=0.05),
+                  offline=ProviderSpec(role=ModelRole.OFFLINE, model_preset="offline-p",
+                                       timeout_s=5))
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert res.used_provider == "offline-p" and res.degraded is True
+    health = gw.provider_health()["online:online-p"]
+    assert health["consecutive_failures"] == 1
+
+
+def test_multi_turn_within_iteration_budget_succeeds(tmp_path: Path) -> None:
+    """Three healthy continuation turns each under timeout_s must NOT be
+    killed by elapsed wall time — the old whole-run wait_for bug."""
+    bot = _HookBot({"online-p": [0.04, 0.04, 0.04]})
+    gw = _gateway(tmp_path, bot,
+                  online=ProviderSpec(role=ModelRole.ONLINE, model_preset="online-p",
+                                      timeout_s=0.5))
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert res.used_provider == "online-p" and res.degraded is False
+    assert res.content == "ok"
+
+
+def test_total_deadline_covers_stalls_without_boundaries(tmp_path: Path) -> None:
+    """A single hang with no further iteration boundary is caught by the
+    outer wait_for at total_timeout_s (explicit override honored)."""
+    bot = _HookBot({"online-p": [10.0], "offline-p": [0.0]})
+    gw = _gateway(tmp_path, bot,
+                  online=ProviderSpec(role=ModelRole.ONLINE, model_preset="online-p",
+                                      timeout_s=5, total_timeout_s=0.1),
+                  offline=ProviderSpec(role=ModelRole.OFFLINE, model_preset="offline-p",
+                                       timeout_s=5))
+    res = asyncio.run(gw.run("q", role=ModelRole.ONLINE))
+    assert res.used_provider == "offline-p" and res.degraded is True
+
+
+def test_iteration_budget_hook_unit() -> None:
+    """Watchdog math: under budget passes and re-marks; over budget raises
+    with the single-iteration message; ProviderUnavailable is a RuntimeError
+    so the gateway candidate loop degrades on it."""
+    from oxpecker.llm.gateway import _IterationBudgetHook
+
+    clock = _FakeClock()
+    hook = _IterationBudgetHook(10.0, "p", clock=clock)
+    clock.t = 9.0
+    asyncio.run(hook.before_iteration(None))  # under budget, mark reset to 9
+    clock.t = 15.0                             # 6 s into the new turn: fine
+    asyncio.run(hook.before_model_request())
+    clock.t = 20.0                             # 11 s into the turn: abort
+    with pytest.raises(ProviderUnavailable, match="single-iteration budget"):
+        asyncio.run(hook.before_iteration(None))
+    assert issubclass(ProviderUnavailable, RuntimeError)
+
+
 def test_parse_json_extracts_object(tmp_path: Path) -> None:
     bot = _FakeBot(content='```json\n{"risk": "low"}\n```')
     gw = _gateway(tmp_path, bot)

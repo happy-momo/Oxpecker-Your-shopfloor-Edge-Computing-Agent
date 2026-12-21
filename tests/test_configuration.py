@@ -523,6 +523,32 @@ def test_opcua_configuration_and_live_connection_test(
 
 
 # --------------------------------------------------------------------------- #
+# provider timeout budgets (per-iteration + total deadline)
+# --------------------------------------------------------------------------- #
+def test_provider_timeout_defaults_and_total_override(tmp_path: Path) -> None:
+    from oxpecker.config.loader import load_config
+
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({
+        "workspace": str(tmp_path / "ws"),
+        "assets": [],
+        "sources": [],
+        "providers": {
+            "routine": {"model_preset": "ollama-qwen"},
+            "offline": {"model_preset": "ollama-qwen",
+                        "timeout_s": 200, "total_timeout_s": 900},
+        },
+    }), encoding="utf-8")
+    c = load_config(p)
+    # omitted timeout falls back to the thinking-model-safe 300 s, total auto
+    assert c.providers["routine"].timeout_s == 300.0
+    assert c.providers["routine"].total_timeout_s == 0.0
+    # explicit values pass through verbatim
+    assert c.providers["offline"].timeout_s == 200.0
+    assert c.providers["offline"].total_timeout_s == 900.0
+
+
+# --------------------------------------------------------------------------- #
 # v0.7 retrospective evaluation loop config fields
 # --------------------------------------------------------------------------- #
 def test_eval_config_fields_load_and_default(tmp_path: Path) -> None:

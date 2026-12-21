@@ -39,13 +39,13 @@
     },
     "offline": {
       "model_preset": "ollama-qwen",
-      "timeout_s": 240,
-      "max_tokens": 2048
+      "timeout_s": 300,
+      "max_tokens": 4096
     },
     "routine": {
       "model_preset": "ollama-qwen",
-      "timeout_s": 120,
-      "max_tokens": 1024
+      "timeout_s": 300,
+      "max_tokens": 4096
     }
   },
   "assets": [

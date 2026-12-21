@@ -110,7 +110,8 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
             model_preset=spec.get("model_preset", ""),
             model=spec.get("model", ""),
             api_base=spec.get("api_base", ""),
-            timeout_s=spec.get("timeout_s", 120.0),
+            timeout_s=spec.get("timeout_s", 300.0),
+            total_timeout_s=float(spec.get("total_timeout_s", 0.0)),
             max_tokens=spec.get("max_tokens", 4096),
             context_tokens=int(spec.get("context_tokens", 0)),
         )

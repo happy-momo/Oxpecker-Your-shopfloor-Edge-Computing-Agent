@@ -22,6 +22,9 @@ Group=oxpecker
 # workspace lives on its own directory so retention-capped snapshots and the
 # audit ledgers survive upgrades
 Environment=OXPECKER_WORKSPACE=/var/lib/oxpecker
+# keep nanobot's stream-idle timeout above the gateway's total LLM deadline
+# (providers.timeout_s x 3 = 900 s with the sample defaults)
+Environment=NANOBOT_STREAM_IDLE_TIMEOUT_S=900
 WorkingDirectory=/opt/oxpecker
 ExecStart=/opt/oxpecker/.venv/bin/oxpecker web /etc/oxpecker/config.json --host 0.0.0.0 --port 8000
 Restart=on-failure

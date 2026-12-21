@@ -10,6 +10,7 @@ parsed defensively; we never mutate nanobot internals.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 import time
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from nanobot import Nanobot, RequestContext, RuntimeContextBlock
+from nanobot.agent.hook import AgentHook
 
 from ..config.model import AdviserConfig, ModelRole, ProviderSpec
 from .context import ContextBuilder
@@ -26,6 +28,43 @@ from .context import ContextBuilder
 
 class ProviderUnavailable(RuntimeError):
     """Raised when every configured provider fails (e.g. fully offline)."""
+
+
+class _IterationBudgetHook(AgentHook):
+    """Per-iteration watchdog: timeout_s budgets ONE agent turn, not the run.
+
+    nanobot continues a truncated turn up to 3 iterations; thinking models
+    routinely burn the first two on reasoning, so a whole-run wait_for kills
+    healthy multi-turn work while a genuinely stuck turn still eats the full
+    (large) ceiling before failing. This hook checks elapsed time at every
+    iteration/model-request boundary and aborts a stalled turn fast; the
+    outer wait_for stays as the TOTAL deadline for stalls no boundary sees
+    (hung tools, silent streams). reraise=True lets the abort propagate
+    through CompositeHook instead of being logged and swallowed.
+    """
+
+    def __init__(self, budget_s: float, label: str,
+                 clock: Callable[[], float] = time.monotonic):
+        super().__init__(reraise=True)
+        self._budget = max(0.01, float(budget_s))
+        self._label = label
+        self._clock = clock
+        self._mark = clock()
+
+    def _check(self) -> None:
+        elapsed = self._clock() - self._mark
+        if elapsed > self._budget:
+            raise ProviderUnavailable(
+                f"provider {self._label} timed out after {elapsed:.0f}s "
+                f"(single-iteration budget {self._budget:.0f}s)")
+
+    async def before_iteration(self, context) -> None:
+        self._check()
+        self._mark = self._clock()
+
+    async def before_model_request(self) -> None:
+        # recovery requests inside one iteration share the same budget mark
+        self._check()
 
 
 # ------------------------------------------------------------------ #
@@ -374,22 +413,40 @@ class LLMGateway:
             raise ProviderUnavailable("gateway not started")
         if parse_json:
             prompt = _json_prompt(prompt)
+        label = spec.model_preset or spec.model
+        run_kwargs: dict[str, Any] = dict(
+            session_key=session_key,
+            model_preset=spec.model_preset or None,
+            model=spec.model or None,
+            attributes=attributes,
+            ephemeral=ephemeral,
+        )
+        # Per-iteration watchdog rides the SDK's public hooks surface. Test
+        # doubles without a hooks parameter keep the legacy total-timeout-only
+        # behavior — production Nanobot always accepts hooks. Probed once per
+        # bot instance, not per request.
+        accepts_hooks = getattr(self, "_hooks_ok", None)
+        if accepts_hooks is None:
+            try:
+                accepts_hooks = "hooks" in inspect.signature(bot.run).parameters
+            except (TypeError, ValueError):
+                accepts_hooks = False
+            self._hooks_ok = accepts_hooks
+        if accepts_hooks:
+            run_kwargs["hooks"] = [_IterationBudgetHook(spec.timeout_s, label)]
+        # Total ceiling: explicit total_timeout_s, else one budget per possible
+        # continuation turn (nanobot caps truncated-output continuation at 3).
+        total = spec.total_timeout_s if spec.total_timeout_s > 0 else spec.timeout_s * 3
         try:
             result = await asyncio.wait_for(
-                bot.run(
-                    prompt,
-                    session_key=session_key,
-                    model_preset=spec.model_preset or None,
-                    model=spec.model or None,
-                    attributes=attributes,
-                    ephemeral=ephemeral,
-                ),
-                timeout=spec.timeout_s,
+                bot.run(prompt, **run_kwargs),
+                timeout=total,
             )
         except TimeoutError:
-            raise ProviderUnavailable(f"provider {spec.model_preset or spec.model} timed out")
+            raise ProviderUnavailable(
+                f"provider {label} timed out (total budget {total:.0f}s)")
         except Exception as exc:
-            raise ProviderUnavailable(f"provider {spec.model_preset or spec.model} error: {exc}")
+            raise ProviderUnavailable(f"provider {label} error: {exc}")
 
         if result.error:
             raise ProviderUnavailable(result.error)

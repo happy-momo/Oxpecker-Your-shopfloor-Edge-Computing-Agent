@@ -40,9 +40,11 @@ services:
       # workspace copy. Empty (default) keeps the config untouched.
       OXPECKER_OLLAMA_API_BASE: ${OXPECKER_OLLAMA_API_BASE:-}
       # nanobot's default stream-idle timeout (90 s) can be shorter than a
-      # deep report on a small local model; keep it above providers.timeout_s
-      # so the Oxpecker client timeout is the only deadline that fires.
-      NANOBOT_STREAM_IDLE_TIMEOUT_S: ${NANOBOT_STREAM_IDLE_TIMEOUT_S:-300}
+      # deep report on a small local model; keep it above the gateway's TOTAL
+      # deadline (providers.timeout_s is per-iteration; total = timeout_s × 3,
+      # 900 s with the sample defaults) so the Oxpecker client timeout is the
+      # only deadline that fires.
+      NANOBOT_STREAM_IDLE_TIMEOUT_S: ${NANOBOT_STREAM_IDLE_TIMEOUT_S:-900}
       # optional: point the online provider at an intranet gateway without
       # touching the config file
       # - HTTPS_PROXY=http://proxy.plant.local:3128

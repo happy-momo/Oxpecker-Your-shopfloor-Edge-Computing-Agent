@@ -218,7 +218,17 @@ class ProviderSpec:
     # timeout does NOT stop the provider generating: the compute is burned
     # anyway and the retry chain then trips freshness gates. 240 s covers the
     # observed tail; stagger report/learn crons to avoid contention.
-    timeout_s: float = 240.0
+    # 2026-12-21: semantics narrowed to a SINGLE agent-iteration budget — a
+    # watchdog hook aborts a stuck iteration at this deadline, while healthy
+    # multi-turn continuation (thinking models burn 2 truncated turns before
+    # the answer) gets the full total_timeout_s instead of being killed by
+    # elapsed wall time. 300 s covers one qwen3-class thinking turn on GPU.
+    timeout_s: float = 300.0
+    # Hard ceiling for the WHOLE run (all iterations + tools). 0 = auto:
+    # timeout_s × 3, mirroring nanobot's truncated-output continuation cap
+    # (3 turns). Guards stalls the iteration-boundary watchdog cannot see
+    # (hung tool execution, silent stream).
+    total_timeout_s: float = 0.0
     max_tokens: int = 4096
     # total context window (input + output tokens) the provider accepts.
     # Used to budget large prompts (e.g. the learn evidence pack) BEFORE the
