@@ -466,8 +466,11 @@ def _materialize_runtime_config(config: AdviserConfig) -> Any:
     127.0.0.1, but the checked-in runtime config must keep the bare-metal
     default. OXPECKER_OLLAMA_API_BASE overrides every provider's apiBase
     whose host is loopback (an explicitly configured remote gateway is left
-    alone). The merged copy lands in the workspace — never next to the
-    read-only mounted original. Without overrides the original path is used.
+    alone). The merged copy lands OUTSIDE the workspace — nanobot refuses a
+    config inside its own workspace ("session storage must be outside the
+    agent workspace"), so it goes next to the workspace directory; when that
+    parent is not writable (container root), fall back to a sibling sessions
+    dir under the process CWD. Without overrides the original path is used.
     """
     import os
 
@@ -497,11 +500,21 @@ def _materialize_runtime_config(config: AdviserConfig) -> Any:
             changed = True
     if not changed:
         return p
-    out = Path(config.workspace) / "nanobot.runtime.effective.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n",
-                   encoding="utf-8")
-    return out
+    ws = Path(config.workspace)
+    candidates = [
+        ws.parent / "nanobot.runtime.effective.json",
+        Path.cwd() / "sessions" / "nanobot.runtime.effective.json",
+    ]
+    payload = json.dumps(raw, ensure_ascii=False, indent=2) + "\n"
+    for out in candidates:
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(payload, encoding="utf-8")
+            return out
+        except OSError:
+            continue
+    # no writable location — nanobot will surface the original config's error
+    return p
 
 
 def _json_prompt(prompt: str) -> str:

@@ -229,8 +229,9 @@ def test_resolve_config_path_relative_to_source_file(tmp_path: Path) -> None:
 
 def test_materialize_runtime_config_ollama_override(tmp_path: Path,
                                                     monkeypatch) -> None:
-    """OXPECKER_OLLAMA_API_BASE rewrites loopback apiBase into a workspace copy
-    (compose reaches Ollama by service name); remote gateways stay untouched."""
+    """OXPECKER_OLLAMA_API_BASE rewrites loopback apiBase into a copy NEXT TO
+    the workspace (nanobot refuses a config inside its own workspace); remote
+    gateways stay untouched."""
     from oxpecker.llm.gateway import _materialize_runtime_config
 
     src = tmp_path / "runtime.json"
@@ -248,7 +249,8 @@ def test_materialize_runtime_config_ollama_override(tmp_path: Path,
 
     monkeypatch.setenv("OXPECKER_OLLAMA_API_BASE", "http://ollama:11434/v1")
     out = Path(_materialize_runtime_config(cfg))
-    assert out == ws / "nanobot.runtime.effective.json"
+    assert out == ws.parent / "nanobot.runtime.effective.json"
+    assert not str(out).startswith(str(ws))  # never inside the workspace
     merged = json.loads(out.read_text(encoding="utf-8"))
     assert merged["providers"]["ollama"]["apiBase"] == "http://ollama:11434/v1"
     assert merged["providers"]["remote"]["apiBase"] == "https://gw.plant.local/v1"
