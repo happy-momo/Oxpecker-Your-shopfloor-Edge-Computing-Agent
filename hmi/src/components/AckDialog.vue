@@ -254,8 +254,7 @@ async function confirm(): Promise<void> {
 .ad-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
-.ad-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.ad-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ad-btn:active:not(:disabled) { transform: scale(0.96); }
 .ad-btn:disabled { opacity: .5; cursor: default; transform: none; }
 .ad-btn-primary { color: var(--cyan); }

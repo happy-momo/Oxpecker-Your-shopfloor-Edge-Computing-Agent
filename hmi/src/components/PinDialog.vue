@@ -113,8 +113,7 @@ function submit(): void {
 .pin-btn { min-height: 36px; padding: 6px 16px; border: 1px solid var(--line);
   border-radius: var(--r-pill); background: transparent; color: var(--tx); cursor: pointer;
   transition: var(--motion); }
-.pin-btn:hover:not(:disabled) { background: var(--bg2); border-color: var(--line-2);
-  transform: translateY(var(--hover-lift)); }
+.pin-btn:hover:not(:disabled) { background: var(--bg2); border-color: var(--line-2); }
 .pin-btn:active:not(:disabled) { transform: scale(0.96); }
 .pin-btn:disabled { opacity: .55; cursor: wait; }
 .pin-btn-primary { border-color: rgba(70, 226, 219, .35); background: var(--cyan-dim);

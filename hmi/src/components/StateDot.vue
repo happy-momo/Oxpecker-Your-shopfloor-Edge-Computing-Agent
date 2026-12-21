@@ -28,9 +28,12 @@ const halo = computed(() => !!props.glow && !!stateMeta[props.state]?.glow)
   position: relative; z-index: 1; }
 /* crit halo breathes (动效③, 2s loop) — killed globally by tokens.css
    prefers-reduced-motion. A blurred ::before ring tinted with the state color
-   replaces the dot's own color while pulsing opacity (no hardcoded rgba). */
+   replaces the dot's own color while pulsing opacity (no hardcoded rgba).
+   will-change promotes the blurred ring to its own layer so the blur raster
+   is cached once and each frame only composites opacity (no repaint). */
 .sd-halo::before { content: ''; position: absolute; inset: 0; border-radius: 50%;
   background: var(--crit); opacity: .32; filter: blur(2.5px);
+  will-change: opacity;
   animation: sd-pulse 2s ease-in-out infinite; }
 @keyframes sd-pulse { 50% { opacity: .6; } }
 </style>

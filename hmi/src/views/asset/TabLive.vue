@@ -785,8 +785,7 @@ watch(() => props.assetId, (v, o) => {
 .tl-mode-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; letter-spacing: .04em; transition: var(--motion); }
-.tl-mode-btn:hover { color: var(--tx-hi); border-color: var(--cyan-dim);
-  transform: translateY(var(--hover-lift)); }
+.tl-mode-btn:hover { color: var(--tx-hi); border-color: var(--cyan-dim); }
 .tl-mode-btn.is-on { border-color: var(--cyan-dim); color: var(--cyan);
   background: var(--cyan-dim); }
 .tl-mode-btn:disabled { opacity: .45; cursor: default; transform: none; }
@@ -803,7 +802,7 @@ watch(() => props.assetId, (v, o) => {
 /* last row hands its divider to the pager's border-top (or the container's
  * own bottom border when there is no pager) — otherwise both paint = 2px */
 .tl-row:last-of-type { border-bottom: none; }
-.tl-row:hover { background: var(--bg2); transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm); }
+.tl-row:hover { background: var(--bg2); box-shadow: var(--shadow-sm); }
 .tl-row:active { transform: scale(0.99); }
 .tl-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .tl-row-warn { background: color-mix(in srgb, var(--warn) 6%, transparent); }
@@ -877,7 +876,7 @@ watch(() => props.assetId, (v, o) => {
   color: var(--violet); font-size: 11px; padding: 4px 12px; border-radius: var(--r-pill);
   cursor: pointer; min-height: 34px; letter-spacing: .04em; transition: var(--motion); }
 .ai-act:hover { background: var(--violet-bg);
-  border-color: var(--violet); color: var(--tx-hi); transform: translateY(var(--hover-lift)); }
+  border-color: var(--violet); color: var(--tx-hi); }
 .ai-act:active { transform: scale(0.96); }
 .ai-act-ico { font-size: 12px; line-height: 1; }
 
@@ -890,7 +889,7 @@ watch(() => props.assetId, (v, o) => {
 .al { position: relative; padding: 10px 14px 10px 15px; border-radius: var(--r-m);
   background: var(--bg2); box-shadow: var(--shadow-xs); transition: var(--motion); }
 .al:last-of-type { border-bottom: 0; }
-.al:hover { transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm); }
+.al:hover { box-shadow: var(--shadow-sm); }
 .al::before { content: ''; position: absolute; left: 6px; top: 10px; bottom: 10px;
   width: 2px; border-radius: 1px; background: var(--al-c, var(--unknown)); }
 .al-head { display: flex; align-items: center; gap: 10px; }
@@ -900,8 +899,7 @@ watch(() => props.assetId, (v, o) => {
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; white-space: nowrap; transition: var(--motion); }
-.al-ack:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.al-ack:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-ack:active { transform: scale(0.96); }
 .al-ack:disabled { opacity: .55; cursor: default; transform: none; }
 .al-body { margin-top: 5px; font-size: 12px; color: var(--tx); line-height: 1.5; }
@@ -921,8 +919,7 @@ watch(() => props.assetId, (v, o) => {
 .al-fold-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; white-space: nowrap; transition: var(--motion); }
-.al-fold-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.al-fold-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-fold-btn:active { transform: scale(0.96); }
 .al-fold-btn:disabled { opacity: .55; cursor: default; transform: none; }
 

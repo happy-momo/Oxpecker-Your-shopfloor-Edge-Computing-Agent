@@ -560,8 +560,7 @@ async function submitFeedback(): Promise<void> {
   font-size: 12px; padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion);
 }
-.ts-fb-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.ts-fb-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-fb-btn:active:not(:disabled) { transform: scale(0.96); }
 .ts-fb-btn:disabled { opacity: .55; cursor: default; transform: none; }
 
@@ -592,8 +591,7 @@ async function submitFeedback(): Promise<void> {
 .ts-pager-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; letter-spacing: .04em; transition: var(--motion); }
-.ts-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.ts-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-pager-btn:disabled { opacity: .45; cursor: default; transform: none; }
 
 .ts-metric { padding: 12px 14px; border-radius: var(--r-m); transition: var(--motion); }
@@ -606,8 +604,7 @@ async function submitFeedback(): Promise<void> {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; flex-shrink: 0; transition: var(--motion); }
-.ts-edit-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.ts-edit-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-edit-btn:active { transform: scale(0.96); }
 
 /* editor: inline under the band; errors immediate */
@@ -632,8 +629,7 @@ async function submitFeedback(): Promise<void> {
   font-size: var(--fs-body); padding: 6px 16px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion);
 }
-.ts-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.ts-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .ts-btn:active:not(:disabled) { transform: scale(0.96); }
 .ts-btn:disabled { opacity: .5; cursor: default; transform: none; }
 .ts-btn-primary { color: var(--cyan); }

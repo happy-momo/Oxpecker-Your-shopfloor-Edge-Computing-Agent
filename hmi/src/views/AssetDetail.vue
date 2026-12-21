@@ -486,8 +486,7 @@ watch(assetId, () => {
   background: var(--bg2); color: var(--tx); border-radius: var(--r-pill);
   cursor: pointer; padding: 0; transition: var(--motion);
 }
-.asw-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.asw-btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .asw-btn:active:not(:disabled) { transform: scale(0.96); }
 .asw-btn:disabled { opacity: .4; cursor: default; }
 .asw-sel {
@@ -496,7 +495,7 @@ watch(assetId, () => {
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 0; max-width: 180px; transition: var(--motion);
 }
-.asw-sel:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
+.asw-sel:hover { border-color: var(--cyan-dim); }
 .asw-sel:active { transform: scale(0.98); }
 .asw-sel:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
 .asw-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
@@ -545,8 +544,7 @@ watch(assetId, () => {
   font-size: 12px; padding: 7px 16px; border-radius: var(--r-pill); cursor: pointer;
   letter-spacing: .04em; min-height: 32px; white-space: nowrap; transition: var(--motion);
 }
-.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .btn:active:not(:disabled) { transform: scale(0.96); }
 .btn:disabled { opacity: .6; cursor: default; transform: none; }
 .btn-ai { color: var(--violet); }

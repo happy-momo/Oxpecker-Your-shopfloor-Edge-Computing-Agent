@@ -455,7 +455,7 @@ function closeDialog(): void {
   border: 1px solid var(--line); background: var(--bg1);
   border-radius: var(--r-pill); padding: 6px 12px; cursor: pointer; min-height: 32px;
   transition: var(--motion); }
-.al-chip:hover { border-color: var(--line-2); transform: translateY(var(--hover-lift));
+.al-chip:hover { border-color: var(--line-2);
   box-shadow: var(--shadow-sm); }
 .al-chip:active { transform: scale(0.96); }
 .al-chip-on { border-color: var(--cyan-dim); background: var(--bg2);
@@ -468,7 +468,7 @@ function closeDialog(): void {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 0; transition: var(--motion); }
-.al-sel:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
+.al-sel:hover { border-color: var(--cyan-dim); }
 .al-sel:active { transform: scale(0.98); }
 .al-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* the popper popup AND its slot children live in the global block at the
@@ -481,8 +481,7 @@ function closeDialog(): void {
   color: var(--tx); font-size: var(--fs-body); padding: 6px 14px;
   border-radius: var(--r-pill); cursor: pointer; min-height: 34px; white-space: nowrap;
   transition: var(--motion); }
-.al-bulk-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.al-bulk-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-bulk-btn:active:not(:disabled) { transform: scale(0.96); }
 .al-bulk-btn:disabled { opacity: .45; cursor: default; transform: none; }
 .al-bulk-fleet:not(:disabled) { color: var(--warn);
@@ -496,7 +495,7 @@ function closeDialog(): void {
   font-weight: 600; letter-spacing: .08em; white-space: nowrap; }
 .al-mono-col { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .al-row { cursor: pointer; border-radius: var(--r-m); transition: var(--motion); }
-.al-row:hover { background: var(--bg2); transform: translateY(var(--hover-lift));
+.al-row:hover { background: var(--bg2);
   box-shadow: var(--shadow-sm); }
 .al-row:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .al-row td { padding: 9px 12px; color: var(--tx); vertical-align: top; }
@@ -519,8 +518,7 @@ function closeDialog(): void {
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
-.al-ack:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.al-ack:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-ack:active { transform: scale(0.96); }
 .al-acked-done { font-size: var(--fs-meta); color: var(--tx-dim); }
 
@@ -532,8 +530,7 @@ function closeDialog(): void {
 .al-pager-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 64px; transition: var(--motion); }
-.al-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.al-pager-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .al-pager-btn:disabled { opacity: .45; cursor: default; transform: none; }
 
 /* breakpoint: tablet→stack (project-wide 899.98px; phone grid = 699.98px,

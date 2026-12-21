@@ -500,8 +500,7 @@ defineExpose({ resetScan })
   font-size: 12px; padding: 6px 12px; border-radius: var(--r-pill);
   cursor: pointer; letter-spacing: .04em; min-height: 34px; white-space: nowrap;
   transition: var(--motion); }
-.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.btn:hover:not(:disabled) { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
 .btn:active:not(:disabled) { transform: scale(0.96); }
 .btn:disabled { opacity: .6; cursor: default; transform: none; }
 .btn-sm { min-height: 34px; padding: 4px 10px; font-size: var(--fs-body); }

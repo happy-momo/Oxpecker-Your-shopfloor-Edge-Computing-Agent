@@ -219,7 +219,13 @@ function render() {
 
 onMounted(() => {
   render()
-  ro = new ResizeObserver(() => chart?.resize())
+  // rAF-coalesce resize bursts (window drag / panel collapse fire the observer
+  // per frame; one chart.resize per frame is enough and keeps layout calm)
+  let raf = 0
+  ro = new ResizeObserver(() => {
+    if (raf) return
+    raf = requestAnimationFrame(() => { raf = 0; chart?.resize() })
+  })
   if (el.value) ro.observe(el.value)
 })
 

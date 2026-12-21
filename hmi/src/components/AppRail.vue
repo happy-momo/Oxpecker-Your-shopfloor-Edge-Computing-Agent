@@ -141,8 +141,7 @@ function onEntry(name: string, isQa: boolean) {
   display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid transparent; border-radius: var(--r-pill); background: transparent;
   color: var(--tx-dim); cursor: pointer; padding: 0; transition: var(--motion); }
-.rail-btn:hover { background: var(--bg2); color: var(--tx);
-  transform: translateY(var(--hover-lift)); }
+.rail-btn:hover { background: var(--bg2); color: var(--tx); }
 .rail-btn:active { transform: scale(0.96); }
 .rail-btn.active, .rail-btn[aria-current="page"] { background: var(--cyan-dim);
   color: var(--cyan); box-shadow: inset 0 0 0 1px rgba(70, 226, 219, 0.18), var(--shadow-glow-cyan); }

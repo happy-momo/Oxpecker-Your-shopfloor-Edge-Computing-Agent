@@ -309,8 +309,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .tk-reload { display: inline-flex; align-items: center; justify-content: center;
   width: 32px; height: 32px; border: 1px solid var(--line-2); background: var(--bg2);
   color: var(--tx); border-radius: var(--r-pill); cursor: pointer; transition: var(--motion); }
-.tk-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.tk-reload:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .tk-reload:disabled { opacity: .55; cursor: default; }
 .tk-spin { animation: tk-rot 1s linear infinite; }
 @keyframes tk-rot { to { transform: rotate(360deg); } }
@@ -344,8 +343,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .tk-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
-.tk-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.tk-btn:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .tk-btn:active { transform: scale(0.96); }
 
 /* ── ledger rows ── */

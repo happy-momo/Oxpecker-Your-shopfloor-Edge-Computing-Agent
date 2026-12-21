@@ -209,9 +209,8 @@ function onKey(e: KeyboardEvent, id: string) {
     background-color .15s var(--ease-out), flex-grow .5s var(--ease-out);
 }
 
-/* hover 抬亮至 --bg3（spec §3.1）— tint eases with the lift now */
+/* hover 抬亮至 --bg3（spec §3.1）— tint only, no lift/filter (paint cost) */
 .seg:hover, .seg:focus-visible { background: var(--bg3); }
-.seg:hover { filter: brightness(1.12); transform: translateY(var(--hover-lift)); }
 .seg:active { transform: scale(0.97); }
 
 /* crit 段光晕 + 呼吸（动效③）；glow 属于 crit 级状态（critical/offline，见 isCritGrade） */

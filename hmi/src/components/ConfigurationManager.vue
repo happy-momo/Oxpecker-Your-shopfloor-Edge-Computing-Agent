@@ -1226,7 +1226,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, auto) auto;
   align-items: center; gap: 14px; padding: 11px 14px; border-radius: var(--r-m);
   background: var(--bg2); box-shadow: var(--shadow-xs); transition: var(--motion); }
-.cm-row:hover { transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm);
+.cm-row:hover { box-shadow: var(--shadow-sm);
   border-color: var(--line-soft); }
 .cm-row:last-child { border-bottom: 0; }
 .cm-identity, .cm-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
@@ -1242,8 +1242,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   border-radius: var(--r-pill); background: var(--bg2); color: var(--tx); cursor: pointer; font-size: var(--fs-body);
   transition: var(--motion);
 }
-.cm-actions button:hover, .cm-dialog-head > button:hover { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.cm-actions button:hover, .cm-dialog-head > button:hover { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .cm-actions .is-danger, .cm-metric-head .is-danger { color: var(--crit); }
 .cm-empty { padding: 20px 14px; color: var(--tx-dim); font-size: var(--fs-body); }
 .cm-primary, .cm-secondary, .cm-danger {
@@ -1252,7 +1251,9 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   cursor: pointer; font-size: var(--fs-body); white-space: nowrap; transition: var(--motion);
 }
 .cm-primary:hover:not(:disabled), .cm-secondary:hover:not(:disabled), .cm-danger:hover:not(:disabled) {
-  transform: translateY(var(--hover-lift)); }
+  border-color: var(--cyan-dim); color: var(--tx-hi); }
+.cm-primary:hover:not(:disabled) { color: var(--cyan); }
+.cm-danger:hover:not(:disabled) { color: var(--crit); }
 .cm-primary { border-color: var(--cyan-dim); color: var(--cyan); }
 .cm-danger { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); color: var(--crit); }
 .cm-primary:disabled, .cm-secondary:disabled, .cm-danger:disabled { opacity: .48; cursor: not-allowed;

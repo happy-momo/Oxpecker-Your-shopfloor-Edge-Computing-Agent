@@ -440,7 +440,7 @@ onMounted(() => {
   box-shadow: var(--shadow-xs); transition: var(--motion); }
 /* last vrow when NO fault rows follow (the .hline/.frow then own the divider) */
 .vrow:last-of-type:not(:last-child) { border-bottom: 0; }
-.vrow:hover { transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm);
+.vrow:hover { box-shadow: var(--shadow-sm);
   border-color: var(--line-soft); }
 .vrow:active { transform: scale(0.99); }
 .vrow-main {
@@ -474,8 +474,7 @@ onMounted(() => {
   letter-spacing: .04em; white-space: nowrap;
   min-height: 34px; transition: var(--motion);
 }
-.act:hover { background: var(--bg3); border-color: var(--cyan); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.act:hover { background: var(--bg3); border-color: var(--cyan); color: var(--tx-hi); }
 .act:active { transform: scale(0.96); }
 .act:disabled { opacity: .55; cursor: default; transform: none; }
 .act-ai { color: var(--violet); }
@@ -500,7 +499,7 @@ onMounted(() => {
   border-radius: var(--r-m);
   transition: var(--motion);
 }
-.frow:hover { background: var(--bg2); transform: translateY(var(--hover-lift));
+.frow:hover { background: var(--bg2);
   box-shadow: var(--shadow-sm); }
 .frow:active { transform: scale(0.99); }
 .frow-ident { display: flex; align-items: baseline; gap: 10px; min-width: 0;
@@ -527,7 +526,7 @@ onMounted(() => {
   transition: var(--motion);
 }
 .lrow:last-child { border-bottom: 0; }
-.lrow:hover, .lrow:focus-visible { background: var(--bg2); transform: translateY(var(--hover-lift));
+.lrow:hover, .lrow:focus-visible { background: var(--bg2);
   box-shadow: var(--shadow-sm); }
 .lrow:active { transform: scale(0.99); }
 .lrow-id { font-size: var(--fs-meta); color: var(--tx-dim); letter-spacing: .06em;

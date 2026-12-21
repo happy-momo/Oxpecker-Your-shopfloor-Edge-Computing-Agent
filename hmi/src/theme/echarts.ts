@@ -2,7 +2,10 @@
 // same palette. Registered explicitly at app start (imported by main.ts) — the
 // only registration point; every chart uses the "ea-obs" theme name.
 // All hex values are copied verbatim from src/theme/tokens.css (spec §1).
-import * as echarts from 'echarts'
+// echarts/core only: registerTheme lives on the core entry, so pulling the
+// full 'echarts' bundle here would ship every chart type into the entry chunk
+// (~900KB) — charts themselves already register modules via echarts/core.
+import * as echarts from 'echarts/core'
 
 // tokens.css values (kept in sync by hand; tokens.css is the source of truth)
 const COLORS = {
@@ -79,5 +82,3 @@ echarts.registerTheme('ea-obs', {
   },
   line: { lineStyle: { width: 2 } },
 })
-
-export default echarts

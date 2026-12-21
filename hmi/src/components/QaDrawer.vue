@@ -158,8 +158,7 @@ function togglePin(): void {
   align-items: center; justify-content: center; border: 1px solid var(--line);
   border-radius: var(--r-pill); background: transparent; color: var(--tx-dim);
   cursor: pointer; padding: 0; transition: var(--motion); }
-.qd-pin:hover, .qd-x:hover { background: var(--bg2); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.qd-pin:hover, .qd-x:hover { background: var(--bg2); color: var(--tx-hi); }
 .qd-pin:active, .qd-x:active { transform: scale(0.94); }
 .qd-pin.is-on { color: var(--cyan, #35c9dd); border-color: var(--line-2);
   background: rgba(70, 226, 219, 0.08); }

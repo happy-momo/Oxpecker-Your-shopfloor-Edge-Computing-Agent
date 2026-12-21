@@ -472,7 +472,7 @@ const gapDays = computed<string[]>(() => {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 0; transition: var(--motion); }
-.au-sel:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
+.au-sel:hover { border-color: var(--cyan-dim); }
 .au-sel:active { transform: scale(0.98); }
 .au-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* the popper popup AND its slot children live in the global block at the
@@ -484,7 +484,7 @@ const gapDays = computed<string[]>(() => {
   border: 1px solid var(--line); background: var(--bg1);
   border-radius: var(--r-pill); padding: 5px 11px; cursor: pointer; min-height: 32px;
   transition: var(--motion); }
-.au-chip:hover { border-color: var(--line-2); transform: translateY(var(--hover-lift));
+.au-chip:hover { border-color: var(--line-2);
   box-shadow: var(--shadow-sm); }
 .au-chip:active { transform: scale(0.96); }
 .au-chip-on { border-color: var(--cyan-dim); background: var(--bg2);
@@ -499,8 +499,7 @@ const gapDays = computed<string[]>(() => {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; white-space: nowrap; transition: var(--motion); }
-.au-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.au-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .au-btn:active:not(:disabled) { transform: scale(0.96); }
 .au-btn:disabled { opacity: .45; cursor: default; transform: none; }
 .au-spin { animation: au-rot 1s linear infinite; }
@@ -517,7 +516,7 @@ const gapDays = computed<string[]>(() => {
 .au-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .au-num { text-align: right; }
 .au-row { border-radius: var(--r-m); transition: var(--motion); }
-.au-row:hover { background: var(--bg2); transform: translateY(var(--hover-lift));
+.au-row:hover { background: var(--bg2);
   box-shadow: var(--shadow-sm); }
 .au-row td { padding: 7px 10px; color: var(--tx); vertical-align: top; }
 .au-row td:first-child { border-radius: var(--r-m) 0 0 var(--r-m); }

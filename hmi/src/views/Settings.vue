@@ -224,7 +224,7 @@ const PARAM_ROWS = computed(() => [
   background: var(--bg2); border: 1px solid transparent; border-radius: var(--r-m);
   min-width: 0; box-shadow: var(--shadow-xs); transition: var(--motion); }
 .st-cell:nth-last-child(-n+1) { border-bottom: 0; }
-.st-cell:hover { transform: translateY(var(--hover-lift)); border-color: var(--line-soft);
+.st-cell:hover { border-color: var(--line-soft);
   box-shadow: var(--shadow-sm); }
 .st-k { font-size: var(--fs-meta); letter-spacing: .06em; color: var(--tx-dim); }
 .st-v { font-size: var(--fs-emphasis); color: var(--tx-hi); overflow-wrap: anywhere; }

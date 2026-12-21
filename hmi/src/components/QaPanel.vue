@@ -306,7 +306,7 @@ function kindOf(m: QaMsg): string {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; min-width: 160px; transition: var(--motion); }
-.qp-select:hover { border-color: var(--cyan-dim); transform: translateY(var(--hover-lift)); }
+.qp-select:hover { border-color: var(--cyan-dim); }
 .qp-select:active { transform: scale(0.98); }
 .qp-select:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 /* the popper popup AND its slot children live in the global block at the
@@ -357,8 +357,7 @@ function kindOf(m: QaMsg): string {
   background: var(--bg1); color: var(--tx); font-size: var(--fs-body);
   padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer; min-height: 34px;
   transition: var(--motion); }
-.qp-retry:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); }
+.qp-retry:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .qp-retry:active:not(:disabled) { transform: scale(0.96); }
 .qp-retry:disabled { opacity: .5; cursor: default; transform: none; }
 
@@ -392,7 +391,7 @@ function kindOf(m: QaMsg): string {
   width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--cyan-dim);
   background: var(--bg1); color: var(--cyan); border-radius: var(--r-pill);
   cursor: pointer; transition: var(--motion); }
-.qp-send:hover:not(:disabled) { background: var(--bg3); transform: translateY(var(--hover-lift));
+.qp-send:hover:not(:disabled) { background: var(--bg3);
   box-shadow: var(--shadow-sm); }
 .qp-send:active:not(:disabled) { transform: scale(0.94); }
 .qp-send:disabled { opacity: .45; cursor: default; transform: none; }

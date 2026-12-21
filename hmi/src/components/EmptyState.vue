@@ -27,7 +27,6 @@ defineProps<{ label: string; hint?: string }>()
 .es :slotted(button) { margin-top: 6px; border: 1px solid var(--line-2); background: var(--bg2);
   color: var(--tx); font-size: 12px; padding: 7px 20px; border-radius: var(--r-pill);
   cursor: pointer; min-height: 32px; transition: var(--motion); }
-.es :slotted(button:hover) { border-color: var(--cyan-dim); color: var(--tx-hi);
-  transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-sm); }
+.es :slotted(button:hover) { border-color: var(--cyan-dim); color: var(--tx-hi); box-shadow: var(--shadow-sm); }
 .es :slotted(button:active) { transform: scale(0.96); }
 </style>

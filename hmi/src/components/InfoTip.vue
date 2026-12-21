@@ -72,8 +72,7 @@ const lines = computed(() => TERM_INFO[props.term].lineKeys.map((k) => t(k)))
 /* the 16px circle keeps dense rows tight, but the HIT area extends to 24px
    (WCAG 2.5.8 minimum) via a transparent overlay — visual rhythm unchanged */
 .it::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
-.it:hover { color: var(--cyan); border-color: var(--cyan-dim);
-  transform: translateY(var(--hover-lift)); box-shadow: var(--shadow-xs); }
+.it:hover { color: var(--cyan); border-color: var(--cyan-dim); box-shadow: var(--shadow-xs); }
 .it:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .it-bare { border-color: transparent; }
 </style>
