@@ -28,6 +28,9 @@ export type QaKind = 'answer' | 'gate_refused' | 'provider_failed'
 export interface QaMsgRef {
   /** epoch ms of the snapshot the answer was built from (ISO window_end → ms). */
   ts: number
+  /** epoch ms when the ask returned — the snapshot's real age is
+   * fetchedAt − ts (the answer describes THAT window, not "now"). */
+  fetchedAt: number
   /** snapshot trust vocabulary full|partial|low|none (UI maps to high/medium/low). */
   trust: string
   /** model provider that produced the answer. */
@@ -114,6 +117,7 @@ export const useQaStore = defineStore('qa', () => {
         ref: snap
           ? {
               ts: Date.parse(snap.window_end) || Date.now(),
+              fetchedAt: Date.now(),
               trust: snap.trust || 'none',
               provider: r.used_provider || '',
             }

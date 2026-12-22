@@ -286,7 +286,10 @@ function Find-Python {
         $parts = $cand.Split(' ')
         $exe = $parts[0]
         if (-not (Have $exe)) { continue }
-        $args = @($parts | Select-Object -Skip 1) + @('-c', 'import sys; print("%d.%d" % sys.version_info[:2])')
+        # no embedded double quotes in the probe: PS 5.1 strips them when
+        # passing args to native exes, which turned the code into invalid
+        # python and failed the probe on machines that DO have 3.11/3.12
+        $args = @($parts | Select-Object -Skip 1) + @('-c', 'import sys; print(chr(46).join(str(x) for x in sys.version_info[:2]))')
         $ver = & $exe @args 2>$null
         if ($LASTEXITCODE -eq 0 -and $ver -match '^3\.(11|12)$') { return $cand }
     }

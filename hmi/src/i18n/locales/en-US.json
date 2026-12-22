@@ -125,6 +125,7 @@
     "newThread": "New thread",
     "modelAnswer": "Model answer",
     "basedOnSnapshot": "Based on snapshot",
+    "snapshotStale": "{min} min stale",
     "trust": "Trust",
     "gateRefusedHead": "Refused by the freshness gate",
     "retryWithOlder": "Acknowledge and use older data",

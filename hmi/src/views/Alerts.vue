@@ -277,7 +277,13 @@ function closeDialog(): void {
             <SelectValue :placeholder="fAsset ? assetName(fAsset) : $t('alerts.allAssets')" />
           </SelectTrigger>
           <SelectContent class="al-pop" position="popper" :side-offset="4">
-            <div class="al-pop-filter" @keydown.stop>
+            <!-- stopPropagation shields the filter input from reka's typeahead
+                 nav — but Escape must REACH reka to close the popup, so only
+                 swallow non-Escape keys -->
+            <div
+              class="al-pop-filter"
+              @keydown="(e: KeyboardEvent) => { if (e.key !== 'Escape') e.stopPropagation() }"
+            >
               <input
                 v-model="assetFilter"
                 class="al-pop-filter-input"

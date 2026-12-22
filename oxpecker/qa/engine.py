@@ -46,6 +46,15 @@ Interpretation discipline (violations make the answer misleading):
 - LEVEL vs BAND: a value is "超出正常范围" ONLY when it actually crosses the
   asset profile's warn/critical bands. A high in-window maximum inside the
   normal band is load variation, not an exceedance.
+- DATA VINTAGE: the snapshot block carries window_start/window_end — the
+  answer describes THAT window, not "now". Open numeric conclusions with the
+  window reference ("截至 HH:MM 的分析窗口" / "as of the HH:MM window") and
+  never present a window statistic as a live reading. If the window is more
+  than a few collection intervals old, say so and suggest a fresh run.
+- LEVEL CITATION: when quoting a machine level (info/warn/critical), compare
+  the value against each band edge of the spec explicitly (norm/warn/crit).
+  Never echo the spec's norm_max as if it described the current state —
+  writing "INFO (<55)" next to a 56.2 °C reading is a self-contradiction.
 - Cross-machine differences within one window may be design constants
   (station offsets); without a per-machine baseline, report the difference
   as an observation, not a fault.
@@ -53,8 +62,8 @@ Interpretation discipline (violations make the answer misleading):
 
 _QA_PROMPT = """Question: {question}
 
-Use the asset profile, current analytics snapshot, and historical knowledge above
-to answer.
+Snapshot window: {window_start} .. {window_end} (UTC). Answer from the blocks
+below; open with the data vintage.
 """
 
 
@@ -142,6 +151,11 @@ class QAEngine:
             blocks.append(ab)
         if snapshot:
             blocks.append(builder.build_snapshot_block(snapshot))
+        # cross-window mini-series right after the current window: wear-style
+        # failures are CLIMBS, and the single-window weak fit understates them
+        tb = builder.build_trend_block(asset.asset_id)
+        if tb:
+            blocks.append(tb)
         kb = builder.build_knowledge_block(asset.asset_id, query=question)
         if kb:
             blocks.append(kb)
@@ -154,7 +168,14 @@ class QAEngine:
         if cb:
             blocks.append(cb)
 
-        prompt = _QA_SYSTEM + "\n\n" + _QA_PROMPT.format(question=question)
+        # the window stamps ride the QUESTION text (not just the snapshot JSON)
+        # so the model can't open with "current values" while burying the
+        # vintage it was told to disclose (the R1 fix's teeth)
+        prompt = _QA_SYSTEM + "\n\n" + _QA_PROMPT.format(
+            question=question,
+            window_start=(snapshot or {}).get("window_start") or "unknown",
+            window_end=(snapshot or {}).get("window_end") or "unknown",
+        )
         # A1: the QA path shares the report/learn context pre-flight. Without
         # it, a growing MEMORY.md silently pushed the assembled blocks past
         # the provider's window (the exact failure B8 fixed for reports).
