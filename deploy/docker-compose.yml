@@ -122,6 +122,8 @@ services:
   # Ollama serves the models the checked-in nanobot.runtime.json expects;
   # ollama-init pulls them on first boot (idempotent — `ollama pull` skips
   # what the volume already has). Model weights persist in ./ollama.
+  # GPU passthrough is opt-in: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile llm up -d`
+  # (needs NVIDIA Container Toolkit). Without it inference runs on CPU — much slower.
   ollama:
     image: ollama/ollama:latest
     profiles: ["llm"]
@@ -148,7 +150,8 @@ services:
     environment:
       OLLAMA_HOST: http://ollama:11434
       # keep in sync with nanobot.runtime.json modelPresets
-      OXPECKER_LLM_MODELS: ${OXPECKER_LLM_MODELS:-qwen3.5:4b gemma4:latest}
+      # qwen3.5:4b = thinking (learn/report); qwen3:4b-instruct = fast (QA/routine)
+      OXPECKER_LLM_MODELS: ${OXPECKER_LLM_MODELS:-qwen3.5:4b qwen3:4b-instruct}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |

@@ -59,7 +59,7 @@ rand_fernet() { python3 -c 'from cryptography.fernet import Fernet; print(Fernet
 
 # models referenced by nanobot.runtime.json's modelPresets — pulled by
 # --with-llm so the deployed agent can actually analyse, not just collect.
-LLM_MODELS=("qwen3.5:4b" "gemma4:latest")
+LLM_MODELS=("qwen3.5:4b" "qwen3:4b-instruct")
 
 # ---------------------------------------------------------------- config --
 gen_config() {

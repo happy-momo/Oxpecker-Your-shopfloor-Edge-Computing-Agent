@@ -12,6 +12,12 @@
       "max_tokens": 8192,
       "temperature": 0.1
     },
+    "ollama-instruct": {
+      "provider": "ollama",
+      "model": "qwen3:4b-instruct",
+      "max_tokens": 4096,
+      "temperature": 0.1
+    },
     "ollama-small": {
       "provider": "ollama",
       "model": "gemma4:latest",

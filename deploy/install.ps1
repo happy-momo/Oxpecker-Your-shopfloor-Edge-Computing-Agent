@@ -37,7 +37,7 @@ $ErrorActionPreference = 'Stop'
 $ScriptDir = $PSScriptRoot
 $RepoDir = Split-Path $ScriptDir -Parent
 $TaskName = 'Oxpecker'
-$Models = @('qwen3.5:4b', 'gemma4:latest')   # keep in sync with nanobot.runtime.json
+$Models = @('qwen3.5:4b', 'qwen3:4b-instruct')   # keep in sync with nanobot.runtime.json (thinking + fast)
 
 function Say([string]$m)  { Write-Host "[install] $m" -ForegroundColor Green }
 function Warn([string]$m) { Write-Host "[install] $m" -ForegroundColor Yellow }

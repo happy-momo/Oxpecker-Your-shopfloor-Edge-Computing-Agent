@@ -1,0 +1,18 @@
+# GPU override for the llm profile — NVIDIA hosts only.
+# Requires Docker with the NVIDIA Container Toolkit installed
+# (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile llm up -d
+#
+# Without this override ollama runs on CPU: a 4B thinking model may take
+# many minutes per learn/report — expect timeouts on modest hardware.
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
