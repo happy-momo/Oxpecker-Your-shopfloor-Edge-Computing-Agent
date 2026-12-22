@@ -133,6 +133,12 @@ class AssetStore:
         self._file_cache: dict[Path, tuple[float, int, Any]] = {}
         # v0.8.6: throttled dir-size cache for /stats (path -> (monotonic, bytes))
         self._dir_sizes: dict[Path, tuple[float, int]] = {}
+        # (mtime, size)-keyed snapshot LISTING cache. /stats and /metrics count
+        # snapshots per poll; glob+sort over a full retention dir (tens of
+        # thousands of files) took seconds ON the event loop, stalling every
+        # other request. Keyed by the dir's own mtime+size: a create/delete
+        # changes both on POSIX and Windows; content edits don't affect names.
+        self._snap_lists: dict[Path, tuple[float, int, list[Path]]] = {}
         # M-2 (0.8.8): master switch for the audit ledger. The config flag
         # used to gate only PRUNING — operators setting runlog_enabled=false
         # to save disk/IO kept writing every row anyway. Flipped by
@@ -480,8 +486,27 @@ class AssetStore:
         return snap if isinstance(snap, dict) else None
 
     def list_snapshots(self, asset_id: str, limit: int = 50) -> list[Path]:
-        files = sorted(self.snapshots_dir(asset_id).glob("*.json"), reverse=True)
-        return files[:limit]
+        """Newest-first snapshot files, cached by the dir's (mtime, size).
+
+        The listing only changes when a file is created or deleted, which
+        bumps the directory's mtime — content rewrites don't affect names.
+        Lock-guarded like the other caches (worker threads share them).
+        The returned list is a fresh slice; callers may mutate it freely.
+        """
+        d = self.snapshots_dir(asset_id)
+        with self._lock:
+            try:
+                st = d.stat()
+                key = (st.st_mtime, st.st_size)
+            except OSError:
+                return []
+            cached = self._snap_lists.get(d)
+            if cached is None or (cached[0], cached[1]) != key:
+                files = sorted(d.glob("*.json"), reverse=True)
+                self._snap_lists[d] = (key[0], key[1], files)
+            else:
+                files = cached[2]
+            return files[:limit]
 
     def read_persisted_snapshot(self, asset_id: str, filename: str) -> dict[str, Any] | None:
         """Read one saved snapshot by its (sanitized-window-end) filename.

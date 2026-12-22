@@ -139,7 +139,11 @@ async def config_view(request: Request) -> Any:
         "memory_conflict_policy": c.memory_conflict_policy,
         "memory_decay_s": c.memory_decay_s,
         "runlog_enabled": c.runlog_enabled,
-        "hmi_pin_enabled": c.hmi_pin != "none",
+        "hmi_pin_enabled": state.auth_pin not in ("", "none", None),
+        # strength HINT only (never the PIN itself): lets Settings nudge the
+        # operator to rotate a legacy short PIN via /api/auth/change-pin
+        "hmi_pin_short": state.auth_pin not in ("", "none", None)
+        and len(state.auth_pin) < 8,
         "demo": c.demo,
         "providers": providers,
     })

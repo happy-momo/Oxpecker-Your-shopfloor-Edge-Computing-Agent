@@ -44,6 +44,16 @@ class AppState:
         # (getattr) so it stays Optional here.
         self.pin_limiter: PinRateLimiter | None = None
 
+        # Live credential state for the single-user PIN gate. create_app
+        # initializes both from config; change-pin/logout mutate them so the
+        # auth middleware and SSE liveness checks see rotations immediately
+        # (they must read THESE, not a closure snapshot of the config).
+        self.auth_pin: str = config.hmi_pin
+        self.auth_gen: int = 0
+        # HMAC secret for bearer tokens — set by create_app from the persisted
+        # workspace file; SSE liveness closures read it instead of re-loading.
+        self.auth_secret: str = ""
+
         # scheduler liveness: the web loop stamps a monotonic heartbeat each
         # tick so /api/health can distinguish "server up but scheduler dead"
         # from a healthy service (a watchdog probing a static "ok" can't).

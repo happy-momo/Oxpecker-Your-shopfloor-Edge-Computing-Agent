@@ -297,12 +297,37 @@ async def _cmd_web(c: _Context, host: str | None, port: int | None,
                   "--host 127.0.0.1 (behind a reverse proxy), or export "
                   "OXPECKER_ALLOW_OPEN_HMI=1 to override.", file=sys.stderr)
             return 2
+    # Short legacy PINs keep working (an upgrade must not lock out a live
+    # plant), but a network-exposed 4-digit PIN is brute-forceable between
+    # lockouts — point the operator at the in-UI rotation flow.
+    if pin not in ("none", "") and len(pin) < 8 \
+            and bind_host not in ("127.0.0.1", "localhost", "::1"):
+        print("[web] WARNING: hmi_pin is shorter than 8 characters on a "
+              "non-loopback bind — rotate it in Settings → 访问安全 "
+              "(POST /api/auth/change-pin).")
+    # Native TLS (optional): both PEM paths set together, files must exist —
+    # failing loudly here beats uvicorn's opaque socket error mid-startup.
+    ssl_cert = getattr(c.config, "hmi_ssl_certfile", "") or ""
+    ssl_key = getattr(c.config, "hmi_ssl_keyfile", "") or ""
+    if bool(ssl_cert) != bool(ssl_key):
+        print("[web] refusing to start: hmi_ssl_certfile and hmi_ssl_keyfile "
+              "must be set together.", file=sys.stderr)
+        return 2
+    if ssl_cert:
+        for p in (ssl_cert, ssl_key):
+            if not Path(p).is_file():
+                print(f"[web] refusing to start: TLS file not found: {p}",
+                      file=sys.stderr)
+                return 2
     if not _DIST.exists():
         print(f"[web] frontend not built; expected at {_DIST}")
         print("[web]   cd hmi && npm install && npm run build")
-    print(f"[web] Oxpecker HMI -> http://{bind_host}:{bind_port}/  "
+    scheme = "https" if ssl_cert else "http"
+    print(f"[web] Oxpecker HMI -> {scheme}://{bind_host}:{bind_port}/  "
           f"(api=/api, sse=/stream)")
-    cfg = uvicorn.Config(app, host=bind_host, port=bind_port, log_level="info")
+    cfg = uvicorn.Config(app, host=bind_host, port=bind_port, log_level="info",
+                         ssl_certfile=ssl_cert or None,
+                         ssl_keyfile=ssl_key or None)
     server = uvicorn.Server(cfg)
     await server.serve()
     return 0

@@ -1,0 +1,17 @@
+# Oxpecker TLS front (docker compose --profile tls up -d).
+#
+# `tls internal` makes Caddy mint a local CA and serve HTTPS on :8443 — the
+# browser shows a one-time trust warning unless you install the CA root
+# (docker exec oxpecker-caddy cat /data/caddy/pki/authorities/local/root.crt)
+# or replace the block with your plant certificate:
+#
+#   tls /etc/caddy/plant.crt /etc/caddy/plant.key   (+ mount both files)
+#
+# SSE must stream unbuffered: flush_interval -1 disables response buffering
+# so /stream/* events reach the browser immediately.
+:8443 {
+	tls internal
+	reverse_proxy oxpecker:8000 {
+		flush_interval -1
+	}
+}

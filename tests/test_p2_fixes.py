@@ -167,10 +167,10 @@ def test_tokens_survive_restart(tmp_path: Path) -> None:
 
     f = tmp_path / ".hmi_secret"
     secret = load_or_create_secret(f)
-    tok = token_for("1234", secret)
+    tok = token_for(secret)
     # simulate a fresh process loading the same secret file
     secret2 = load_or_create_secret(f)
-    assert verify_token(tok, "1234", secret2)
+    assert verify_token(tok, secret2)
 
 
 def test_pin_lockout_after_repeated_failures(tmp_path: Path) -> None:

@@ -24,7 +24,7 @@ services:
     container_name: oxpecker
     restart: unless-stopped
     ports:
-      - "${OXPECKER_PORT:-8000}:8000"
+      - "${OXPECKER_BIND:-0.0.0.0}:${OXPECKER_PORT:-8000}:8000"
     volumes:
       - ./config.json:/app/config.json
       - ./data:/data
@@ -58,6 +58,30 @@ services:
       resources:
         limits:
           memory: 1g
+
+  # ── optional TLS termination (`docker compose --profile tls up -d`) ───────
+  # Caddy fronts the HMI with HTTPS on :8443 (automatic internal CA — browsers
+  # show a one-time trust prompt unless you mount a real certificate). SSE
+  # passes through unbuffered (flush_interval -1). In this shape, bind the
+  # plain-HTTP port to loopback only: OXPECKER_BIND=127.0.0.1 in .env, so the
+  # LAN can only reach the TLS face. See deploy/README.md §Security.
+  caddy:
+    image: caddy:2
+    profiles: ["tls"]
+    container_name: oxpecker-caddy
+    restart: unless-stopped
+    depends_on:
+      - oxpecker
+    ports:
+      - "${OXPECKER_TLS_PORT:-8443}:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ── optional press-line simulator (`docker compose --profile sim up -d`) ──
   # Runs the SAME image as a standalone OPC UA device-side simulator, so the

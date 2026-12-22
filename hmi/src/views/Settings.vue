@@ -12,8 +12,10 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchConfig, fetchHealth, fetchStats, fetchVersion } from '../api'
+import { api, setToken } from '../api/http'
 import { apiMsg } from '../i18n/apiMsg'
 import { useRuntime } from '../stores/runtime'
+import { toast } from '../stores/toast'
 import { fmtBytes, fmtS, fmtPct } from '../utils/fmt'
 import ObsPanel from '../components/ObsPanel.vue'
 import LocaleSwitch from '../components/LocaleSwitch.vue'
@@ -35,15 +37,18 @@ async function load(): Promise<void> {
   const mySeq = ++loadSeq
   loading.value = true
   loadError.value = ''
+  // core panels land as soon as the FAST reads return; /api/stats aggregates
+  // the whole ledger and can take 10s+ on a fat workspace — bundling it into
+  // the same Promise.all used to hold the credential panel (and the whole
+  // page behind the loading state) hostage to the slowest request
+  const core = Promise.all([fetchVersion(), fetchHealth(), fetchConfig()])
+  const slow = fetchStats().catch(() => null)
+  slow.then((s) => { if (mySeq === loadSeq) stats.value = s })
   try {
-    // stats is supplementary (a fresh workspace may have nothing to aggregate)
-    const [v, h, s, c] = await Promise.all([
-      fetchVersion(), fetchHealth(), fetchStats().catch(() => null), fetchConfig(),
-    ])
+    const [v, h, c] = await core
     if (mySeq !== loadSeq) return
     version.value = v || null
     health.value = h || null
-    stats.value = s || null
     config.value = c || null
   } catch (e) {
     if (mySeq !== loadSeq) return
@@ -87,6 +92,69 @@ const PARAM_ROWS = computed(() => [
   { k: 'hmi_pin_enabled', label: t('settings.pinAccess'), v: config.value?.hmi_pin_enabled ? t('settings.enabled') : t('settings.disabled') },
   { k: 'workspace', label: t('settings.workspacePath'), v: config.value?.workspace || '—' },
 ])
+
+// ── 访问安全：PIN 轮换 + 退出登录（单用户 B/S 会话吊销）─────────────────────
+const pinEnabled = computed(() => Boolean(config.value?.hmi_pin_enabled))
+const pinShort = computed(() => Boolean(config.value?.hmi_pin_short))
+const secCurrent = ref('')
+const secNew = ref('')
+const secConfirm = ref('')
+const secBusy = ref(false)
+const secError = ref('')
+
+async function changePin(): Promise<void> {
+  if (secBusy.value) return
+  secError.value = ''
+  if (secNew.value !== secConfirm.value) {
+    secError.value = t('settings.secMismatch')
+    return
+  }
+  secBusy.value = true
+  try {
+    const r = await api.post<{ token?: string }>('/api/auth/change-pin', {
+      current_pin: secCurrent.value, new_pin: secNew.value,
+    })
+    // the caller's session survives via the fresh-generation token; every
+    // other session (and open SSE) is revoked server-side
+    setToken(r?.token || '')
+    rt.authEpoch++
+    rt.startStreams()
+    secCurrent.value = secNew.value = secConfirm.value = ''
+    toast(t('settings.secChanged'))
+    // refresh the credential panel NOW: /api/config is instant, while the
+    // full load() bundles /api/stats which scans the ledger and can take
+    // 10s+ on a fat workspace — the weak-PIN warning must not outlive the
+    // rotation that fixed it
+    try {
+      const c = await fetchConfig()
+      if (c) config.value = c
+    } catch { /* the full load below surfaces any real error */ }
+    await load()
+  } catch (e) {
+    // a request that raced the rotation surfaces "session revoked" — but OUR
+    // session just renewed; showing it here would read as a failed change
+    secError.value = (e as { code?: string })?.code === 'http_session_revoked'
+      ? '' : apiMsg(e)
+  } finally {
+    secBusy.value = false
+  }
+}
+
+async function logout(): Promise<void> {
+  if (secBusy.value) return
+  secBusy.value = true
+  try {
+    await api.post('/api/auth/logout')
+  } catch { /* revocation is server-side; a network error still logs us out locally */ }
+  // drop the token and re-enter the PIN gate through the shell's 401 flow
+  rt.stopStreams()
+  setToken('')
+  // the shell's watch opens the gate on the false→true edge; pinRequired may
+  // still be true from the login flow, so cycle it to guarantee the edge
+  rt.pinRequired = false
+  rt.pinRequired = true
+  secBusy.value = false
+}
 </script>
 
 <template>
@@ -107,6 +175,47 @@ const PARAM_ROWS = computed(() => [
 
       <ObsPanel :title="$t('navTitles.settings')" class="settings-lang-panel">
         <div class="lang-row"><LocaleSwitch /></div>
+      </ObsPanel>
+
+      <!-- ─── 访问安全（单用户 B/S：PIN 轮换 + 会话吊销）───────────────────── -->
+      <ObsPanel :title="$t('settings.secTitle')" class="settings-sec-panel">
+        <div class="sec-body">
+          <p class="sec-note">{{ $t('settings.secNote') }}</p>
+          <template v-if="pinEnabled">
+            <p v-if="pinShort" class="sec-warn" role="alert">{{ $t('settings.secWeakPin') }}</p>
+            <div class="sec-form">
+              <label class="sec-field">
+                <span class="sec-label">{{ $t('settings.secCurrent') }}</span>
+                <input v-model="secCurrent" type="password" class="sec-input mono"
+                       autocomplete="current-password" :disabled="secBusy" />
+              </label>
+              <label class="sec-field">
+                <span class="sec-label">{{ $t('settings.secNew') }}</span>
+                <input v-model="secNew" type="password" class="sec-input mono"
+                       autocomplete="new-password" :disabled="secBusy" />
+              </label>
+              <label class="sec-field">
+                <span class="sec-label">{{ $t('settings.secConfirm') }}</span>
+                <input v-model="secConfirm" type="password" class="sec-input mono"
+                       autocomplete="new-password" :disabled="secBusy"
+                       @keydown.enter.prevent="changePin" />
+              </label>
+            </div>
+            <p v-if="secError" class="sec-error">{{ secError }}</p>
+            <div class="sec-actions">
+              <button type="button" class="sec-btn sec-btn-primary sec-change"
+                      :disabled="secBusy || !secCurrent || !secNew || !secConfirm"
+                      @click="changePin">
+                {{ secBusy ? $t('settings.secChanging') : $t('settings.secChange') }}
+              </button>
+              <button type="button" class="sec-btn sec-logout" :disabled="secBusy" @click="logout">
+                {{ $t('settings.secLogout') }}
+              </button>
+            </div>
+            <p class="sec-hint">{{ $t('settings.secLogoutHint') }}</p>
+          </template>
+          <p v-else class="sec-hint">{{ $t('settings.secDisabled') }}</p>
+        </div>
       </ObsPanel>
 
       <!-- ─── 服务状态 ─────────────────────────────────────────────────────── -->
@@ -240,6 +349,33 @@ const PARAM_ROWS = computed(() => [
 
 .st-note { margin: 0; padding: 8px 14px 10px; font-size: var(--fs-body);
   color: var(--tx-dim); line-height: 1.5; }
+
+/* ── 访问安全面板 ── */
+.sec-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px; }
+.sec-note { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
+.sec-warn { margin: 0; padding: 8px 12px; border: 1px solid var(--warn);
+  border-radius: var(--r-m); color: var(--warn); font-size: var(--fs-body);
+  background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.sec-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.sec-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.sec-label { font-size: var(--fs-meta); color: var(--tx); font-weight: 600; letter-spacing: .06em; }
+.sec-input { width: 100%; height: 38px; box-sizing: border-box;
+  border: 1px solid var(--line-2); border-radius: var(--r-pill);
+  background: var(--bg2); color: var(--tx-hi); padding: 6px 14px;
+  transition: border-color .15s var(--ease-out); }
+.sec-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.sec-input:disabled { opacity: .55; }
+.sec-error { margin: 0; color: var(--crit); font-size: var(--fs-body); }
+.sec-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.sec-btn { min-height: 36px; padding: 6px 16px; border: 1px solid var(--line);
+  border-radius: var(--r-pill); background: transparent; color: var(--tx);
+  cursor: pointer; transition: var(--motion); }
+.sec-btn:hover:not(:disabled) { background: var(--bg2); border-color: var(--line-2); }
+.sec-btn:active:not(:disabled) { transform: scale(0.96); }
+.sec-btn:disabled { opacity: .55; cursor: not-allowed; }
+.sec-btn-primary { border-color: rgba(70, 226, 219, .35); background: var(--cyan-dim); color: var(--cyan); }
+.sec-logout { border-color: color-mix(in srgb, var(--crit) 40%, var(--line)); color: var(--crit); }
+.sec-hint { margin: 0; font-size: var(--fs-meta); color: var(--tx-dim); line-height: 1.5; }
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */
 @media (max-width: 699.98px) {

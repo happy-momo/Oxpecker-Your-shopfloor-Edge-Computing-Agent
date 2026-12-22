@@ -69,7 +69,7 @@ from .router_overview import router as overview_router
 from .router_reports import router as reports_router
 from .router_runlog import router as runlog_router
 from .router_stats import router as stats_router
-from .security import load_or_create_secret, token_for, verify_token, PinRateLimiter
+from .security import load_or_create_secret, token_for, token_status, PinRateLimiter
 
 def _resolve_hmi_dist() -> Path:
     """Locate the built HMI bundle.
@@ -109,6 +109,17 @@ from pydantic import BaseModel
 
 class PinIn(BaseModel):
     pin: str
+
+
+class ChangePinIn(BaseModel):
+    current_pin: str
+    new_pin: str
+
+
+# Minimum length enforced when SETTING a new PIN at runtime. Legacy short PINs
+# in existing configs keep working (an upgrade must not lock out a live plant),
+# but rotation is the documented path to a credential worth the name.
+NEW_PIN_MIN_LEN = 8
 
 
 async def _scheduler_loop(state: AppState) -> None:
@@ -168,6 +179,7 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
     # restart — an ephemeral secret silently invalidates every open session and
     # leaves already-authenticated clients in an endless 401 retry loop.
     secret = load_or_create_secret(Path(state.config.workspace) / ".hmi_secret")
+    state.auth_secret = secret
     pin = state.config.hmi_pin
     pin_enabled = pin not in ("", "none", None)
     # brute-force guard for the PIN exchange (a shared 4-6 digit PIN on 0.0.0.0
@@ -176,6 +188,8 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
     # expose on state so /api/version can carry the brute-force observability
     # counters (an operator should SEE the attempts, not just suffer lockouts)
     state.pin_limiter = pin_limiter
+    # auth middleware + SSE liveness read state.auth_pin/auth_gen (initialized
+    # in AppState) so runtime PIN rotation takes effect without a restart.
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -212,11 +226,20 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
 
     # --- optional shared PIN gate ---------------------------------------
     def check_auth(auth_value: str | None) -> JSONResponse | None:
-        """Return an error response if the request lacks a valid token, else None."""
+        """Return an error response if the request lacks a valid token, else None.
+
+        stale (rotated generation, signature still valid) → 403: the SPA only
+        re-PINs on 401, so a tab that raced a rotation surfaces a readable
+        error instead of hijacking the shell. invalid → 401 (re-PIN flow).
+        """
         if not pin_enabled:
             return None
-        if auth_value and verify_token(auth_value, pin, secret):
+        status = token_status(auth_value or "", secret, gen=state.auth_gen)
+        if status == "ok":
             return None
+        if status == "stale":
+            return envelope(False, error=_MSG["http_session_revoked"],
+                            status=403, code="http_session_revoked")
         return envelope(False, error=_MSG["http_unauthorized"],
                         status=401, code="http_unauthorized")
 
@@ -381,15 +404,68 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                 False,
                 error=f"too many attempts; retry in {int(remaining) + 1}s",
                 status=429, code="http_rate_limited")
-        if body.pin == pin:
+        if body.pin == state.auth_pin:
             pin_limiter.record_success()
             return JSONResponse({
                 "ok": True,
-                "data": {"enabled": True, "token": token_for(pin, secret)},
+                "data": {"enabled": True,
+                         "token": token_for(secret, gen=state.auth_gen)},
             })
         pin_limiter.record_failure()
         return envelope(False, error=_MSG["http_bad_pin"],
                         status=401, code="http_bad_pin")
+
+    # --- credential rotation + session revocation --------------------------
+    # Single-user model: rotating the PIN (or logging out) bumps auth_gen,
+    # which invalidates EVERY issued token — the rotation caller alone gets a
+    # fresh-generation token so their own session survives the change.
+    @app.post("/api/auth/change-pin")
+    async def change_pin(body: ChangePinIn, request: Request) -> Any:
+        if not pin_enabled:
+            return envelope(False, error=_MSG["auth_pin_disabled"],
+                            status=400, code="auth_pin_disabled")
+        remaining = pin_limiter.locked()
+        if remaining > 0:
+            return envelope(
+                False,
+                error=f"too many attempts; retry in {int(remaining) + 1}s",
+                status=429, code="http_rate_limited")
+        if body.current_pin != state.auth_pin:
+            pin_limiter.record_failure()
+            return envelope(False, error=_MSG["auth_current_pin_wrong"],
+                            status=401, code="auth_current_pin_wrong")
+        new_pin = body.new_pin.strip()
+        if len(new_pin) < NEW_PIN_MIN_LEN:
+            return envelope(False, error=_MSG["auth_new_pin_weak"],
+                            status=400, code="auth_new_pin_weak")
+        if new_pin == state.auth_pin:
+            return envelope(False, error=_MSG["auth_new_pin_same"],
+                            status=400, code="auth_new_pin_same")
+        # persist first: a failed write must leave the live credential intact
+        from .router_configuration import _read_raw, _write_raw
+        async with state.configuration_lock:
+            try:
+                raw = _read_raw(state)
+                raw["hmi_pin"] = new_pin
+                _write_raw(state, raw)
+            except RuntimeError as exc:
+                return envelope(False, error=str(exc),
+                                status=409, code="auth_config_unavailable")
+            state.auth_pin = new_pin
+            state.config.hmi_pin = new_pin
+            state.auth_gen += 1
+        pin_limiter.record_success()
+        return JSONResponse({
+            "ok": True,
+            "data": {"token": token_for(secret, gen=state.auth_gen)},
+        })
+
+    @app.post("/api/auth/logout")
+    async def logout() -> Any:
+        # bump even when the gate is disabled: harmless, and keeps semantics
+        # uniform for clients that always call logout on sign-out
+        state.auth_gen += 1
+        return JSONResponse({"ok": True, "data": {"revoked": True}})
 
     # --- static SPA (only when built) -----------------------------------
     dist = _DIST

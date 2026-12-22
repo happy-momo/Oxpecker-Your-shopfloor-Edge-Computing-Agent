@@ -56,12 +56,18 @@ async def stream_bus(
     assets: Iterable[str] | None = None,
     replay: bool = True,
     predicate: Any | None = None,
+    auth_check: Any | None = None,
 ) -> EventSourceResponse:
     """Return an SSE stream of live bus events for the given kinds (and assets).
 
     `kinds` empty → all kinds. `assets` empty/None → all assets.
     `predicate(ev)` — optional extra filter applied to both replay and live
     delivery (e.g. a task-token match for /stream/task/{token}).
+    `auth_check()` — optional liveness predicate re-checked on every loop turn
+    (event or 25 s ping): the PIN gate only validates at connect time, so a
+    revoked session would otherwise keep receiving data for the life of the
+    socket. False ends the stream; the client's reconnect hits the gate's 401
+    and the SPA re-authenticates.
     """
     kset: set[str] = set(kinds)
     assetset: set[str] = set(assets or [])
@@ -105,6 +111,8 @@ async def stream_bus(
                     if _pass(ev):
                         yield _to_sse(ev)
             while True:
+                if auth_check is not None and not auth_check():
+                    return
                 try:
                     ev = await asyncio.wait_for(queue.get(), timeout=25.0)
                 except TimeoutError:

@@ -58,7 +58,6 @@ function submit(): void {
             class="pin-input mono"
             type="password"
             autocomplete="current-password"
-            inputmode="numeric"
             autofocus
             @input="error = ''"
             @keydown.enter.prevent="submit"

@@ -48,18 +48,38 @@ function headers(): Record<string, string> {
 // Invoked when an authenticated session suddenly receives 401 (e.g. the server
 // restarted without its persisted secret, or the token expired mid-shift).
 // App.vue registers a re-PIN flow here; without it the client would retry 401s
-// forever instead of prompting for the PIN again.
+// forever instead of prompting for the PIN again. Endpoint-local auth
+// failures (change-pin's wrong current PIN) simply never call the handler —
+// the caller's session is still perfectly valid, so the shell must not react.
 let _onUnauthorized: (() => void) | null = null
 export function setUnauthorizedHandler(cb: (() => void) | null) {
   _onUnauthorized = cb
+}
+
+// Invoked on 403 http_session_revoked — the credential generation moved on
+// (PIN rotated / signed out elsewhere). Same re-PIN shape as 401, but kept a
+// separate code so unrelated 403s (write guards) never trigger a PIN prompt.
+// Guarded by the token captured at SEND time: change-pin rotates the token
+// mid-flight, so an in-flight request that raced the rotation must not wipe
+// the fresh token the caller just installed.
+function handleRevoked(sentToken: string): void {
+  if (_token && _token === sentToken && _onUnauthorized) {
+    setToken('')
+    const cb = _onUnauthorized
+    cb()
+  }
+}
+
+function isRevoked(res: Response, env: Envelope<unknown>): boolean {
+  return res.status === 403 && env.code === 'http_session_revoked'
 }
 
 // The ONE 401 reaction for every transport (request + both download helpers):
 // drop the stale token and notify the shell's re-PIN flow exactly once per
 // stale token. downloadFile used to skip this — an expired session could
 // download nothing and never re-prompt (the JSON helper already did).
-function handleUnauthorized(): void {
-  if (_token && _onUnauthorized) {
+function handleUnauthorized(sentToken: string): void {
+  if (_token && _token === sentToken && _onUnauthorized) {
     setToken('')
     const cb = _onUnauthorized
     cb()
@@ -67,10 +87,15 @@ function handleUnauthorized(): void {
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const sentToken = _token
   let res: Response
   try {
     res = await fetch(`${BASE}${url}`, {
       method,
+      // no-store: /api/config reflects LIVE credential state (hmi_pin_short);
+      // a heuristically cached GET would keep the weak-PIN warning burning
+      // after a successful rotation
+      cache: 'no-store',
       headers: headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
     })
@@ -89,8 +114,17 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   if (env.ok) return env.data as T
   // treat unauth specially so the app can prompt for PIN
   if (res.status === 401) {
-    handleUnauthorized()
+    // wrong-current-PIN on change-pin is a LOCAL form error: the bearer
+    // session is valid, so never drop the token or open the global re-PIN
+    const selfInflicted = env.code === 'auth_current_pin_wrong'
+    if (!selfInflicted) handleUnauthorized(sentToken)
     throw new UnauthorizedError(env.error || 'unauthorized', env.code ?? undefined)
+  }
+  // a revoked session re-enters the same PIN flow (single-user model: the
+  // operator just rotated the credential or signed out on another tab)
+  if (isRevoked(res, env)) {
+    handleRevoked(sentToken)
+    throw new UnauthorizedError(env.error || 'session revoked', env.code ?? undefined)
   }
   throw new ApiError(env.error || `Request failed (${res.status})`, env.code ?? undefined)
 }
@@ -117,9 +151,10 @@ export const api = {
 // Authenticated download: window.open() cannot send the bearer token, so
 // PIN-protected deployments would 401. Fetch → blob → object URL instead.
 export async function downloadFile(url: string, filename: string): Promise<void> {
+  const sentToken = _token
   const res = await fetch(`${BASE}${url}`, { headers: headers() })
   if (res.status === 401) {
-    handleUnauthorized()
+    handleUnauthorized(sentToken)
     throw new UnauthorizedError('unauthorized')
   }
   if (!res.ok) throw new ApiError(`Download failed (${res.status})`)
@@ -134,9 +169,10 @@ export async function downloadFile(url: string, filename: string): Promise<void>
 }
 
 export async function downloadJsonFile<T>(url: string, filename: string): Promise<T> {
+  const sentToken = _token
   const res = await fetch(`${BASE}${url}`, { headers: headers() })
   if (res.status === 401) {
-    handleUnauthorized()
+    handleUnauthorized(sentToken)
     throw new UnauthorizedError('unauthorized')
   }
   if (!res.ok) throw new ApiError(`Download failed (${res.status})`)

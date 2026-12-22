@@ -284,11 +284,68 @@ journalctl -u oxpecker -f          # follow the logs
   deletion backups contain no credential values; confirm the deployment key
   is available and backed up through your operational key-management process.
 
-## 7. TLS termination (required in production)
+## 7. Secure access & TLS (required in production)
 
-The oxpecker service speaks plain HTTP; the security model defaults to
-"trusted LAN + PIN bearer". Across network segments or over any uncontrolled
-link, put TLS termination in front. Minimal Caddy example (automatic
+### 7.1 Security model — single-user B/S access
+
+Oxpecker's HMI is a **single-user browser/server terminal**: one shared access
+PIN (`hmi_pin`), one HMAC bearer session per browser. It deliberately has no
+user accounts, roles, or per-person audit — the audit trail records actions,
+not identities. Scope the deployment accordingly (one cell / one line, one
+operator seat). What the model DOES guarantee:
+
+- **Credential rotation in the UI**: Settings → Access security → change PIN.
+  New PINs must be ≥ 8 characters (letters allowed). Legacy short PINs keep
+  working after an upgrade but the UI and startup log flag them — rotate on
+  day one. Rotation persists to `config.json` and takes effect immediately,
+  no restart.
+- **Session revocation**: changing the PIN or signing out revokes **every**
+  issued token instantly for new requests; open SSE streams re-verify the
+  credential generation at each event / 25 s heartbeat and close within one
+  heartbeat. The rotating session alone is handed a fresh token and continues
+  uninterrupted.
+- **Brute-force lockout**: 5 wrong PINs in 5 minutes → 5-minute lockout;
+  attempt counters are visible on `/api/version`.
+
+### 7.2 HTTPS — three supported shapes
+
+**(a) Built-in TLS (bare metal, no proxy).** Set both PEM paths in the config;
+the web server then speaks HTTPS natively:
+
+```jsonc
+"hmi_ssl_certfile": "/etc/oxpecker/tls/oxpecker.crt",
+"hmi_ssl_keyfile":  "/etc/oxpecker/tls/oxpecker.key"
+```
+
+Self-signed certificate for a plant host (10-year, IP + hostname SANs):
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -keyout oxpecker.key -out oxpecker.crt \
+  -subj "/CN=oxpecker.plant.local" \
+  -addext "subjectAltName=DNS:oxpecker.plant.local,IP:192.168.1.50"
+```
+
+Install the certificate (or its CA) into the operator browsers' trust store
+to remove the warning. Missing/mismatched files refuse startup with a clear
+error.
+
+**(b) Compose TLS profile (docker).** `docker compose --profile tls up -d`
+adds a Caddy front on `:8443` (`OXPECKER_TLS_PORT` to change) using the
+checked-in [Caddyfile](Caddyfile) — automatic internal CA, SSE-safe. Bind the
+plain-HTTP port to loopback so the LAN only reaches the TLS face:
+
+```bash
+# deploy/.env
+OXPECKER_BIND=127.0.0.1
+```
+
+Export the CA root for browser trust:
+`docker exec oxpecker-caddy cat /data/caddy/pki/authorities/local/root.crt`,
+or mount a real plant certificate and switch the Caddyfile `tls` line.
+
+**(c) Enterprise reverse proxy.** The oxpecker service speaks plain HTTP
+behind your existing TLS terminator. Minimal Caddy example (automatic
 certificates):
 
 ```caddyfile

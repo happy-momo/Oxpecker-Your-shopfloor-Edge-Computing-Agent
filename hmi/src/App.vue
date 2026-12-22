@@ -82,7 +82,10 @@ function closePinDialog() {
 }
 
 watch(() => rt.pinRequired, (required) => {
-  if (!required) closePinDialog()
+  if (!required) { closePinDialog(); return }
+  // explicit sign-out (Settings) sets pinRequired with no pending 401 flow —
+  // open the gate here, otherwise the shell sits tokenless with no prompt
+  if (!pinOpen.value && !reauthPromise) void reauthenticate()
 })
 
 // Mid-session 401 (server restarted without its secret, token expired): drop

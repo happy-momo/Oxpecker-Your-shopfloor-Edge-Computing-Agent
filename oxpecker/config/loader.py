@@ -72,7 +72,8 @@ _KNOWN_TOP_KEYS = frozenset({
     "memory_index", "memory_conflict_policy", "memory_decay_s",
     "runlog_enabled", "max_snapshots", "max_runlog_rows", "max_reports",
     "max_feedback_rows",
-    "hmi_pin", "trusted_hosts", "hmi_host", "hmi_port", "demo",
+    "hmi_pin", "trusted_hosts", "hmi_host", "hmi_port",
+    "hmi_ssl_certfile", "hmi_ssl_keyfile", "demo",
 })
 
 
@@ -258,6 +259,8 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
         trusted_hosts=raw.get("trusted_hosts", []),
         hmi_host=raw.get("hmi_host", "0.0.0.0"),
         hmi_port=raw.get("hmi_port", 8000),
+        hmi_ssl_certfile=str(raw.get("hmi_ssl_certfile", "") or ""),
+        hmi_ssl_keyfile=str(raw.get("hmi_ssl_keyfile", "") or ""),
         demo=raw.get("demo", False),
     )
 

@@ -395,9 +395,11 @@ class AdviserConfig:
     max_feedback_rows: int = 2000
 
     # ---- HMI (human-machine interface) settings ----------------------------
-    # Optional shared access PIN for the web UI. "none" (default) = LAN open.
-    # Any other string enables a shared-pin gate: the UI exchanges it for a
-    # short-lived HMAC token via POST /api/auth/pin.
+    # Shared access PIN for the single-user B/S web UI. "none" (default) = LAN
+    # open (read-only remote). Any other string enables the PIN gate: the UI
+    # exchanges it for a short-lived HMAC token via POST /api/auth/pin, and can
+    # rotate it at runtime via POST /api/auth/change-pin (new PINs must be ≥8
+    # chars; short legacy values keep working but should be upgraded).
     hmi_pin: str = "none"
     # Host-header allowlist (FastAPI TrustedHostMiddleware). Empty list (the
     # default) disables the check entirely — today's behavior, the LAN is the
@@ -408,6 +410,11 @@ class AdviserConfig:
     # Web server bind config for the built-in `oxpecker serve --web` mode.
     hmi_host: str = "0.0.0.0"
     hmi_port: int = 8000
+    # Optional native TLS for the built-in web server (PEM paths). Both must
+    # be set together; empty (default) serves plain HTTP — put a reverse proxy
+    # in front for HTTPS, or use these for a self-contained TLS deployment.
+    hmi_ssl_certfile: str = ""
+    hmi_ssl_keyfile: str = ""
 
     # Demo mode: inject a deterministic MockGateway (no nanobot/LLM needed) and
     # seed the workspace with rich historical data on startup. For local testing

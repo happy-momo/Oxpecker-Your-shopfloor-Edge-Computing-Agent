@@ -10,10 +10,13 @@ restart — otherwise every deploy would silently invalidate all open sessions a
 lock already-authenticated operators out (their clients retry forever instead of
 re-prompting for the PIN).
 
-Deliberately minimal by design (this is a shared-plant terminal, not a multiuser
-system): a single displayed pin, a signed value with an expiry, no database, no
-refresh/revocation of the token beyond its TTL. Use a real identity layer if you
-need per-user roles/audit of who acted.
+Single-user B/S access by design (this is one shared-plant terminal, not a
+multiuser system): one access PIN, a signed value with an expiry, no database.
+Tokens carry a credential GENERATION counter: changing the PIN or logging out
+bumps the generation, which revokes every issued token immediately (the
+rotation endpoint hands the caller a fresh-generation token so their own
+session survives). Use a real identity layer if you need per-user roles/audit
+of who acted.
 """
 
 from __future__ import annotations
@@ -106,32 +109,66 @@ class PinRateLimiter:
         self._locked_until = 0.0
 
 
-def token_for(pin: str, secret: str, *, ttl: int = _TTL_S, now: float | None = None) -> str:
-    """Sign a pin+expiry into a compact bearer token: <exp>.<sig>."""
+def token_for(secret: str, *, ttl: int = _TTL_S,
+              gen: int = 0, now: float | None = None) -> str:
+    """Sign expiry+generation into a bearer token: ``<exp>.<gen>.<sig>``.
+
+    ``gen`` is the credential generation held by AppState; bumping it (PIN
+    change / logout) invalidates every previously issued token without
+    touching the persisted HMAC secret (which must survive restarts).
+
+    The PIN is deliberately NOT part of the signature: a rotated token must
+    stay *cryptographically valid* so the gate can tell it apart ("stale",
+    403) from a forged/expired one ("invalid", 401) — otherwise the SPA's
+    global re-PIN flow hijacks sessions that merely raced a rotation.
+    Possession of a signed token is the authorization — the PIN exchange is
+    the only issuer, so holding one proves the PIN was known at issue time.
+    """
     now = now if now is not None else time.time()
     exp = int(now + ttl)
-    body = f"{exp}."
-    sig = _sig(body, pin, secret)
+    body = f"{exp}.{gen}."
+    sig = _sig(body, secret)
     return f"{body}{sig}"
 
 
-def verify_token(token: str, pin: str, secret: str, *, now: float | None = None) -> bool:
-    """True iff the token is well-formed, expires in the future, and matches `pin`."""
+def token_status(token: str, secret: str, *, gen: int = 0,
+                 now: float | None = None) -> str:
+    """Classify a token: ``ok`` | ``stale`` | ``invalid``.
+
+    ``stale`` = signature valid but the credential generation moved on (PIN
+    rotated / logged out). The gate answers 403 for stale tokens so the SPA's
+    global 401 re-PIN flow does not hijack a session that merely raced a
+    rotation; ``invalid`` (bad signature / malformed / expired) is the 401
+    path. Legacy tokens without a generation segment are ``invalid``.
+
+    The signature covers ``<exp>.<gen>.`` only — never the PIN — so rotating
+    the credential leaves old tokens verifiable and classifiable as stale.
+    """
     if not token or "." not in token:
-        return False
+        return "invalid"
     body, sig = token.rsplit(".", 1)
-    if not body or not sig:
-        return False
+    parts = body.split(".")
+    if not body or not sig or len(parts) != 2:
+        return "invalid"
     try:
-        exp = int(body.rstrip("."))
+        exp = int(parts[0])
+        tok_gen = int(parts[1])
     except ValueError:
-        return False
-    # token_for signs "<exp>." WITH the trailing dot — verify the exact bytes.
-    expected = _sig(f"{body.rstrip('.')}.", pin, secret)
+        return "invalid"
+    # token_for signs "<exp>.<gen>." WITH the trailing dot — verify exact bytes.
+    expected = _sig(f"{parts[0]}.{parts[1]}.", secret)
     if not hmac.compare_digest(sig, expected):
-        return False
-    return exp > (now if now is not None else time.time())
+        return "invalid"
+    if exp <= (now if now is not None else time.time()):
+        return "invalid"
+    return "ok" if tok_gen == gen else "stale"
 
 
-def _sig(body: str, pin: str, secret: str) -> str:
-    return hmac.new(secret.encode(), f"{body}{pin}".encode(), hashlib.sha256).hexdigest()
+def verify_token(token: str, secret: str, *, gen: int = 0,
+                 now: float | None = None) -> bool:
+    """True iff well-formed, unexpired AND carries the current `gen`."""
+    return token_status(token, secret, gen=gen, now=now) == "ok"
+
+
+def _sig(body: str, secret: str) -> str:
+    return hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()

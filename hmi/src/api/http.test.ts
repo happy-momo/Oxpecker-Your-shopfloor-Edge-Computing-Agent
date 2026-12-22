@@ -103,3 +103,61 @@ describe('mid-session 401 across transports', () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 })
+
+describe('credential rotation races (single-user B/S security panel)', () => {
+  const revoked = () =>
+    jsonResponse(403, { ok: false, data: null, error: 'revoked', code: 'http_session_revoked' })
+
+  it('403 http_session_revoked re-enters the PIN flow like a 401', async () => {
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    fetchMock.mockResolvedValueOnce(revoked())
+
+    await expect(api.get('/api/config')).rejects.toBeInstanceOf(UnauthorizedError)
+
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBe('')
+  })
+
+  it('an in-flight request that raced the rotation does not wipe the FRESH token', async () => {
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    // the response lands AFTER change-pin installed a new-generation token
+    fetchMock.mockImplementation(async () => {
+      setToken('fresh-token')
+      return revoked()
+    })
+
+    await expect(api.get('/api/config')).rejects.toBeInstanceOf(UnauthorizedError)
+
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(getToken()).toBe('fresh-token')
+  })
+
+  it('wrong current PIN on change-pin is local: token kept, no global re-PIN', async () => {
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, {
+      ok: false, data: null, error: 'wrong pin', code: 'auth_current_pin_wrong',
+    }))
+
+    await expect(api.post('/api/auth/change-pin', { current_pin: 'x', new_pin: 'yyyyyyyy' }))
+      .rejects.toBeInstanceOf(UnauthorizedError)
+
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(getToken()).toBe('stale-token')
+  })
+
+  it('an unrelated 403 (write guard) never triggers a PIN prompt', async () => {
+    const onUnauthorized = vi.fn()
+    setUnauthorizedHandler(onUnauthorized)
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, {
+      ok: false, data: null, error: 'read-only', code: 'config_read_only',
+    }))
+
+    await expect(api.put('/api/config', {})).rejects.toBeDefined()
+
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(getToken()).toBe('stale-token')
+  })
+})

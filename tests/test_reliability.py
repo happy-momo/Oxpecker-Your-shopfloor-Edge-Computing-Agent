@@ -183,6 +183,32 @@ def test_latest_snapshot_handles_rewrite_and_missing(tmp_path: Path) -> None:
     assert store.latest_snapshot("pump1") == {"v": 2}
 
 
+def test_snapshot_listing_cache_tracks_creates_and_deletes(tmp_path: Path) -> None:
+    """The (dir mtime, size)-keyed listing cache must never hide a new file,
+    a prune, or an out-of-band deletion — /stats counts and the QA read gate
+    both trust list_snapshots to reflect the directory truth."""
+    store = _make_store(tmp_path)
+    base = datetime.now(UTC)
+    for i in range(4):
+        we = (base + timedelta(seconds=i)).isoformat(timespec="seconds")
+        store.save_snapshot("pump1", {"v": i, "window_end": we})
+    assert len(store.list_snapshots("pump1", limit=100)) == 4
+
+    # prune through the store — deleted entries disappear immediately
+    store.prune_snapshots("pump1", keep=2)
+    assert len(store.list_snapshots("pump1", limit=100)) == 2
+
+    # a NEW file is visible right away (no TTL grace period)
+    later = (base + timedelta(hours=1)).isoformat(timespec="seconds")
+    p = store.save_snapshot("pump1", {"v": 9, "window_end": later})
+    files = store.list_snapshots("pump1", limit=100)
+    assert len(files) == 3 and files[0] == p
+
+    # out-of-band deletion (operator cleanup) is picked up on the next call
+    p.unlink()
+    assert len(store.list_snapshots("pump1", limit=100)) == 2
+
+
 # --------------------------------------------------------------------------- #
 # D5: FTS5 retrieval
 # --------------------------------------------------------------------------- #

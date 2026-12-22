@@ -7,12 +7,16 @@ adviser:
   * how fast do we respond to trouble — alert→ack MTTA per asset;
   * is the disk story under control — workspace size + retention headroom.
 
-All figures are derived from files already on disk (runlog, alerts, snapshots);
-the endpoint is read-only and cheap enough to poll from the Settings page.
+All figures are derived from files already on disk (runlog, alerts, snapshots).
+The aggregation is blocking IO over the whole workspace — on a fat ledger it
+takes seconds, so it runs in a worker thread (the scheduler's offload pattern)
+and the payload is cached for a short TTL: the Settings page polls every 60 s
+and must never stall the shared event loop or the credential panel behind it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections import Counter
@@ -165,9 +169,8 @@ def _evaluation_stats(state: AppState) -> dict[str, Any]:
     }
 
 
-@router.get("/stats")
-async def fleet_stats(request: Request) -> Any:
-    state: AppState = await _state(request)
+def _collect_stats(state: AppState) -> dict[str, Any]:
+    """Blocking aggregation — always call via asyncio.to_thread, never inline."""
     started = time.time()
 
     assets_out: list[dict[str, Any]] = []
@@ -207,7 +210,7 @@ async def fleet_stats(request: Request) -> Any:
     ph = getattr(state.gateway, "provider_health", None)
     qs = getattr(state.gateway, "queue_stats", None)
 
-    return ok(data={
+    return {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "assets": assets_out,
         "providers": _provider_stats(provider_rows),
@@ -229,4 +232,34 @@ async def fleet_stats(request: Request) -> Any:
             "disk_total_bytes": usage.total,
         },
         "elapsed_s": round(time.time() - started, 3),
-    })
+    }
+
+
+# short-TTL payload cache: the Settings page refreshes every 60 s and several
+# tabs may poll at once — one aggregation serves them all. Keyed per AppState
+# so tests (fresh app per case) never see another case's payload.
+_STATS_TTL_S = 15.0
+_stats_cache: dict[int, tuple[float, dict[str, Any]]] = {}
+_stats_locks: dict[int, asyncio.Lock] = {}
+
+
+@router.get("/stats")
+async def fleet_stats(request: Request) -> Any:
+    state: AppState = await _state(request)
+    key = id(state)
+    lock = _stats_locks.setdefault(key, asyncio.Lock())
+    async with lock:  # single-flight: concurrent polls share one aggregation
+        cached = _stats_cache.get(key)
+        if cached is not None and time.monotonic() - cached[0] < _STATS_TTL_S:
+            return ok(data=cached[1])
+        payload = await asyncio.to_thread(_collect_stats, state)
+        # bound the map: states are per-process, but a long-lived test session
+        # creates many — drop entries older than the TTL when it grows
+        if len(_stats_cache) > 32:
+            now = time.monotonic()
+            for k in [k for k, v in _stats_cache.items()
+                      if now - v[0] >= _STATS_TTL_S]:
+                _stats_cache.pop(k, None)
+                _stats_locks.pop(k, None)
+        _stats_cache[key] = (time.monotonic(), payload)
+        return ok(data=payload)

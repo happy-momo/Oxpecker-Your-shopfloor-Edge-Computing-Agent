@@ -124,3 +124,48 @@ def test_stats_empty_workspace(tmp_path: Path) -> None:
     assert d["data"]["providers"]["calls"] == 0
     assert d["data"]["providers"]["success_rate"] is None
     assert d["data"]["alerts"]["mtta_s"] is None
+
+
+def test_stats_payload_cached_within_ttl(tmp_path: Path) -> None:
+    """Repeat polls inside the TTL share one aggregation (Settings polls 60s,
+    several tabs at once); the expensive ledger scan must not run per scrape."""
+    c = _client(tmp_path)
+    d1 = c.get("/api/stats").json()["data"]
+    d2 = c.get("/api/stats").json()["data"]
+    # same generated_at ⇒ served from the payload cache, not recomputed
+    assert d1["generated_at"] == d2["generated_at"]
+
+
+def test_stats_does_not_block_event_loop(tmp_path: Path, monkeypatch) -> None:
+    """The aggregation runs in a worker thread — a slow /stats must not stall
+    unrelated handlers (the credential panel behind it stayed frozen for 10s+
+    when the scan ran inline on the loop). Driven on one loop, test_bus style."""
+    import asyncio
+    import time as _time
+    import httpx
+    from oxpecker.server import router_stats
+
+    real_collect = router_stats._collect_stats
+
+    def slow_collect(state):
+        _time.sleep(0.5)  # stand-in for a multi-second ledger scan
+        return real_collect(state)
+
+    monkeypatch.setattr(router_stats, "_collect_stats", slow_collect)
+    c = _client(tmp_path)
+
+    async def scenario() -> None:
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=c.app),
+                base_url="http://test") as ac:
+            stats_task = asyncio.create_task(ac.get("/api/stats", timeout=10))
+            await asyncio.sleep(0.1)  # stats is now inside its worker thread
+            t0 = _time.monotonic()
+            v = await ac.get("/api/version", timeout=10)
+            latency = _time.monotonic() - t0
+            assert v.status_code == 200
+            assert latency < 0.4, f"event loop stalled {latency:.2f}s behind /stats"
+            s = await stats_task
+            assert s.json()["ok"] is True
+
+    asyncio.run(scenario())

@@ -225,9 +225,15 @@ _MSG: dict[str, str] = {
     "http_pin_required_scan": "Network scan requires the HMI PIN (or access from the host itself)",
     "http_pin_required_write": "Write operations without the HMI PIN are limited to loopback-bound local access; reverse-proxy topologies must set hmi_pin",
     "http_unauthorized": "unauthorized",
+    "http_session_revoked": "this session was revoked (PIN changed or signed out); reload and sign in again",
     "http_demo_cross_origin": "cross-origin writes are disabled in demo mode",
     "http_rate_limited": "too many attempts; try again later",
     "http_bad_pin": "bad pin",
+    "auth_pin_disabled": "the access PIN is not enabled on this server",
+    "auth_current_pin_wrong": "current PIN is incorrect",
+    "auth_new_pin_weak": "new PIN must be at least 8 characters",
+    "auth_new_pin_same": "new PIN must differ from the current PIN",
+    "auth_config_unavailable": "configuration file is unavailable; PIN change is disabled",
     "http_not_found": "not found",
 }
 

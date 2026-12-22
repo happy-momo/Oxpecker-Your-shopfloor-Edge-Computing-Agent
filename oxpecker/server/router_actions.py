@@ -45,19 +45,39 @@ async def _state(request: Request) -> AppState:
     return request.app.state.edge
 
 
+def _sse_auth(request: Request, state: AppState) -> Any:
+    """Liveness closure for stream_bus: re-verify the bearer/query token against
+    the LIVE credential generation on every loop turn, so PIN rotation/logout
+    ends open SSE streams instead of leaking data until the socket dies.
+    None when the PIN gate is disabled (nothing to revoke)."""
+    if state.config.hmi_pin in ("", "none", None):
+        return None
+    from .security import verify_token
+    auth = request.headers.get("authorization", "")
+    token = auth[7:] if auth.lower().startswith("bearer ") else \
+        request.query_params.get("token", "")
+    secret = state.auth_secret
+
+    def _check() -> bool:
+        return verify_token(token, secret, gen=state.auth_gen)
+    return _check
+
+
 # --------------------------------------------------------------------------- #
 #  SSE streams
 # --------------------------------------------------------------------------- #
 @router.get("/stream/telemetry")
 async def stream_telemetry(request: Request) -> Any:
     state: AppState = await _state(request)
-    return await stream_bus(state.bus, [KIND_SNAPSHOT], replay=True)
+    return await stream_bus(state.bus, [KIND_SNAPSHOT], replay=True,
+                            auth_check=_sse_auth(request, state))
 
 
 @router.get("/stream/alerts")
 async def stream_alerts(request: Request) -> Any:
     state: AppState = await _state(request)
-    return await stream_bus(state.bus, [KIND_ALERT], replay=True)
+    return await stream_bus(state.bus, [KIND_ALERT], replay=True,
+                            auth_check=_sse_auth(request, state))
 
 
 @router.get("/stream/task/{token}")
@@ -70,7 +90,8 @@ async def stream_task(request: Request, token: str) -> Any:
     def _match(ev: dict) -> bool:
         payload = ev.get("payload") or {}
         return payload.get("token") == token
-    return await stream_bus(state.bus, [KIND_TASK], replay=True, predicate=_match)
+    return await stream_bus(state.bus, [KIND_TASK], replay=True, predicate=_match,
+                            auth_check=_sse_auth(request, state))
 
 
 # --------------------------------------------------------------------------- #
