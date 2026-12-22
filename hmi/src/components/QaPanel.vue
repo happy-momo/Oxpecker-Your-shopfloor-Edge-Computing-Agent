@@ -106,12 +106,26 @@ function clearThread(): void {
 }
 
 // ------------------------------------------------------------- provenance --
-/** "HH:mm" from the snapshot the answer was built from (epoch ms ref) */
+/** "HH:mm:ss" from the snapshot the answer was built from (epoch ms ref).
+ * Seconds matter: the collection window boundary carries them, and at a 30s
+ * monitor interval a minute-granular stamp can mislead by a whole window. */
 function snapClock(ts?: number): string {
   if (!ts) return '—'
   const d = new Date(ts)
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}`
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+/** snapshot staleness: age (ask-time − window_end) beyond ⅓ of the data
+ * freshness budget means the answer describes a materially older plant.
+ * dataFreshnessS comes from the runtime store (config data_freshness_s). */
+const STALE_DIVISOR = 3
+function staleMinutes(m: QaMsg): number | null {
+  if (!m.ref) return null
+  const staleAfterMs = (rt.dataFreshnessS * 1000) / STALE_DIVISOR
+  const ageMs = (m.ref.fetchedAt || Date.now()) - m.ref.ts
+  if (ageMs <= staleAfterMs) return null
+  return Math.round(ageMs / 60000)
 }
 
 /** trust vocabulary full|partial|low|none → design-system % (meta.ts labels) */
@@ -153,7 +167,13 @@ function kindOf(m: QaMsg): string {
           <SelectValue :placeholder="assetId || $t('qa.selectAsset')" />
         </SelectTrigger>
         <SelectContent class="qp-select-pop" position="popper" :side-offset="4">
-          <div class="qp-pop-filter" @keydown.stop>
+          <!-- stopPropagation shields the filter input from reka's typeahead
+               nav — but Escape must REACH reka to close the popup, so only
+               swallow non-Escape keys -->
+          <div
+            class="qp-pop-filter"
+            @keydown="(e: KeyboardEvent) => { if (e.key !== 'Escape') e.stopPropagation() }"
+          >
             <input
               v-model="assetFilter"
               class="qp-pop-filter-input"
@@ -220,6 +240,10 @@ function kindOf(m: QaMsg): string {
             </div>
             <div v-if="m.ref" class="qp-prov mono">
               <span>{{ $t('qa.basedOnSnapshot') }} {{ snapClock(m.ref.ts) }}</span>
+              <span
+                v-if="staleMinutes(m) !== null"
+                class="qp-prov-stale"
+              >{{ $t('qa.snapshotStale', { min: staleMinutes(m) }) }}</span>
               <span :style="{ color: trustColor(m.ref.trust) }">{{ $t('qa.trust') }} {{ trustLabel(m.ref.trust) }}<InfoTip term="trust" /></span>
               <span>{{ m.ref.provider || '—' }}</span>
             </div>

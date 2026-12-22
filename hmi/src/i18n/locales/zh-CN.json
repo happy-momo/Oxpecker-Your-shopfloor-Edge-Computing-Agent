@@ -125,6 +125,7 @@
     "newThread": "新会话",
     "modelAnswer": "模型回答",
     "basedOnSnapshot": "依据快照",
+    "snapshotStale": "快照滞后 {min} 分钟",
     "trust": "可信度",
     "gateRefusedHead": "门禁拒绝",
     "retryWithOlder": "确认并使用较旧数据",

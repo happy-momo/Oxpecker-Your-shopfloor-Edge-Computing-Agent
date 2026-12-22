@@ -287,6 +287,40 @@ class ContextBuilder:
                          separators=(",", ":"))
         return _block("analytics-snapshot", txt)
 
+    def build_trend_block(self, asset_id: str, n: int = 6) -> RuntimeContextBlock | None:
+        """Per-window metric mini-series so the model can reason ACROSS windows.
+
+        Wear-style failures are cross-window climbs; a single snapshot's weak
+        linear fit (stroke-cycle variance masks the slope) systematically
+        understates urgency. Reuses the same read path as the overview
+        sparkline (list_snapshots + read_persisted_snapshot) — no new IO.
+        Oldest → newest so a climb reads as an increasing sequence.
+        """
+        rows: list[dict[str, Any]] = []
+        for f in self.store.list_snapshots(asset_id, limit=n):
+            s = self.store.read_persisted_snapshot(asset_id, f.name)
+            if not isinstance(s, dict):
+                continue
+            we = s.get("window_end") or ""
+            metrics: dict[str, dict[str, Any]] = {}
+            for m in s.get("metrics", []):
+                if not isinstance(m, dict) or not m.get("key"):
+                    continue
+                metrics[m["key"]] = {
+                    "mean": round(m["mean"], 2) if isinstance(m.get("mean"), (int, float)) else None,
+                    "max": round(m["max"], 2) if isinstance(m.get("max"), (int, float)) else None,
+                    "level": m.get("level") or "info",
+                }
+            if metrics:
+                clock = we.split("T", 1)[-1] if "T" in we else we
+                rows.append({"we": clock, "metrics": metrics})
+        if not rows:
+            return None
+        rows.reverse()   # persisted filenames are newest-first; charts/prompts want oldest-first
+        txt = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+        return _block(f"snapshot-trend:{asset_id}",
+                      "Per-window metric summary (mean/max/level), oldest → newest:\n" + txt)
+
     def build_knowledge_block(self, asset_id: str, query: str = "") -> RuntimeContextBlock | None:
         blocks = self.retrieve_knowledge(asset_id, query)
         if not blocks:

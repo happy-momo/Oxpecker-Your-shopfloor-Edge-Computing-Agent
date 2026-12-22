@@ -274,6 +274,26 @@ def test_compact_snapshot_keeps_genuine_zero_stats() -> None:
     assert "state_reason" not in m
 
 
+def test_trend_block_is_oldest_to_newest(tmp_path: Path) -> None:
+    from oxpecker.llm.context import ContextBuilder
+
+    store = AssetStore(tmp_path)
+    first = snapshot()
+    first["window_end"] = "2026-11-30T02:01:00+00:00"
+    first["metrics"][0]["mean"] = 62.1
+    second = dict(first)
+    second["window_end"] = "2026-11-30T02:02:00+00:00"
+    second["metrics"] = [dict(first["metrics"][0], mean=63.4)]
+    store.save_snapshot("pump1", first)
+    store.save_snapshot("pump1", second)
+
+    block = ContextBuilder(AdviserConfig(workspace=tmp_path), store).build_trend_block("pump1")
+    assert block is not None
+    assert block.content.index("02:01:00") < block.content.index("02:02:00")
+    assert "62.1" in block.content
+    assert "63.4" in block.content
+
+
 # --------------------------------------------------------------------------- #
 # B4: the snapshot projection carries the machine-decided direction word
 # --------------------------------------------------------------------------- #

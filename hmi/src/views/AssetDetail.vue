@@ -321,7 +321,14 @@ watch(assetId, () => {
           <SelectContent class="asw-pop" position="popper" :side-offset="4">
             <!-- filter row: sits OUTSIDE the scrolling viewport so it stays
                  visible while the fleet list pages underneath -->
-            <div class="asw-filter" @keydown.stop>
+            <!-- stopPropagation shields the filter input from reka's typeahead
+                 nav — but Escape must REACH reka to close the popup, so only
+                 swallow non-Escape keys (bug: popup stuck open while the
+                 operator's cursor sat in the search box) -->
+            <div
+              class="asw-filter"
+              @keydown="(e: KeyboardEvent) => { if (e.key !== 'Escape') e.stopPropagation() }"
+            >
               <input
                 v-model="assetFilter"
                 class="asw-filter-input"

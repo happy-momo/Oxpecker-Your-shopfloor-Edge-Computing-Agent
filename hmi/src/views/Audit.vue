@@ -301,7 +301,13 @@ const gapDays = computed<string[]>(() => {
           <SelectValue :placeholder="rt.assetById(assetId)?.name || assetId || $t('audit.asset')" />
         </SelectTrigger>
         <SelectContent class="au-pop" position="popper" :side-offset="4">
-          <div class="au-pop-filter" @keydown.stop>
+          <!-- stopPropagation shields the filter input from reka's typeahead
+               nav — but Escape must REACH reka to close the popup, so only
+               swallow non-Escape keys -->
+          <div
+            class="au-pop-filter"
+            @keydown="(e: KeyboardEvent) => { if (e.key !== 'Escape') e.stopPropagation() }"
+          >
             <input
               v-model="assetFilter"
               class="au-pop-filter-input"
