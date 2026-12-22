@@ -95,10 +95,16 @@ Key settings:
 - `data_freshness_s` / `max_empty_windows` — data-trust gate thresholds.
 - `providers.*.timeout_s` — budget for a **single agent iteration**, not the
   whole run; the total ceiling is `total_timeout_s` (0 = auto = `timeout_s` × 3,
-  matching nanobot's continuation cap). Thinking models (qwen3 family) can
-  spend 2 truncated turns on reasoning before the answer — keep `timeout_s`
-  ≥ 300 and `max_tokens` ≥ 4096 for them, or learn/report will fail out of
-  the box. Non-thinking models can go lower.
+  matching nanobot's continuation cap). Thinking models (qwen3.5 family) can
+  spend 2 truncated turns on reasoning before the answer — field-tested
+  minimums are `timeout_s` ≥ 600 and `max_tokens` ≥ 8192 for them (4096 burns
+  all 3 continuations on reasoning and times out), or learn/report will fail
+  out of the box. Non-thinking models can go lower (the sample's routine
+  tier: 300 s / 4096).
+- `providers.*.context_tokens` — total context gate (input + output). The
+  sample sets 16384 for all three roles: oversized prompts are refused and
+  audited *before* the provider call instead of silently overflowing the
+  model's window. `0` disables the check (legacy behavior).
 
 ## 2. Docker / Compose
 
@@ -145,7 +151,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.0
+  ghcr.io/happy-momo/oxpecker:0.10.1
 ```
 
 With no config bind-mount the image boots its built-in eight-asset press-line
@@ -164,12 +170,29 @@ docker compose --profile llm up -d
 ```
 
 The profile adds an Ollama container plus a one-shot init job that pulls the
-models referenced by `nanobot.runtime.json` (first run downloads GBs; watch
-progress with `docker logs -f oxpecker-ollama-init`). Weights persist in
-`deploy/ollama/`; until they are ready, analysis degrades gracefully while
-ingestion keeps running. The one-command installer (`--with-llm`) writes the
-`.env` entry for you. Keep `OXPECKER_LLM_MODELS` in sync with
-`nanobot.runtime.json` if you change the model presets.
+models referenced by `nanobot.runtime.json` — by default `qwen3.5:4b`
+(thinking: learn/reports) and `qwen3:4b-instruct` (fast: Q&A/routine). First
+run downloads ~6 GB; watch progress with
+`docker logs -f oxpecker-ollama-init`. Weights persist in `deploy/ollama/`;
+until they are ready, analysis degrades gracefully while ingestion keeps
+running. The one-command installer (`--with-llm`) writes the `.env` entry
+for you. Keep `OXPECKER_LLM_MODELS` in sync with `nanobot.runtime.json` if
+you change the model presets.
+
+**GPU passthrough (NVIDIA hosts, recommended).** By default the ollama
+container runs on **CPU** — usable, but a 4B thinking learn pass can take
+many minutes and hit the timeout budget. With the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+installed, add the checked-in GPU override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile llm up -d
+```
+
+Field reference: an 8 GB laptop GPU (RTX 2000 Ada) runs both 4B models
+(one resident at a time, ~5.8 GB peak) — interactive Q&A in 6–20 s, learn
+passes in 1–5 min. See [LLM setup](../docs/llm-setup.md) for the full
+latency table.
 
 ### 2.2 Press-line simulator (`sim` profile)
 

@@ -17,7 +17,7 @@ Deterministic measurement · data-trust gates · grounded LLM interpretation · 
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
-[![Tests](https://img.shields.io/badge/tests-495%20collected-2ea44f?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-596%20collected-2ea44f?style=flat-square)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](oxpecker/server/app.py)
@@ -114,7 +114,7 @@ Oxpecker separates the two jobs:
 | Numbers come from | the model (can hallucinate) | deterministic panels | **numpy — the model never computes a measurement** |
 | Stale / missing data | answered anyway | blank panel | **refused before the model call, reason audited** |
 | Plain-language answers | yes, untrustworthy | no | **status lines, deep reports, Q&A — grounded in the snapshot** |
-| Cost per window | full series through the model | no model cost | **zero-token fact layer; a local 7B-class model does routine work** |
+| Cost per window | full series through the model | no model cost | **zero-token fact layer; two local 4B models split fast Q&A from deep thinking** |
 | Audit trail | prompt logs at best | panel history | **snapshot JSON + append-only runlog + git-versioned knowledge** |
 | Learns each machine | no | no | **per-asset `MEMORY.md`, operator feedback, quality-gated** |
 
@@ -142,11 +142,13 @@ connect → collect → analyze (numpy) → gate (trust decision) → interpret 
    exception: a thin window that already carries a deterministic
    warn/critical verdict passes *degraded* with an explicit low-confidence
    annotation — a real alarm is never buried by a coverage verdict.
-4. **Interpret.** Task-routed providers: routine monitoring on a local
-   Ollama model, deep reports on a stronger online model. On timeout or API
+4. **Interpret.** Task-routed providers: interactive Q&A and routine
+   summaries on a fast non-thinking local model (seconds), learning and
+   deep reports on a thinking model — local or online. On timeout or API
    failure the gateway falls back locally and stamps `degraded: true` plus
    the provider actually used. Context is bounded: compressed snapshot,
-   asset profile, a capped slice of retrieved knowledge — never raw series.
+   asset profile, a relevance-ranked slice of knowledge, all under a
+   declared total-context gate — never raw series.
 5. **Learn.** A scheduled pass distills observed behavior — real operating
    limits, fault precursors, maintenance outcomes — into a git-versioned
    per-asset `MEMORY.md`. A configurable soft/strict learn gate keeps
@@ -296,7 +298,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.0
+  ghcr.io/happy-momo/oxpecker:0.10.1
 curl -fsS http://localhost:8000/api/health
 ```
 

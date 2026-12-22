@@ -24,19 +24,22 @@ silently degrades. The preset names referenced by `providers.*.model_preset`
 
 Task routing (defaults from `config.sample.json`):
 
-- `routine` — frequent status lines → cheap/local model
-- `offline` — fallback when the online provider fails → local model
-- `online` — deep reports → stronger model
+- `routine` — interactive Q&A and routine summaries → **fast non-thinking
+  model** (`ollama-instruct`), so operator questions come back in seconds
+- `offline` — fallback when the online provider fails → local thinking model
+- `online` — deep reports and learning → **thinking model** (`ollama-qwen`)
+  for the best grounded quality
 
 On timeout/API failure the gateway falls back to the local tier and stamps
 `degraded: true` plus the provider actually used on the output.
 
 ## Route A: local Ollama (offline)
 
-1. Install [Ollama](https://ollama.com) and pull a model, e.g.:
+1. Install [Ollama](https://ollama.com) and pull the two production models:
 
 ```bash
-ollama pull qwen3.5:4b
+ollama pull qwen3.5:4b          # thinking — learn / deep reports (quality tier)
+ollama pull qwen3:4b-instruct   # non-thinking — Q&A / routine (speed tier)
 ```
 
 2. `nanobot.runtime.json` — note that `apiBase`/`apiKey` live under
@@ -55,6 +58,12 @@ ollama pull qwen3.5:4b
     "ollama-qwen": {
       "provider": "ollama",
       "model": "qwen3.5:4b",
+      "max_tokens": 8192,
+      "temperature": 0.1
+    },
+    "ollama-instruct": {
+      "provider": "ollama",
+      "model": "qwen3:4b-instruct",
       "max_tokens": 4096,
       "temperature": 0.1
     }
@@ -69,27 +78,61 @@ ollama pull qwen3.5:4b
 }
 ```
 
-> **Thinking models need headroom.** Models like `qwen3.5` / `gemma4` spend
-> output tokens on an internal reasoning chain first; with `max_tokens`
-> below ~2048 the visible answer can come back empty. Keep presets at
-> `max_tokens >= 2048` for them.
+> **Thinking models need real headroom.** Models like `qwen3.5` spend
+> output tokens on an internal reasoning chain first, and nanobot continues
+> a truncated turn up to 3 times. Field-tested: with `max_tokens: 4096` a
+> learn pass burned all 3 continuations on reasoning and hit the deadline;
+> `8192` finished in one turn. Keep thinking presets at **`max_tokens >=
+> 8192`**. Non-thinking models are fine at 4096.
 
-3. `config.json` — route all three tasks to the local preset (fully offline
-   operation):
+3. `config.json` — route tasks by tier (fully offline operation, the
+   shipped sample defaults):
 
 ```json
 {
   "defaults": { "config_path": "nanobot.runtime.json" },
+  "memory_index": "fts",
   "providers": {
-    "online":  { "model_preset": "ollama-qwen", "timeout_s": 180, "max_tokens": 4096 },
-    "offline": { "model_preset": "ollama-qwen", "timeout_s": 180, "max_tokens": 2048 },
-    "routine": { "model_preset": "ollama-qwen", "timeout_s": 90,  "max_tokens": 2048 }
+    "online":  { "model_preset": "ollama-qwen",     "timeout_s": 600, "max_tokens": 8192, "context_tokens": 16384 },
+    "offline": { "model_preset": "ollama-qwen",     "timeout_s": 600, "max_tokens": 8192, "context_tokens": 16384 },
+    "routine": { "model_preset": "ollama-instruct", "timeout_s": 300, "max_tokens": 4096, "context_tokens": 16384 }
   }
 }
 ```
 
-A 7B-class local model handles routine work; the fact layer never calls a
-model at all.
+Two knobs worth keeping:
+
+- **`context_tokens: 16384`** — the total context gate (input + output).
+  Report/QA/learn share one pre-flight: auxiliary blocks are trimmed to fit
+  and an oversized prompt is refused *before* the provider call, audited as
+  `prompt_too_large`. `0` (the legacy default) disables the check entirely.
+- **`memory_index: "fts"`** — retrieved knowledge is ranked by SQLite FTS5
+  BM25 relevance to the question instead of "most recent sections": better
+  grounding, fewer wasted context tokens. Falls back to keyword ranking
+  automatically when the sqlite build lacks FTS5.
+
+`timeout_s` budgets a **single agent iteration**, not the whole run; the
+_total_ ceiling is `timeout_s × 3` (nanobot's continuation cap). That is why
+the thinking tier gets 600 s — see the
+[deployment guide](../deploy/README.md#1-manual-deployment-prepare-the-configuration).
+
+### Reference hardware and latency (field-measured)
+
+Measured on a laptop RTX 2000 Ada (8 GB VRAM), both models 4B-class, Ollama
+GPU inference, warm model:
+
+| Task | Tier | Typical latency |
+|---|---|---|
+| Interactive Q&A | `qwen3:4b-instruct` | **6–20 s** |
+| Learn pass | `qwen3.5:4b` thinking | 1–5 min (long reasoning chains) |
+| Deep report | `qwen3.5:4b` thinking | minutes — run on cron, not interactively |
+
+Peak VRAM ~5.8 GB with one model resident — an 8 GB card fits; two 4B
+models do NOT fit simultaneously, so Ollama swaps them (first call after a
+swap pays a reload). CPU-only inference works but multiplies these numbers
+several-fold — for Docker GPU passthrough see the
+[deployment guide](../deploy/README.md#21-optional-local-inference-llm-profile).
+The fact layer never calls a model at all.
 
 ## Route B: online API provider
 
@@ -119,7 +162,7 @@ key never lives in a file you might commit:
     "ollama-qwen": {
       "provider": "ollama",
       "model": "qwen3.5:4b",
-      "max_tokens": 4096,
+      "max_tokens": 8192,
       "temperature": 0.1
     }
   }
@@ -134,8 +177,9 @@ Inject the key in the service environment (never in version control):
 OPENAI_API_KEY=sk-...
 ```
 
-Keep the local preset as the `offline`/`routine` tier so degradation stays
-free and automatic. Other providers follow the same shape — see the
+Keep the local presets as the `offline`/`routine` tier so degradation stays
+free and automatic (point `routine` at `ollama-instruct` as in Route A).
+Other providers follow the same shape — see the
 [nanobot provider docs](https://github.com/HKUDS/nanobot) for the supported
 list and their `apiBase` conventions.
 

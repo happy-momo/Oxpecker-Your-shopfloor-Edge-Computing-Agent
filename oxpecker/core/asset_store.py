@@ -133,12 +133,15 @@ class AssetStore:
         self._file_cache: dict[Path, tuple[float, int, Any]] = {}
         # v0.8.6: throttled dir-size cache for /stats (path -> (monotonic, bytes))
         self._dir_sizes: dict[Path, tuple[float, int]] = {}
-        # (mtime, size)-keyed snapshot LISTING cache. /stats and /metrics count
-        # snapshots per poll; glob+sort over a full retention dir (tens of
-        # thousands of files) took seconds ON the event loop, stalling every
-        # other request. Keyed by the dir's own mtime+size: a create/delete
-        # changes both on POSIX and Windows; content edits don't affect names.
-        self._snap_lists: dict[Path, tuple[float, int, list[Path]]] = {}
+        # (mtime_ns, entry count)-keyed snapshot LISTING cache. /stats and
+        # /metrics count snapshots per poll; glob+sort over a full retention dir
+        # (tens of thousands of files) took seconds ON the event loop, stalling
+        # every other request. The dir's st_size is NOT part of the key: NTFS
+        # defers directory-size updates, so a delete could leave (mtime, size)
+        # unchanged and hide the truth (flaky under load). st_mtime_ns gives
+        # 100 ns resolution; the cheap entry count (scandir, no sort/parse)
+        # catches same-tick create+delete pairs. Content edits don't affect names.
+        self._snap_lists: dict[Path, tuple[int, int, list[Path]]] = {}
         # M-2 (0.8.8): master switch for the audit ledger. The config flag
         # used to gate only PRUNING — operators setting runlog_enabled=false
         # to save disk/IO kept writing every row anyway. Flipped by
@@ -486,10 +489,13 @@ class AssetStore:
         return snap if isinstance(snap, dict) else None
 
     def list_snapshots(self, asset_id: str, limit: int = 50) -> list[Path]:
-        """Newest-first snapshot files, cached by the dir's (mtime, size).
+        """Newest-first snapshot files, cached by (dir mtime_ns, entry count).
 
         The listing only changes when a file is created or deleted, which
         bumps the directory's mtime — content rewrites don't affect names.
+        The entry count is a second guard for coarse/deferred filesystem
+        metadata (NTFS under load); counting dirents skips the glob+sort+stat
+        work this cache exists to avoid.
         Lock-guarded like the other caches (worker threads share them).
         The returned list is a fresh slice; callers may mutate it freely.
         """
@@ -497,7 +503,8 @@ class AssetStore:
         with self._lock:
             try:
                 st = d.stat()
-                key = (st.st_mtime, st.st_size)
+                count = sum(1 for _ in os.scandir(d))
+                key = (st.st_mtime_ns, count)
             except OSError:
                 return []
             cached = self._snap_lists.get(d)

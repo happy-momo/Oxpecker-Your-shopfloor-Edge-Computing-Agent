@@ -16,7 +16,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
-[![Tests](https://img.shields.io/badge/tests-495%20collected-2ea44f?style=flat-square)](../tests/)
+[![Tests](https://img.shields.io/badge/tests-596%20collected-2ea44f?style=flat-square)](../tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
@@ -98,7 +98,7 @@ Oxpecker 把两件事分开：
 | 数字从哪里来 | 模型生成（可能幻觉） | 确定性面板 | **numpy——模型永远不算测量值** |
 | 数据过期/缺失 | 照样自信作答 | 面板留白 | **模型调用前拒绝，原因入审计** |
 | 自然语言答案 | 有，但不可信 | 无 | **状态行、深度报告、问答——全部以快照为据** |
-| 每窗口成本 | 全量时序过模型 | 无模型成本 | **事实层零 token；例行工作交给本地 7B 级模型** |
+| 每窗口成本 | 全量时序过模型 | 无模型成本 | **事实层零 token；两个本地 4B 模型分担快速问答与深度思考** |
 | 可审计性 | 最多留提示词日志 | 面板历史 | **快照 JSON + 追加式账本 + git 版本化知识** |
 | 了解每台设备 | 否 | 否 | **逐资产 `MEMORY.md`、操作员反馈、质量门禁** |
 
@@ -122,10 +122,11 @@ Oxpecker 与现有 SCADA/Grafana 体系互补：在已有遥测之上叠加解�
 3. **门禁。** 问答或深度报告前，读取门禁检查快照的存在性、新鲜度、覆盖率
    和样本充足性。一个刻意的例外：单薄窗口若已携带确定性 warn/critical
    判定，则**降级放行**并附明确的低置信标注——真实告警不会被覆盖率判定吞掉。
-4. **解读。** 按任务路由 Provider：例行监控走本地 Ollama，深度报告走更强的
-   在线模型。超时或 API 失败时网关自动回退本地，并盖 `degraded: true` 章、
-   标记实际使用的 Provider。上下文有界：压缩快照、设备档案、有上限的知识
-   片段——永远不是原始时序。
+4. **解读。** 按任务路由 Provider：交互问答与例程摘要走快速非 thinking
+   本地模型（秒级），学习与深度报告走 thinking 模型——本地或在线皆可。
+   超时或 API 失败时网关自动回退本地，并盖 `degraded: true` 章、
+   标记实际使用的 Provider。上下文有界：压缩快照、设备档案、按相关性
+   排序的知识片段，全部受声明式上下文总闸约束——永远不是原始时序。
 5. **学习。** 定时任务把观察到的行为——实际运行上下限、故障先兆、维护
    效果——蒸馏进 git 版本化的逐资产 `MEMORY.md`。可配置的 soft/strict 学习
    门禁把低质量输入挡在已验证知识之外；回顾评估循环量化学到的知识是否真的
@@ -264,7 +265,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.0
+  ghcr.io/happy-momo/oxpecker:0.10.1
 curl -fsS http://localhost:8000/api/health
 ```
 

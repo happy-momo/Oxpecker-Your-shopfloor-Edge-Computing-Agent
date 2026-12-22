@@ -272,8 +272,8 @@ Per-provider keys 每个 Provider 的可配键：
 | Key | Default | Meaning 说明 |
 |---|---|---|
 | `model_preset` / `model` | — | Runtime preset name, or a direct model override 预设名或直接指定模型 |
-| `timeout_s` | `240` | Per-call client timeout. A deep report on a small local model can take 90–135 s (longer under contention); setting this too low burns the generation anyway — the provider keeps producing after the client leaves. 客户端超时不会停止模型生成，过小只会白烧算力 |
-| `max_tokens` | `4096` | Output budget; runaway output is hard-truncated and flagged 输出预算，超出截断并标记 |
+| `timeout_s` | `300` | Budget for a **single agent iteration**; the total ceiling is `total_timeout_s` (0 = auto = `timeout_s` × 3, nanobot's continuation cap). Thinking models can burn 2 truncated turns on reasoning — the sample gives them 600 s; setting this too low burns the generation anyway, the provider keeps producing after the client leaves. 单轮迭代预算，总兜底 ×3；thinking 模型样本配 600s，过小只会白烧算力 |
+| `max_tokens` | `4096` | Output budget; runaway output is hard-truncated and flagged. Thinking presets need **≥ 8192** (reasoning tokens count against the same budget). 输出预算，超出截断并标记；thinking 预设需 ≥8192 |
 | `context_tokens` | `0` (unknown) | Declared total context window (input+output). When set, report/QA/learn share one pre-flight: auxiliary blocks are trimmed to fit, and a prompt whose facts alone cannot fit is refused BEFORE the call and audited as `prompt_too_large`. `0` keeps the legacy no-budget behavior. 声明后三路共用同一预算预检，超限先拒后审，不烧 Provider |
 
 Scheduling advice 调度建议: stagger `deep_report_cron` and `learn_cron`

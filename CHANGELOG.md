@@ -4,6 +4,65 @@
 
 ---
 
+## 0.10.1 — 2026-12-22（LLM 生产参数定型：上下文总闸 + FTS 检索 + QA/例程分流 instruct）
+
+真实硬件（RTX 2000 Ada Laptop 8GB）上的 AI 可靠性实测矩阵驱动的发布：
+两个真实失败机制根治后，qwen3.5:4b（thinking）定为生产质量档，
+qwen3:4b-instruct 定为交互速度档，最优参数固化进入库文件——clone 即最优。
+
+### 输出预算与时限（87a37c6）
+
+- **thinking 输出预算饥饿根治**：`nanobot.runtime.json` 的 ollama-qwen
+  `max_tokens` 4096→8192。实测 4096 时 learn 把 3 轮截断续写全烧在思考链上
+  然后撞 600s 看门狗（思考 token 计入输出预算）；8192 后单轮写完，
+  同场景 389.7s→常规 99s。
+
+### 三项优化（0a2ed96）
+
+- **context_tokens=16384（三角色）**：补上上下文总预算预检总闸。此前
+  providers 未配置（=0 时 preflight 直接跳过），MEMORY.md 增长可无声挤爆
+  窗口。实测 learn 输入 9706 tokens，预检真实工作。
+- **memory_index: off→fts**：知识检索升级为 SQLite FTS5 BM25 按问题相关性
+  排序（无 FTS5 自动降级 keywords），检索更准、窗口更省。
+- **QA/例程分流 instruct**：新增 ollama-instruct preset（qwen3:4b-instruct/
+  4096/0.1），routine 角色改指向它（300s）；learn/report 保持 thinking
+  （600s/8192）。实测 QA 6.5–17s vs thinking 33–178s，交互提速约 10×。
+- **QA 交付纪律**：系统提示词明令正文直接给完整答案、禁止用 message()
+  工具交付后只留回执——实测 instruct 偶发 22 字符空洞回执的根因（短答案
+  低于 B9 恢复阈值漏网），修复后 3/3 实质回答。
+
+### 一键部署链路补齐
+
+- compose ollama-init / install.ps1 / install.sh 默认拉取列表改为
+  `qwen3.5:4b qwen3:4b-instruct`（与 runtime preset 对齐，均为 Ollama 官方可拉 tag）。
+- 新增 `deploy/docker-compose.gpu.yml`：NVIDIA 主机 opt-in GPU 直通 override
+  （默认 CPU 可跑不强制要求 GPU）。
+
+### 文档同步
+
+- llm-setup 重写：双模型分工、8192/600s 实测下限、context_tokens/fts 说明、
+  参考硬件与延迟表（8GB 显存，QA 6–20s，learn 1–5min）。
+- manual：`timeout_s` 默认 240→300 纠正 + 单轮迭代预算语义；thinking 预设
+  ≥8192 标注。双语部署指南：thinking 实测下限 600s/8192、GPU override、
+  中文版 NANOBOT_STREAM_IDLE_TIMEOUT_S 默认 300→900 纠正。
+- troubleshooting：空回答条目更新为两种机制（预算饥饿/工具交付回执）。
+- 双语 README：“7B 级”纠正为实测的 4B 双模型分工；Tests 徽章 495→596。
+
+### 缺陷修复
+
+- **快照列表缓存 NTFS 隐匿真相**：`list_snapshots` 的 (mtime, size) 目录键
+  在 Windows/NTFS 高负载下失效——目录 size 延迟更新、mtime 同 tick，带外
+  删除被缓存掩盖（/stats 计数与 QA 读门禁都信任该列表）。改键为
+  (st_mtime_ns, 目录项数)：100ns 分辨率 + scandir 廉价计数双保险，仍免
+  glob+sort。全量测试从偶发 1–2 红到连续两轮 596 全绿。
+
+### 兼容性
+
+存量配置零改动可加载；新参数全部在 config.sample.json / runtime 模板层，
+无代码行为变更（QA 提示词追加交付纪律除外）。镜像钉版同步 0.10.1。
+
+---
+
 ## 0.10.0 — 2026-12-19（冲压线仿真数据源重构：内置 simulator 移除，全链路真实 OPC UA）
 
 **破坏性变更**：内置 `simulator` 数据源类型整体移除（配置/HMI/错误码/测试）。

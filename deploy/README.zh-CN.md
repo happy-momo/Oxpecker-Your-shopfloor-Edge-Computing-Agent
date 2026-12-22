@@ -84,6 +84,15 @@ cp ../config.sample.json config.json
   部署时建议用 `OXPECKER_WORKSPACE` 环境变量覆盖到挂载卷。
 - `hmi_pin` —— 局域网暴露时**必须**启用 PIN（默认关闭）。
 - `data_freshness_s` / `max_empty_windows` —— 数据可信度门禁阈值。
+- `providers.*.timeout_s` —— **单轮 agent 迭代**的预算，不是整个任务的；
+  总兜底是 `total_timeout_s`（0 = 自动 = `timeout_s` × 3，对齐 nanobot
+  续写轮上限）。thinking 模型（qwen3.5 系）可能先用 2 轮截断续写思考——
+  实测最低要求 `timeout_s` ≥ 600、`max_tokens` ≥ 8192（4096 会把 3 轮续写
+  全烧在思考上然后超时），否则 learn/报告开箱即败。非 thinking 模型可以
+  更低（样本 routine 档：300s / 4096）。
+- `providers.*.context_tokens` —— 上下文总闸（输入+输出）。样本三角色均配
+  16384：超限提示词在调用 Provider **之前**拒绝并审计，不会静默挤爆模型
+  窗口。`0` 关闭预检（旧行为）。
 
 ## 2. Docker / Compose
 
@@ -113,7 +122,7 @@ docker compose up -d            # 直接拉取发布镜像（推荐，边缘机�
 | `OXPECKER_SIM_PORT` | `4840` | 宿主机发布的冲压线仿真器端口（`sim` profile） |
 | `OXPECKER_CREDENTIAL_KEY` | 空 | 加密连接器凭据的 Fernet 密钥；HMI 保存凭据后必需。生成：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OXPECKER_OLLAMA_API_BASE` | 空 | 在工作区副本中重写所有 loopback provider 的 `apiBase`（显式配置的远程网关不受影响）。`llm` profile 用 `http://ollama:11434/v1`；宿主机 Ollama 用 host-gateway 地址 |
-| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `300` | 须大于 `providers.timeout_s`，保证只有 Oxpecker 客户端超时先生效 |
+| `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `900` | 须大于网关总兜底（默认 `providers.timeout_s` × 3），保证只有 Oxpecker 客户端超时先生效 |
 
 镜像内已设 `OXPECKER_WORKSPACE=/data`——无论 `config.json` 怎么写，
 所有状态都落在挂载卷上。
@@ -125,7 +134,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.0
+  ghcr.io/happy-momo/oxpecker:0.10.1
 ```
 
 不挂配置时镜像用内置 demo 配置兜底：八台设备的冲压线演示——entrypoint
@@ -142,11 +151,26 @@ echo 'OXPECKER_OLLAMA_API_BASE=http://ollama:11434/v1' >> .env
 docker compose --profile llm up -d
 ```
 
-profile 追加 Ollama 容器 + 一次性初始化任务（拉取 `nanobot.runtime.json`
-引用的模型；首次下载数 GB，进度看 `docker logs -f oxpecker-ollama-init`）。
-权重持久化在 `deploy/ollama/`；模型就绪前分析优雅降级，采集不受影响。
-一键脚本（`--with-llm`）会自动写好这条 `.env`。修改模型预设时请同步
-`OXPECKER_LLM_MODELS` 与 `nanobot.runtime.json`。
+profile 追加 Ollama 容器 + 一次性初始化任务，拉取 `nanobot.runtime.json`
+引用的模型——默认 `qwen3.5:4b`（thinking：learn/报告）与
+`qwen3:4b-instruct`（快速：问答/例程）。首次下载约 6 GB，进度看
+`docker logs -f oxpecker-ollama-init`。权重持久化在 `deploy/ollama/`；
+模型就绪前分析优雅降级，采集不受影响。一键脚本（`--with-llm`）会自动
+写好这条 `.env`。修改模型预设时请同步 `OXPECKER_LLM_MODELS` 与
+`nanobot.runtime.json`。
+
+**GPU 直通（NVIDIA 主机，推荐）。** 默认 ollama 容器跑 **CPU**——能用，
+但 4B thinking 模型一次 learn 可能要很多分钟甚至撞超时预算。装好
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+后，叠加仓库内的 GPU override：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile llm up -d
+```
+
+实测参考：8 GB 笔记本显卡（RTX 2000 Ada）可跑两个 4B 模型（同时驻留
+一个，峰值约 5.8 GB）——交互问答 6–20s，learn 1–5 分钟。完整延迟表见
+[LLM 接入](../docs/llm-setup.md)。
 
 ### 2.2 冲压线仿真器（`sim` profile）
 

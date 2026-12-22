@@ -31,13 +31,32 @@ Or use the published Docker image, which bundles the built HMI. The REST API
 gateway reports success with blank content.
 
 **Cause (most common with local thinking models):** models such as
-`qwen3.5` / `gemma4` spend output tokens on an internal reasoning chain
-first. With a small `max_tokens` (64–800) the budget is consumed before any
-visible content is emitted.
+`qwen3.5` spend output tokens on an internal reasoning chain first, and
+nanobot continues a truncated turn up to 3 times. With a small `max_tokens`
+the whole budget goes to reasoning: below ~2048 the answer comes back
+empty; at 4096 a learn pass can burn all 3 continuations and hit the
+deadline (field-observed).
 
-**Fix:** give thinking models `max_tokens >= 2048` in the nanobot runtime
-preset (see [LLM setup](llm-setup.md)). Routine tasks on non-thinking models
-can stay smaller.
+**Fix:** give thinking presets **`max_tokens >= 8192`** and
+**`timeout_s >= 600`** (see [LLM setup](llm-setup.md) — the shipped sample
+defaults already do). Routine tasks on non-thinking models are fine at
+4096 / 300 s.
+
+## The answer is just a receipt / 回答只有一句“已完成输出”
+
+**Symptom:** Q&A returns a short acknowledgement ("已根据当前数据完成回答
+与建议输出。", ~20 chars) instead of the actual answer; the runlog says `ok`.
+
+**Cause:** the model delivered the real answer through the `message()` tool
+and left only a chat receipt as its final text. The gateway recovers
+tool-delivered documents, but only when the payload is substantially larger
+than the final text — a short answer delivered that way slipped through
+(observed with non-thinking instruct models).
+
+**Fix:** the shipped QA system prompt now carries an explicit delivery
+discipline ("write the complete answer as your final reply text; do NOT
+deliver via message()"). If you customized the prompt, keep that clause.
+Also check you are on a release that includes it (≥ 0.10.1).
 
 ## Configured a provider but the gateway ignores it / 配置不生效
 
