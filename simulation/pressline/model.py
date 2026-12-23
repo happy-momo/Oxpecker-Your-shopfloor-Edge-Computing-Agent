@@ -313,8 +313,11 @@ class PressLineModel:
         val = idle + (peak - idle) * self._stroke_pulse(t)
         st = self._states[asset]
         if st.crash_since is not None and t >= st.crash_since:
-            # chipped die: sharp extra impact every stroke + raised baseline
-            val += 55.0 * self._stroke_pulse(t) + 8.0
+            # chipped die: sharp extra impact every stroke + raised baseline.
+            # The baseline must persist BETWEEN strokes: at the 1 s device tick
+            # a pulse-only signature lands on 1 isolated sample per stroke and
+            # the persistence filter (persist>=3) legitimately erases it.
+            val += 55.0 * self._stroke_pulse(t) + 160.0
         return val + self._noise(1.2)
 
     def _press_vibration(self, asset: str, t: float, base: float) -> float:
@@ -324,7 +327,8 @@ class PressLineModel:
         val += 2.6 * self._wear_ramp(asset, t)
         st = self._states[asset]
         if st.crash_since is not None and t >= st.crash_since:
-            val += 3.4 * self._stroke_pulse(t) + 0.8
+            # sustained rough running + per-stroke impact (see _press_current)
+            val += 3.4 * self._stroke_pulse(t) + 2.2
         return val
 
     def _oil_temp(self, asset: str, t: float, base: float) -> float:

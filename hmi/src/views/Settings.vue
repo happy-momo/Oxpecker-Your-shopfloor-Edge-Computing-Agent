@@ -21,6 +21,7 @@ import ObsPanel from '../components/ObsPanel.vue'
 import LocaleSwitch from '../components/LocaleSwitch.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ConfigurationManager from '../components/ConfigurationManager.vue'
+import NotificationManager from '../components/NotificationManager.vue'
 
 const rt = useRuntime()
 const { t } = useI18n()
@@ -172,6 +173,8 @@ async function logout(): Promise<void> {
 
     <div v-else class="st-grid">
       <ConfigurationManager />
+
+      <NotificationManager />
 
       <ObsPanel :title="$t('navTitles.settings')" class="settings-lang-panel">
         <div class="lang-row"><LocaleSwitch /></div>

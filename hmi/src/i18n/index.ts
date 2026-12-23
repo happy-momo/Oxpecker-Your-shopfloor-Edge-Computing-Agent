@@ -46,6 +46,10 @@ function detect(): Locale {
   return storedLocale() ?? browserLocale() ?? 'en-US'
 }
 
+// Message-schema generic gives compile-time key checking on both locales.
+// Keep the locale JSON key sets identical — a missing key surfaces here as
+// TS2719 (the two inferred schema types diverge) and cascades TS18046 across
+// every i18n.global use.
 type MessageSchema = typeof zhCN
 
 export const i18n = createI18n<[MessageSchema], 'zh-CN' | 'en-US'>({

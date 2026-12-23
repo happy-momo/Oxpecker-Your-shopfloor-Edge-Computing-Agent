@@ -122,14 +122,27 @@ def list_alerts(state: AppState, asset_id: str, *, include_acked: bool = False) 
     return [a for a in all_alerts if not a.get("acked")]
 
 
-async def acknowledge(state: AppState, asset_id: str, ts: float, note: str = "") -> bool:
+def clean_operator(operator: str) -> str:
+    """Sanitize an operator signature: strip control chars, bound to 64.
+
+    The name lands in the alert ledger, the runlog actor column and the
+    feedback text the learner consumes — an unbounded/control-char string
+    would be a ledger/prompt injection lever (same discipline as ack_note).
+    """
+    return "".join(ch for ch in operator if ch.isprintable()).strip()[:64]
+
+
+async def acknowledge(state: AppState, asset_id: str, ts: float, note: str = "",
+                      operator: str = "") -> bool:
     """Acknowledge an alert by its timestamp. Rewrites the JSONL in place.
 
     ``note`` records HOW the alert was handled — this is the raw material the
     learn loop turns into maintenance knowledge, so it is persisted on the alert
-    itself and echoed into the feedback ledger. Lock-guarded against concurrent
-    ingest (see _lock_for).
+    itself and echoed into the feedback ledger. ``operator`` records WHO
+    acknowledged (shift-crew attribution without full RBAC) as ``ack_by``.
+    Lock-guarded against concurrent ingest (see _lock_for).
     """
+    operator = clean_operator(operator)
     async with _lock_for(asset_id):
         p = _alerts_path(state.store, asset_id)
         recs = _read(state.store, asset_id)
@@ -140,6 +153,8 @@ async def acknowledge(state: AppState, asset_id: str, ts: float, note: str = "")
                 r["acked_at"] = time.time()
                 if note:
                     r["ack_note"] = note[:2000]
+                if operator:
+                    r["ack_by"] = operator
                 changed = True
         if changed:
             _write(state.store, p, recs)
@@ -147,13 +162,14 @@ async def acknowledge(state: AppState, asset_id: str, ts: float, note: str = "")
 
 
 async def acknowledge_many(state: AppState, asset_id: str, subject: str | None = None,
-                           note: str = "") -> int:
+                           note: str = "", operator: str = "") -> int:
     """Acknowledge every unacked alert of an asset (optionally one subject).
 
     Returns the number of alerts acknowledged. After a plant-wide outage an
     operator faces 20+ alerts; per-row acking alone makes the center unusable.
     Lock-guarded against concurrent ingest (see _lock_for).
     """
+    operator = clean_operator(operator)
     async with _lock_for(asset_id):
         p = _alerts_path(state.store, asset_id)
         recs = _read(state.store, asset_id)
@@ -167,6 +183,8 @@ async def acknowledge_many(state: AppState, asset_id: str, subject: str | None =
             r["acked_at"] = time.time()
             if note:
                 r["ack_note"] = note[:2000]
+            if operator:
+                r["ack_by"] = operator
             n += 1
         if n:
             _write(state.store, p, recs)
@@ -217,3 +235,12 @@ async def publish_alert(state: AppState, asset_id: str, snapshot: dict[str, Any]
         await state.bus.publish(KIND_ALERT, asset_id, payload=alert)
     except Exception:  # noqa: BLE001
         pass
+    # v0.11: push to the configured webhook channels (fire-and-forget — the
+    # dispatcher owns retries/audit and must never slow the scheduler tick).
+    # Defensive getattr: minimal test stand-ins without a notifier stay valid.
+    notifier = getattr(state, "notifier", None)
+    if notifier is not None:
+        try:
+            notifier.dispatch(alert)
+        except Exception:  # noqa: BLE001 — notifications must never break alerting
+            pass

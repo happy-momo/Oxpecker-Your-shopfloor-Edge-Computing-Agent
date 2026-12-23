@@ -147,6 +147,62 @@ export const deleteConnectorCredentials = (id: string) =>
 export const testConnector = (config: AssetConfigurationInput) =>
   api.post<ConnectorTestResult>('/api/connectors/test', config)
 
+// ---- alert notification channels (v0.11 generic JSON webhook) ---- //
+
+/** Public channel shape: routing fields + masked secret presence. The URL
+ *  (which may embed a DingTalk access_token) NEVER comes back in plaintext. */
+export interface NotificationChannel {
+  id: string
+  name: string
+  enabled: boolean
+  secret_ref: string
+  min_level: 'warn' | 'critical'
+  assets: string[]
+  subjects: string[]
+  template: string
+  timeout_s: number
+  cooldown_s: number
+  url_masked: string
+  secret_configured: boolean
+}
+
+export interface NotificationChannelInput {
+  id: string
+  name: string
+  enabled?: boolean
+  min_level?: 'warn' | 'critical'
+  assets?: string[]
+  subjects?: string[]
+  template?: string
+  timeout_s?: number
+  cooldown_s?: number
+  /** write-only secret; empty on update keeps the stored URL/headers */
+  url?: string
+  headers?: Record<string, string>
+}
+
+export interface NotificationsView {
+  channels: NotificationChannel[]
+  credential_store_available: boolean
+}
+
+export interface NotificationTestResult {
+  ok: boolean
+  status_code: number | null
+  error: string
+}
+
+export const fetchNotifications = () => api.get<NotificationsView>('/api/notifications')
+export const createNotificationChannel = (input: NotificationChannelInput) =>
+  api.post<{ id: string }>('/api/notifications', input)
+export const updateNotificationChannel = (id: string, input: NotificationChannelInput) =>
+  api.put<{ id: string }>(`/api/notifications/${encodeURIComponent(id)}`, input)
+export const deleteNotificationChannel = (id: string) =>
+  api.delete<{ deleted: boolean; warnings: string[] }>(
+    `/api/notifications/${encodeURIComponent(id)}`)
+export const testNotificationChannel = (id: string) =>
+  api.post<NotificationTestResult>(`/api/notifications/${encodeURIComponent(id)}/test`)
+
 // ---- point discovery (auto-scan + LLM suggestions) ---- //
 
 /** One discovered point from a protocol scan (OPC UA browse / Modbus probe /
@@ -261,25 +317,27 @@ export const ask = (id: string, question: string, allowStale = false) =>
   api.post<QaAnswer>(`/api/assets/${id}/ask`,
     { question, allow_stale: allowStale })
 
-/** Acknowledge one alert (epoch-seconds ts); note feeds the learn loop. */
-export const ackAlert = (id: string, ts: number, note = '') =>
-  api.post<any>(`/api/assets/${id}/alerts/${ts}/ack`, { ts, note })
+/** Acknowledge one alert (epoch-seconds ts); note feeds the learn loop,
+ * operator is the shift-crew signature persisted as ack_by + audit actor. */
+export const ackAlert = (id: string, ts: number, note = '', operator = '') =>
+  api.post<any>(`/api/assets/${id}/alerts/${ts}/ack`, { ts, note, operator })
 
 /** Bulk-ack one asset, optionally scoped to an alert subject (warn/critical/offline/stale). */
-export const ackAllAsset = (id: string, subject?: string | null, note = '') =>
-  api.post<any>(`/api/assets/${id}/alerts/ack-all`, { subject: subject || null, note })
+export const ackAllAsset = (id: string, subject?: string | null, note = '', operator = '') =>
+  api.post<any>(`/api/assets/${id}/alerts/ack-all`, { subject: subject || null, note, operator })
 
 /** Fleet-wide sweep across every asset (post-outage batch). */
-export const ackAllFleet = (note = '', subject?: string | null) =>
-  api.post<any>('/api/alerts/ack-all', { subject: subject || null, note })
+export const ackAllFleet = (note = '', subject?: string | null, operator = '') =>
+  api.post<any>('/api/alerts/ack-all', { subject: subject || null, note, operator })
 
 /** Update one metric's alarm bands → {changed: {field: [old, new]}, metric}. */
 export const patchThresholds = (id: string, metricKey: string, bands: ThresholdBands) =>
   api.patch<any>(`/api/assets/${id}/metrics/${metricKey}/thresholds`, bands)
 
-/** Operator feedback note — recorded and fed into the learn loop. */
-export const sendFeedback = (id: string, note: string) =>
-  api.post<any>(`/api/assets/${id}/feedback`, { note })
+/** Operator feedback note — recorded and fed into the learn loop.
+ * operator prefixes the note with the crew signature for attribution. */
+export const sendFeedback = (id: string, note: string, operator = '') =>
+  api.post<any>(`/api/assets/${id}/feedback`, { note, operator })
 
 // ---- downloads / task streams ---- //
 

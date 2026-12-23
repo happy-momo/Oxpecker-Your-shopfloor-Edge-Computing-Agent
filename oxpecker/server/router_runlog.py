@@ -26,6 +26,26 @@ async def _state(request: Request) -> AppState:
     return request.app.state.edge
 
 
+def _actor(operator: str) -> str:
+    """Audit actor with an optional operator signature: "hmi:张三".
+
+    The shared-PIN terminal cannot authenticate individuals; the signature is
+    the shift-crew attribution layer (WHO handled the 03:00 critical) — an
+    audit enrichment, not an identity claim. Empty keeps legacy "hmi".
+    """
+    from .alerts import clean_operator
+    name = clean_operator(operator)
+    return f"hmi:{name}" if name else "hmi"
+
+
+def _signed(operator: str, note: str) -> str:
+    """Prefix a feedback note with the operator's signature so the learn loop
+    (and MEMORY.md's 运维反馈记录) can attribute the correction to a person."""
+    from .alerts import clean_operator
+    name = clean_operator(operator)
+    return f"【{name}】{note}" if name else note
+
+
 @router.get("/assets/{asset_id}/feedback")
 async def list_feedback(request: Request, asset_id: str) -> Any:
     state: AppState = await _state(request)
@@ -39,6 +59,8 @@ class FeedbackIn(BaseModel):
     # surface) and onto every SSE subscriber; an unbounded 10MB note is a
     # memory/disk/bandwidth lever. 2000 chars covers any real operator note.
     note: str = Field(..., min_length=1, max_length=2000)
+    # optional operator signature (HMI enforces it; API stays compatible)
+    operator: str = Field(default="", max_length=64)
 
 
 @router.post("/assets/{asset_id}/feedback")
@@ -50,11 +72,12 @@ async def add_feedback(request: Request, asset_id: str, body: FeedbackIn) -> Any
     note = body.note.strip()
     if not note:
         return fail("note is required")
-    state.feedback.record(asset_id, note)
-    await state.bus.publish("feedback", asset_id, payload={"note": note})
+    recorded = _signed(body.operator, note)
+    state.feedback.record(asset_id, recorded)
+    await state.bus.publish("feedback", asset_id, payload={"note": recorded})
     from ..core.runlog import log_run_event
-    log_run_event(state.store, asset_id, "feedback", "ok",
-                  detail=note[:200], elapsed_s=round(time.time() - started, 3))
+    log_run_event(state.store, asset_id, "feedback", "ok", actor=_actor(body.operator),
+                  detail=recorded[:200], elapsed_s=round(time.time() - started, 3))
     return ok(data={"recorded": True})
 
 
@@ -133,6 +156,8 @@ class AckIn(BaseModel):
     # how the alert was handled — persisted on the alert AND fed to the learn
     # loop via the feedback ledger, closing the alert→action→knowledge chain
     note: str = Field(default="", max_length=2000)
+    # WHO handled it — persisted as ack_by + runlog actor (shift-crew audit)
+    operator: str = Field(default="", max_length=64)
 
 
 @router.post("/assets/{asset_id}/alerts/{ts}/ack")
@@ -142,18 +167,20 @@ async def ack_alert(request: Request, asset_id: str, ts: float, body: AckIn | No
         return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     started = time.time()
     note = (body.note.strip() if body and body.note else "")
+    operator = (body.operator if body else "")
     from .alerts import acknowledge
-    ok_res = await acknowledge(state, asset_id, ts, note=note)
+    ok_res = await acknowledge(state, asset_id, ts, note=note, operator=operator)
     # audit: who acknowledged what, when, and (optionally) how it was handled.
     # Without this row, "who confirmed the 03:00 critical" is unanswerable.
     from ..core.runlog import log_run_event
     log_run_event(state.store, asset_id, "ack", "ok" if ok_res else "no_data",
+                  actor=_actor(operator),
                   reason=f"ts={ts}" + (f" note={note[:150]}" if note else ""),
                   elapsed_s=round(time.time() - started, 3))
     if ok_res and note:
         # the operator's handling note is exactly the correction the learner
         # consumes — record it as feedback so the next learn pass sees it
-        state.feedback.record(asset_id, f"【告警处理】{note}")
+        state.feedback.record(asset_id, _signed(operator, f"【告警处理】{note}"))
     return ok(data={"acked": ok_res})
 
 
@@ -161,6 +188,7 @@ class AckAllIn(BaseModel):
     subject: str | None = Field(default=None,
                                 description="optional filter: ack only this subject (warn/critical/offline/stale)")
     note: str = Field(default="", max_length=2000)
+    operator: str = Field(default="", max_length=64)
 
 
 @router.post("/assets/{asset_id}/alerts/ack-all")
@@ -172,15 +200,19 @@ async def ack_all(request: Request, asset_id: str, body: AckAllIn | None = None)
     started = time.time()
     subject = body.subject if body and body.subject else None
     note = (body.note.strip() if body and body.note else "")
+    operator = (body.operator if body else "")
     from .alerts import acknowledge_many
-    n = await acknowledge_many(state, asset_id, subject=subject, note=note)
+    n = await acknowledge_many(state, asset_id, subject=subject, note=note, operator=operator)
     from ..core.runlog import log_run_event
     log_run_event(state.store, asset_id, "ack", "ok" if n else "no_data",
+                  actor=_actor(operator),
                   reason=f"bulk n={n}" + (f" subject={subject}" if subject else "")
                   + (f" note={note[:150]}" if note else ""),
                   elapsed_s=round(time.time() - started, 3))
     if n and note:
-        state.feedback.record(asset_id, f"【告警处理】批量确认 {n} 条{('[' + subject + ']') if subject else ''}：{note}")
+        state.feedback.record(asset_id, _signed(
+            operator,
+            f"【告警处理】批量确认 {n} 条{('[' + subject + ']') if subject else ''}：{note}"))
     return ok(data={"acked": n})
 
 
@@ -191,21 +223,24 @@ async def ack_all_fleet(request: Request, body: AckAllIn | None = None) -> Any:
     started = time.time()
     subject = body.subject if body and body.subject else None
     note = (body.note.strip() if body and body.note else "")
+    operator = (body.operator if body else "")
     from .alerts import acknowledge_many
     total = 0
     from ..core.runlog import log_run_event
     for asset in state.config.assets:
-        n = await acknowledge_many(state, asset.asset_id, subject=subject, note=note)
+        n = await acknowledge_many(state, asset.asset_id, subject=subject, note=note,
+                                   operator=operator)
         total += n
         # the handling note must only feed the learn loop for assets that
         # actually had alerts acknowledged — a blanket record would inject
         # unrelated "handling" text into every asset's knowledge base
         if n and note:
             state.feedback.record(
-                asset.asset_id,
-                f"【告警处理】批量确认 {n} 条{('[' + subject + ']') if subject else ''}：{note}")
+                asset.asset_id, _signed(
+                    operator,
+                    f"【告警处理】批量确认 {n} 条{('[' + subject + ']') if subject else ''}：{note}"))
         log_run_event(state.store, asset.asset_id, "ack",
-                      "ok" if n else "no_data",
+                      "ok" if n else "no_data", actor=_actor(operator),
                       reason=f"fleet-bulk n={n}",
                       elapsed_s=round(time.time() - started, 3))
     return ok(data={"acked": total})

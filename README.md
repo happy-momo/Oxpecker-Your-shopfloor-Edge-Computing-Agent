@@ -282,8 +282,22 @@ policy; operator feedback and alert acknowledgements feed learning;
 soft/strict learn gates; retrospective evaluation scores answer quality
 against historical snapshots.
 
+**Quality evidence** — `oxpecker benchmark` replays the press-line simulator
+offline through the real analytics engine and scores confusion matrices for
+both the deterministic layer (zero LLM) and the real-model judgment layer,
+with per-fault detection latency; same-seed reruns are byte-identical.
+Measured on 4,320 windows (6 scenarios × 3 seeds, local `qwen3.5:4b`, 153 LLM
+cases): engine false-alarm rate **0.0%**, miss rate 13.2% (all pre-threshold
+ramp-up windows of gradual wear; sudden die crashes detected within 60 s,
+100% recall); LLM layer 96.9% agreement with the engine. Full report:
+[docs/benchmarks/](docs/benchmarks/).
+
 **Operations** — browser HMI (PIN-protectable, desktop + mobile, EN/中文);
-alert acknowledgement with notes retained as feedback; cron-scheduled
+alert acknowledgement with notes retained as feedback and a mandatory
+operator signature (remembered per shift, audited as `hmi:<name>`);
+HMI-configurable alert webhook channels (generic JSON POST — WeCom/DingTalk/
+mail gateways via templates, secrets in the encrypted vault, retries, audit,
+and test send; works headless too); cron-scheduled
 reports/learning/evaluation identical across web, headless, and CLI modes;
 retention-capped storage sized for fanless PCs; one-command installers for
 Linux (Docker/systemd) and Windows (Docker/native venv); optional `--with-llm`
@@ -343,6 +357,7 @@ All commands take the config path first:
 | `oxpecker report config.json <asset>` | Deep report (strong/online provider) |
 | `oxpecker learn config.json [asset]` | Distill run history into `MEMORY.md` |
 | `oxpecker eval config.json [asset]` | One retrospective evaluation pass |
+| `oxpecker benchmark config.json [--llm]` | Offline quality benchmark: confusion matrices + detection latency |
 | `oxpecker ask config.json <asset> "question"` | Q&A against snapshot + knowledge |
 | `oxpecker feedback config.json <asset> "note"` | Record operator feedback |
 | `oxpecker serve config.json` | Supervisor loop, no HMI |

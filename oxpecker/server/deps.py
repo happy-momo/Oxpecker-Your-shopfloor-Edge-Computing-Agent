@@ -70,6 +70,7 @@ class AppState:
         self.feedback = graph.feedback
         self.eval_engine = graph.eval_engine
         self.supervisor = graph.supervisor
+        self.notifier = graph.notifier
 
     def heartbeat(self) -> None:
         """Stamp the scheduler-loop liveness (called once per tick)."""

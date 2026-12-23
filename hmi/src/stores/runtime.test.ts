@@ -117,7 +117,7 @@ describe('bulk ack mirrors the store, not just the server ledger', () => {
     const total = await rt.acknowledgeFleet('offline', '')
 
     expect(total).toBe(3)
-    expect(ackAllFleet).toHaveBeenCalledWith('', 'offline')
+    expect(ackAllFleet).toHaveBeenCalledWith('', 'offline', '')
     expect(a1.acked).toBe(true)
     expect(a2.acked).toBe(true)
     expect(acked.acked).toBe(true)          // already acked — untouched
@@ -140,11 +140,39 @@ describe('bulk ack mirrors the store, not just the server ledger', () => {
 
     expect(total).toBe(1)
     expect(ackAllAsset).toHaveBeenCalledTimes(1)
-    expect(ackAllAsset).toHaveBeenCalledWith('pump1', null, '已处理')
+    expect(ackAllAsset).toHaveBeenCalledWith('pump1', null, '已处理', '')
     expect(a1.acked).toBe(true)
     expect((a1 as any).ack_note).toBe('已处理')
     expect(a1.acked_at).toEqual(expect.any(Number))
     expect(a2.acked).toBe(false)
     expect(rt.unackedAlerts).toHaveLength(1)
+  })
+
+  it('passes the operator signature through and mirrors ack_by (v0.11)', async () => {
+    const rt = useRuntime()
+    const a1 = alert('pump1')
+    rt.overviewCards = [card('pump1')]
+    rt.alerts = [a1]
+    vi.mocked(ackAllAsset).mockResolvedValue({ acked: 1 })
+
+    await rt.acknowledgeMany(['pump1'], null, '已处理', '张三')
+
+    expect(ackAllAsset).toHaveBeenCalledWith('pump1', null, '已处理', '张三')
+    expect(a1.ack_by).toBe('张三')
+
+    // single ack: operator lands in the POST body AND the mirrored row
+    vi.mocked(api.post).mockResolvedValueOnce({ acked: true })
+    const a2 = { ...alert('pump1'), ts: 2 }
+    rt.alerts.push(a2)
+    await rt.acknowledge('pump1', 2, '更换联轴器', '李四')
+    expect(api.post).toHaveBeenCalledWith('/api/assets/pump1/alerts/2/ack',
+      { ts: 2, note: '更换联轴器', operator: '李四' })
+    expect(a2.ack_by).toBe('李四')
+
+    // feedback carries the signature too
+    vi.mocked(api.post).mockResolvedValueOnce({ recorded: true })
+    await rt.sendFeedback('pump1', '阈值偏保守', '王五')
+    expect(api.post).toHaveBeenCalledWith('/api/assets/pump1/feedback',
+      { note: '阈值偏保守', operator: '王五' })
   })
 })

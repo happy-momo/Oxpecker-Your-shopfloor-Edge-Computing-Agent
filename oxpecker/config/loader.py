@@ -8,6 +8,7 @@ human-editable and diff-friendly while still being validated into dataclasses.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from .model import (
     AdviserConfig,
     AssetSpec,
     MetricSpec,
+    NotificationChannelSpec,
     ProviderSpec,
     SourceSpec,
     SourceKind,
@@ -53,10 +55,58 @@ def asset_from_dict(d: dict[str, Any]) -> AssetSpec:
     )
 
 
+def notification_channel_from_dict(d: dict[str, Any]) -> NotificationChannelSpec:
+    """Parse + validate one notification channel (shared by loader and API).
+
+    Raises OxError with a stable code on any invalid field — the same
+    fail-fast discipline as the trust-chain enum switches: a typo must not
+    silently disable the night shift's only alert outlet.
+    """
+    import math
+    from ..errors import OxError
+    from ..core.notify import validate_template
+
+    channel_id = str(d.get("id", ""))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", channel_id):
+        raise OxError("notify_id_invalid")
+    name = str(d.get("name", "")).strip()
+    if not name:
+        raise OxError("notify_name_required")
+    min_level = str(d.get("min_level", "critical"))
+    if min_level not in ("warn", "critical"):
+        raise OxError("notify_min_level")
+    subjects = [str(s) for s in d.get("subjects", [])]
+    if any(s not in ("warn", "critical", "offline", "stale") for s in subjects):
+        raise OxError("notify_subject_invalid")
+    timeout_s = d.get("timeout_s", 10.0)
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) \
+            or not math.isfinite(timeout_s) or not 1 <= timeout_s <= 30:
+        raise OxError("notify_timeout_range")
+    cooldown_s = d.get("cooldown_s", 300)
+    if isinstance(cooldown_s, bool) or not isinstance(cooldown_s, int) \
+            or not 0 <= cooldown_s <= 86400:
+        raise OxError("notify_cooldown_range")
+    template = str(d.get("template", "") or "")
+    validate_template(template)
+    return NotificationChannelSpec(
+        id=channel_id,
+        name=name,
+        enabled=bool(d.get("enabled", True)),
+        secret_ref=str(d.get("secret_ref", "") or ""),
+        min_level=min_level,
+        assets=[str(a) for a in d.get("assets", [])],
+        subjects=subjects,
+        template=template,
+        timeout_s=float(timeout_s),
+        cooldown_s=int(cooldown_s),
+    )
+
+
 # keys load_config consumes at the top level (defaults/providers/assets/
 # sources are consumed separately and not listed here)
 _KNOWN_TOP_KEYS = frozenset({
     "workspace", "defaults", "providers", "assets", "sources",
+    "notification_channels",
     "monitor_interval_s", "window_assembly", "deep_report_cron",
     "learn_cron", "eval_cron", "eval_cases_per_asset",
     "eval_reviewer_role", "max_concurrent_jobs", "max_shard_size",
@@ -206,12 +256,27 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
             credentials=d.get("credentials", {}),
         ))
 
+    notification_channels: list[NotificationChannelSpec] = []
+    seen_channel_ids: set[str] = set()
+    for d in raw.get("notification_channels", []) or []:
+        channel = notification_channel_from_dict(d)
+        if channel.id in seen_channel_ids:
+            from ..errors import OxError
+            raise OxError("notify_id_exists")
+        seen_channel_ids.add(channel.id)
+        unknown_assets = set(channel.assets) - {a.asset_id for a in assets}
+        if unknown_assets:
+            from ..errors import OxError
+            raise OxError("notify_assets_unknown", ids=", ".join(sorted(unknown_assets)))
+        notification_channels.append(channel)
+
     return AdviserConfig(
         workspace=Path(raw.get("workspace", ".")),
         defaults=raw.get("defaults", {}),
         providers=providers,
         assets=assets,
         sources=sources,
+        notification_channels=notification_channels,
         monitor_interval_s=raw.get("monitor_interval_s", 60.0),
         window_assembly=raw.get("window_assembly", "legacy"),
         deep_report_cron=raw.get("deep_report_cron", "0 6 * * *"),

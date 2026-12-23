@@ -8,6 +8,7 @@ Commands:
     oxpecker learn <config> [asset]  run the historical-learning pass
     oxpecker ask <config> <asset> "<question>"   Q&A style status query
     oxpecker feedback <config> <asset> "<note>"  record operator feedback
+    oxpecker benchmark <config>      offline quality benchmark (confusion matrices)
     oxpecker serve <config>          run the long-lived supervisor loop
     oxpecker web <config> [--host H] [--port P]   serve the B/S HMI (FastAPI)
 
@@ -61,12 +62,13 @@ def _build(config_path: str | Path) -> "_Context":  # noqa: UP037 — forward re
     return _Context(
         g.config, g.store, g.gateway, g.report_gen, g.learner, g.qa,
         g.feedback, g.credential_vault, g.eval_engine, g.supervisor,
+        notifier=g.notifier,
     )
 
 
 class _Context:
     def __init__(self, config, store, gateway, report_gen, learner, qa, feedback,
-                 credential_vault, eval_engine=None, supervisor=None):
+                 credential_vault, eval_engine=None, supervisor=None, notifier=None):
         self.config = config
         self.store = store
         self.gateway = gateway
@@ -77,6 +79,7 @@ class _Context:
         self.credential_vault = credential_vault
         self.eval_engine = eval_engine
         self.supervisor = supervisor
+        self.notifier = notifier
 
 
 async def _cmd_setup(c: _Context) -> None:
@@ -185,9 +188,55 @@ async def _cmd_ask(c: _Context, asset_id: str, question: str) -> None:
         await c.gateway.aclose()
 
 
-async def _cmd_feedback(c: _Context, asset_id: str, note: str) -> None:
-    c.feedback.record(asset_id, note)
+async def _cmd_feedback(c: _Context, asset_id: str, note: str, operator: str = "") -> None:
+    from .server.alerts import clean_operator
+    name = clean_operator(operator)
+    c.feedback.record(asset_id, f"【{name}】{note}" if name else note)
     print(f"[feedback] recorded for {asset_id}")
+
+
+async def _cmd_benchmark(c: _Context, args) -> None:
+    """Offline quality benchmark in an isolated workspace (evidence tool).
+
+    Matrix A always runs (zero LLM); --llm adds the real-model judgment layer
+    through the shared QA path. Nothing touches the production workspace.
+    """
+    from .eval.benchmark import (DEFAULT_CASES, DEFAULT_SCENARIOS,
+                                 DEFAULT_SEEDS, DEFAULT_WINDOW_S,
+                                 run_benchmark)
+    scenarios = (tuple(s.strip() for s in args.scenarios.split(",") if s.strip())
+                 if args.scenarios else DEFAULT_SCENARIOS)
+    try:
+        seeds = (tuple(int(s) for s in args.seeds.split(",") if s.strip())
+                 if args.seeds else DEFAULT_SEEDS)
+    except ValueError:
+        raise SystemExit("--seeds must be comma-separated integers") from None
+    out_dir = Path(args.out) if args.out else Path("benchmark-out")
+    workspace = out_dir.resolve() / "workspace"
+    gateway = None
+    if args.llm:
+        gateway = c.gateway
+        await gateway.astart()
+    try:
+        report = await run_benchmark(
+            c.config, scenarios=scenarios, seeds=seeds,
+            duration_s=args.duration, window_s=DEFAULT_WINDOW_S,
+            cases=args.cases or DEFAULT_CASES, llm=args.llm, gateway=gateway,
+            workspace=workspace, out_dir=out_dir, progress=print)
+    except (RuntimeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
+    finally:
+        if gateway is not None:
+            await gateway.aclose()
+    m = report["matrix_engine"]
+    print(f"[benchmark] engine: n={m['n']} precision={m['precision']} "
+          f"recall={m['recall']} fpr={m['fpr']} fnr={m['fnr']}")
+    if report["llm"]:
+        b = report["llm"]["matrix"]
+        print(f"[benchmark] llm: n={b['n']} precision={b['precision']} "
+              f"recall={b['recall']} agreement={report['llm']['agreement_with_engine']}")
+    print(f"[benchmark] {report['n_windows']} windows; "
+          f"report: {out_dir / 'benchmark-report.md'}")
 
 
 class _ServeAlertSink:
@@ -231,6 +280,11 @@ async def _cmd_serve(c: _Context, *, max_ticks: int | None = None) -> None:
             if alert:
                 print(f"[serve] ALERT {asset.asset_id}: "
                       f"[{alert.get('subject')}] {alert.get('headline') or alert.get('reason')}")
+                # v0.11: headless serve pushes webhooks too — the night shift
+                # with no HMI open is exactly who notification channels exist
+                # for. Fire-and-forget; failures are audited by the dispatcher.
+                if c.notifier is not None:
+                    c.notifier.dispatch(alert)
         except Exception as exc:
             print(f"[serve] alert err {asset.asset_id}: {exc}")
 
@@ -359,6 +413,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("asset", nargs="?")
     p = add("ask", "Q&A"); p.add_argument("asset"); p.add_argument("question")
     p = add("feedback", "record feedback"); p.add_argument("asset"); p.add_argument("note")
+    p.add_argument("--operator", default="", help="operator signature for the audit trail")
+    pb = add("benchmark", "offline quality benchmark (press-line replay, confusion matrices)")
+    pb.add_argument("--scenarios", default="",
+                    help="comma-separated scenarios (default: healthy,wear,crash,story,network,estop)")
+    pb.add_argument("--seeds", default="", help="comma-separated integer seeds (default: 42,7,2026)")
+    pb.add_argument("--duration", type=float, default=1800.0,
+                    help="replay seconds per scenario/seed (default 1800)")
+    pb.add_argument("--cases", type=int, default=0,
+                    help="LLM cases per scenario/seed/asset/stratum (default 2)")
+    pb.add_argument("--llm", action="store_true", dest="llm",
+                    help="also score the real-model judgment layer (matrix B)")
+    pb.add_argument("--no-llm", action="store_false", dest="llm",
+                    help="deterministic engine layer only (default)")
+    pb.set_defaults(llm=False)
+    pb.add_argument("--out", default="", help="report output directory (default benchmark-out)")
     add("serve", "run supervisor loop")
     pw = add("web", "serve the B/S human-machine interface (FastAPI)")
     pw.add_argument("--host", default=None)
@@ -385,7 +454,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "ask":
             await _cmd_ask(c, args.asset, args.question)
         elif args.cmd == "feedback":
-            await _cmd_feedback(c, args.asset, args.note)
+            await _cmd_feedback(c, args.asset, args.note,
+                                operator=getattr(args, "operator", ""))
+        elif args.cmd == "benchmark":
+            await _cmd_benchmark(c, args)
         elif args.cmd == "serve":
             await _cmd_serve(c)
         elif args.cmd == "web":

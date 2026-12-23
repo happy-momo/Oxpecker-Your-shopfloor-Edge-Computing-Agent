@@ -23,6 +23,7 @@
   "report_number_check": "stamp",
   "memory_decay_s": 7776000,
   "runlog_enabled": true,
+  "notification_channels": [],
   "max_snapshots": 2000,
   "max_runlog_rows": 10000,
   "max_reports": 90,

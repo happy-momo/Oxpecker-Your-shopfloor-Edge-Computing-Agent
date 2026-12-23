@@ -27,6 +27,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Send } from '@lucide/vue'
 import { fetchAsset, patchThresholds, sendFeedback } from '../../api'
+import { loadOperator, saveOperator, cleanOperator, OPERATOR_MAX } from '../../utils/operator'
 import { apiMsg } from '../../i18n/apiMsg'
 import { useRuntime } from '../../stores/runtime'
 import { toast } from '../../stores/toast'
@@ -303,13 +304,19 @@ const downtime = computed<DowntimeWindow[]>(() =>
 // ----------------------------------------------------------------- feedback --
 const feedback = ref('')
 const feedbackSending = ref(false)
+// operator signature — required on the HMI, remembered across the shift
+// (shared localStorage key with AckDialog; one handover edit covers both)
+const fbOperator = ref(loadOperator())
+const fbOperatorClean = computed(() => cleanOperator(fbOperator.value))
 
 async function submitFeedback(): Promise<void> {
   const note = feedback.value.trim()
-  if (!note || feedbackSending.value) return
+  const op = fbOperatorClean.value
+  if (!note || !op || feedbackSending.value) return
   feedbackSending.value = true
   try {
-    await sendFeedback(props.assetId, note)
+    await sendFeedback(props.assetId, note, op)
+    saveOperator(op)
     toast(t('asset.feedbackSent'))
     feedback.value = ''
   } catch (e) {
@@ -370,6 +377,17 @@ async function submitFeedback(): Promise<void> {
       <!-- ─── footer: 提交反馈 ──────────────────────────────────────────────── -->
       <ObsPanel :title="$t('asset.feedback')">
         <div class="ts-fb">
+          <label class="ts-fb-op">
+            <span class="ts-k">{{ $t('ack.operatorLabel') }}</span>
+            <input
+              v-model="fbOperator"
+              type="text"
+              class="ts-fb-op-input"
+              :maxlength="OPERATOR_MAX"
+              :placeholder="$t('ack.operatorPlaceholder')"
+              autocomplete="off"
+            />
+          </label>
           <textarea
             v-model="feedback"
             class="ts-fb-input"
@@ -382,7 +400,7 @@ async function submitFeedback(): Promise<void> {
             <button
               type="button"
               class="ts-fb-btn"
-              :disabled="!feedback.trim() || feedbackSending"
+              :disabled="!feedback.trim() || !fbOperatorClean || feedbackSending"
               @click="submitFeedback"
             >
               <Send :size="13" :stroke-width="1.5" />
@@ -543,6 +561,16 @@ async function submitFeedback(): Promise<void> {
 
 /* ── feedback ── */
 .ts-fb { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ts-fb-op { display: flex; align-items: center; gap: 8px; }
+.ts-fb-op-input {
+  flex: 1; background: var(--bg2); border: 1px solid var(--line-2);
+  border-radius: var(--r-m); color: var(--tx-hi); font-size: 12px;
+  font-family: inherit; padding: 7px 12px;
+  box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.35);
+  transition: border-color .15s var(--ease-out), box-shadow .2s var(--ease-out);
+}
+.ts-fb-op-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ts-fb-op-input::placeholder { color: var(--tx-dim); }
 .ts-fb-input {
   width: 100%; background: var(--bg2); border: 1px solid var(--line-2);
   border-radius: var(--r-m); color: var(--tx-hi); font-size: 12px;
