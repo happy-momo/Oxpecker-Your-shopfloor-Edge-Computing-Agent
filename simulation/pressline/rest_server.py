@@ -22,6 +22,7 @@ like a dead PLC segment behind a live historian.
 from __future__ import annotations
 
 import asyncio
+import ssl
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, UTC
@@ -49,6 +50,10 @@ class PressLineRestServer:
     bind: str = "127.0.0.1"
     port: int = 8090
     api_key: str = ""
+    # optional TLS termination at the simulator itself (PEM cert + key);
+    # default (empty) keeps the plain-HTTP loopback behavior unchanged
+    ssl_certfile: str = ""
+    ssl_keyfile: str = ""
     _buffers: dict[str, deque[dict[str, Any]]] = field(default_factory=dict)
     _tasks: list[asyncio.Task] = field(default_factory=list)
     _runner: web.AppRunner | None = None
@@ -57,7 +62,8 @@ class PressLineRestServer:
 
     @property
     def base_url(self) -> str:
-        return f"http://{self.bind}:{self.port}"
+        scheme = "https" if self.ssl_certfile else "http"
+        return f"{scheme}://{self.bind}:{self.port}"
 
     def samples_url(self, asset_id: str) -> str:
         return f"{self.base_url}/api/assets/{asset_id}/samples"
@@ -67,6 +73,8 @@ class PressLineRestServer:
         return self._loop.time() - self._t0
 
     async def start(self) -> None:
+        if bool(self.ssl_certfile) != bool(self.ssl_keyfile):
+            raise ValueError("ssl_certfile and ssl_keyfile must be set together")
         self._loop = asyncio.get_running_loop()
         self._t0 = self._loop.time()
         for dev in DEVICES:
@@ -77,7 +85,12 @@ class PressLineRestServer:
         app.router.add_get("/api/assets/{asset_id}/samples", self._handle_samples)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
-        site = web.TCPSite(self._runner, self.bind, self.port)
+        ssl_context: ssl.SSLContext | None = None
+        if self.ssl_certfile and self.ssl_keyfile:
+            ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ssl_context.load_cert_chain(self.ssl_certfile, self.ssl_keyfile)
+        site = web.TCPSite(self._runner, self.bind, self.port,
+                           ssl_context=ssl_context)
         await site.start()
 
     async def stop(self) -> None:

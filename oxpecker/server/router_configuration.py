@@ -374,6 +374,13 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
         register_map = source.params.get("register_map")
         if not isinstance(register_map, dict) or set(register_map) != keys:
             raise OxError("cfg_source_register_map")
+        # mirror ModbusSource's opt-in watchdog range so a bad value is
+        # rejected at save time, not at the next scheduler tick
+        frozen_after_s = source.params.get("frozen_after_s", 0)
+        if isinstance(frozen_after_s, bool) or not isinstance(frozen_after_s, (int, float)) \
+                or not math.isfinite(frozen_after_s) \
+                or (frozen_after_s != 0 and not 1 <= frozen_after_s <= 3600):
+            raise OxError("modbus_frozen_after_range")
     asset = asset_from_dict(_asset_record(body))
     spec = SourceSpec(
         kind=source.kind,

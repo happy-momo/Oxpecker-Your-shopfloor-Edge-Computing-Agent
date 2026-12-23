@@ -449,6 +449,21 @@ def test_modbus_configuration_and_live_connection_test(
     assert rejected.status_code == 400
     assert len(json.loads(config_path.read_text(encoding="utf-8"))["assets"]) == 1
 
+    # frozen_after_s out of range must be rejected at SAVE time (mirrors
+    # ModbusSource), not at the next scheduler tick
+    bad_watchdog = {
+        **payload,
+        "asset_id": "pump3",
+        "source": {
+            **payload["source"],
+            "params": {**payload["source"]["params"], "frozen_after_s": 0.5},
+        },
+    }
+    rejected_watchdog = client.post("/api/assets", json=bad_watchdog, headers=headers)
+    assert rejected_watchdog.status_code == 400
+    assert rejected_watchdog.json()["code"] == "modbus_frozen_after_range"
+    assert len(json.loads(config_path.read_text(encoding="utf-8"))["assets"]) == 1
+
 
 def test_opcua_configuration_and_live_connection_test(
     tmp_path: Path, monkeypatch,
@@ -692,7 +707,7 @@ def test_configuration_edit_roundtrip_preserves_connector_mappings(tmp_path: Pat
                 },
             }})
     modbus = _asset("modbus", {
-        "timeout_s": 5, "unit_id": 1,
+        "timeout_s": 5, "unit_id": 1, "frozen_after_s": 60,
         "register_map": {"temp": {
             "area": "holding_registers", "address": 0, "type": "uint16",
         }},
@@ -712,6 +727,8 @@ def test_configuration_edit_roundtrip_preserves_connector_mappings(tmp_path: Pat
         "temp": "payload.temp"}
     assert by_id["asset-modbus"]["source"]["params"]["register_map"] == {
         "temp": {"area": "holding_registers", "address": 0, "type": "uint16"}}
+    # the opt-in watchdog param must survive redaction too (both allowlists)
+    assert by_id["asset-modbus"]["source"]["params"]["frozen_after_s"] == 60
 
     # 2) the full edit round-trip: PUT back exactly what GET returned. Before
     #    the fix the opcua payload had params == {} and this PUT failed with

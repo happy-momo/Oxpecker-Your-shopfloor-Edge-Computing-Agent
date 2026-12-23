@@ -4,7 +4,50 @@
 
 ---
 
-## 未发布 / Unreleased
+## 0.12.0 — 2026-12-23（多协议仿真 · Modbus 冻结看门狗 · 容量标定）
+
+单点部署产品的三项质量收尾：接 Modbus 的用户不再拿到已知会漏报的观测面，
+"一个盒子最多看几台设备"有实测答案，仿真产线覆盖全部 4 种协议。
+
+### Modbus 冻结值看门狗（opt-in，默认关闭零行为变化）
+
+- **背景**：Modbus 协议无设备时钟，寄存器冻结（设备静默但网关仍应答）时
+  样本持续打新戳、引擎持续判 healthy——已知漏报面。新增可选参数
+  `params.frozen_after_s`（0=关闭；有效范围 1..3600 秒）：连续读值完全
+  不变超过阈值后，样本附 `frozen_s` 注解，值一变化立即复位；
+  metric_errors 样本不参与判定。
+- **全链路可见**：分析快照 `state_reason` 追加 `values_frozen={x}s`，
+  HMI/报告/审计同源可见；保存时范围校验（router_configuration 与
+  ModbusSource 同规则，错误码 `modbus_frozen_after_range`），
+  GET 回显白名单同步（编辑往返不丢参数）。
+- **测试三层**：单元（冻结注解/复位/默认关闭/6 组非法参数）+ 真实
+  pymodbus 服务器集成（network 场景静默设备被标记、健康设备不受累，
+  分析引擎 state_reason 断言）+ API 配置往返与保存拒绝。
+
+### 单实例容量标定（实测 + 推荐硬件档）
+
+- 新增 `acceptance/capacity_probe.py`：走生产同源 `Supervisor.run_tick`
+  （分片并行 pull→analyze→真实归档 I/O），4 指标/1Hz/60s 窗口合成负载，
+  可注入设备读取延迟；LLM 层按设计拆分（信号量隔离已由 scale-out 回归证明）。
+- 实测（28 核工作站）：5/10/20/40/80 资产 tick p95 =
+  0.076/0.152/0.357/0.696/1.443s，healthy 100%——60s 周期下 80 资产仅占
+  2.4% 预算；200ms 慢读取 20 资产 p95 0.917s。**观测面不是瓶颈，LLM
+  解读消化率才是**（4b 单卡 ≈2.4 问/分钟）。结论文档
+  `docs/benchmarks/2026-12-23-single-instance-capacity.md`：入门盒子 ≤10
+  台、单卡 4b ≤8–10 台活跃设备、20–40 台配强模型、更多拆实例。
+
+### 仿真器安全端点加固
+
+- OPC UA SignAndEncrypt / REST TLS 的证书与私钥必须成对配置，只配一半
+  此前静默退回明文——现在启动即报错；新增 `tests/test_pressline_security.py`
+  4 项回归（加密会话真握手、TLS 真连接、半配置拒绝）。
+- MQTT 集成测试时序脆弱性根治：断言窗口锚定数据自身时间戳而非墙钟
+  （真实 broker 投递延迟 0.1–0.5s 会裁掉边界样本）。
+
+### 发布卫生
+
+- SECURITY.md 支持版本表从 0.8.x 修正为 latest release 口径；本版本起
+  恢复 tag/镜像与 CHANGELOG 同步发布（v0.11.0 漏打 tag 一并补）。
 
 ### 仿真产线多协议数据接口（Modbus TCP / MQTT / REST）
 
@@ -25,7 +68,7 @@
 - **混合 demo**：`config.demo.mixed.json` 把 8 资产分布到全部 4 种协议；
   `scripts/gen_demo_configs.py` 从 registers.py 生成 Modbus register_map，
   杜绝手抄错。
-- **测试**：`tests/test_pressline_interfaces.py` 17 项——真 pymodbus server /
+- **测试**：`tests/test_pressline_interfaces.py` 18 项——真 pymodbus server /
   真 amqtt broker / 真 aiohttp server × 生产连接器全链路（非 mock）+ 四协议
   等价性断言（Modbus 在量化容差内）；全量回归 675 绿。本机真机 E2E：四协议
   全链路 story 剧本（Modbus 崩刃告警 / MQTT 过热 critical / REST healthy /

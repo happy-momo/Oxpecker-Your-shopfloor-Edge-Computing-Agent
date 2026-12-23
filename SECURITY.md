@@ -9,7 +9,7 @@ workspace, or the way it talks to the plant network).
 
 | Version | Supported |
 |---|---|
-| latest `0.8.x` release | ✅ fixes and advisories |
+| latest `0.12.x` release | ✅ fixes and advisories |
 | older releases | ❌ please upgrade first, then re-test |
 
 ## Scope

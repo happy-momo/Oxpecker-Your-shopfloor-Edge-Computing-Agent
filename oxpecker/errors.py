@@ -60,6 +60,7 @@ _MSG: dict[str, str] = {
     "modbus_span": "Modbus metric {metric} address range exceeds the register space",
     "modbus_single_reg_word_order": "Modbus metric {metric} single-register data must not set word order",
     "modbus_timeout_range": "Modbus connection timeout must be between 1 and 30 seconds",
+    "modbus_frozen_after_range": "Modbus frozen_after_s must be 0 (off) or between 1 and 3600 seconds",
     "modbus_scale_name": "scale",
     "modbus_offset_name": "offset",
     "ingest_opcua_url_invalid": "OPC UA URL must be a valid opc.tcp:// URL",

@@ -93,7 +93,7 @@ _REDACT_ALLOWED_PARAMS: dict[str, set[str]] = {
         "client_private_key", "server_certificate",
     },
     SourceKind.MODBUS.value: {
-        "timeout_s", "unit_id", "register_map",
+        "timeout_s", "unit_id", "register_map", "frozen_after_s",
     },
 }
 
