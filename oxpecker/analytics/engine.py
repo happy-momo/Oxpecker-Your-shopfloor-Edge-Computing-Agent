@@ -445,6 +445,13 @@ def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
     node_error_samples = sum(
         1 for s in samples if isinstance(s.get("metric_errors"), list)
         and s["metric_errors"])
+    # opt-in connector watchdog (Modbus frozen_after_s): samples annotated
+    # "frozen_s" mean EVERY mapped value stayed identical that long while the
+    # server kept answering — a connected-but-stale device must be visible in
+    # state_reason, not read as healthy (acceptance observation #6)
+    frozen_max_s = max(
+        (float(s["frozen_s"]) for s in samples
+         if isinstance(s.get("frozen_s"), (int, float))), default=0.0)
     headline = _build_headline(asset, overall)
     duration_s = 0.0
     if ts_min and len(ts_min) > 1:
@@ -471,7 +478,8 @@ def analyze(asset: AssetSpec, samples: list[dict[str, Any]], *,
         status=status,
         trust=_trust_from_state(status),
         state_reason=_state_reason(results, hygiene_dropped=dropped,
-                                   node_error_samples=node_error_samples),
+                                   node_error_samples=node_error_samples,
+                                   frozen_max_s=frozen_max_s),
     )
     return snap
 
@@ -546,7 +554,7 @@ def _infer_data_state(results: list[MetricResult], coverage: float,
 
 
 def _state_reason(results: list[MetricResult], hygiene_dropped: int = 0,
-                  node_error_samples: int = 0) -> str:
+                  node_error_samples: int = 0, frozen_max_s: float = 0.0) -> str:
     reasons = [r.state_reason for r in results if r.state_reason]
     if hygiene_dropped:
         reasons.append(f"sample_hygiene_dropped={hygiene_dropped}")
@@ -554,6 +562,10 @@ def _state_reason(results: list[MetricResult], hygiene_dropped: int = 0,
         # how many samples carried connector-reported per-node read failures
         # (metric_errors) — a device answering partially, not missing entirely
         reasons.append(f"node_read_errors_in={node_error_samples} samples")
+    if frozen_max_s > 0:
+        # longest value-unchanged run reported by the connector watchdog:
+        # the device answers but its data stopped moving
+        reasons.append(f"values_frozen={frozen_max_s:g}s")
     return "; ".join(dict.fromkeys(reasons))[:200]  # dedupe, keep order
 
 

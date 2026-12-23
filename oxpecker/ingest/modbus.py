@@ -134,11 +134,25 @@ class ModbusSource(PollingSource):
             raise OxError("ingest_modbus_no_creds")
 
         params = spec.params
-        if set(params) - {"timeout_s", "unit_id", "register_map"}:
+        if set(params) - {"timeout_s", "unit_id", "register_map", "frozen_after_s"}:
             raise OxError("ingest_modbus_unsupported_params")
         timeout_s = _finite_number(params.get("timeout_s"), "timeout", 10)
         if not 1 <= timeout_s <= 30:
             raise OxError("modbus_timeout_range")
+        # opt-in value-change watchdog: Modbus responses carry no device
+        # clock, so a PLC that stops updating while the server keeps answering
+        # reads as healthy forever (acceptance observation #6). When EVERY
+        # mapped value stays identical for longer than frozen_after_s, the
+        # sample is annotated "frozen_s" for the analytics layer. Default 0
+        # keeps legacy behavior byte-for-byte; set >= 2x poll interval to
+        # avoid flagging naturally steady signals.
+        frozen_after_s = _finite_number(
+            params.get("frozen_after_s"), "frozen_after_s", 0.0)
+        if frozen_after_s != 0 and not 1 <= frozen_after_s <= 3600:
+            raise OxError("modbus_frozen_after_range")
+        self._frozen_after_s = frozen_after_s
+        self._last_values: dict[str, float] | None = None
+        self._unchanged_since: float | None = None
         unit_id = params.get("unit_id", 1)
         if isinstance(unit_id, bool) or not isinstance(unit_id, int) or not 0 <= unit_id <= 255:
             raise OxError("ingest_modbus_unit_id")
@@ -250,4 +264,30 @@ class ModbusSource(PollingSource):
         sample: Sample = {"ts": timestamp.isoformat(), **values}
         if errors:
             sample["metric_errors"] = errors
+        self._annotate_frozen(sample, values)
         return sample
+
+    def _annotate_frozen(self, sample: Sample, values: dict[str, Any]) -> None:
+        """Value-change watchdog (opt-in via params.frozen_after_s).
+
+        Compares the decoded values of consecutive reads; a run of identical
+        reads longer than the threshold annotates the sample with "frozen_s"
+        (seconds since the last observed change). Any value change resets the
+        clock. Only complete reads participate — a partially failing sample
+        neither extends nor breaks a frozen run (metric_errors already tells
+        that story).
+        """
+        if self._frozen_after_s <= 0:
+            return
+        if "metric_errors" in sample:
+            return
+        now = asyncio.get_running_loop().time()
+        if self._last_values is not None and values == self._last_values:
+            if self._unchanged_since is None:
+                self._unchanged_since = now
+            frozen_s = now - self._unchanged_since
+            if frozen_s >= self._frozen_after_s:
+                sample["frozen_s"] = round(frozen_s, 3)
+        else:
+            self._unchanged_since = None
+        self._last_values = dict(values)

@@ -73,6 +73,11 @@ class PressLineServer:
     model: PressLineModel
     bind: str = "127.0.0.1"
     port: int = 4840
+    # optional Basic256Sha256 SignAndEncrypt endpoint: PEM private key + DER
+    # certificate files. Default (empty) keeps the plaintext anonymous server
+    # byte-for-byte identical — the secure mode is opt-in for drills/tests.
+    certificate: str = ""
+    private_key: str = ""
     _srv: Server | None = None
     _tasks: list[asyncio.Task] = field(default_factory=list)
     _loop: asyncio.AbstractEventLoop | None = None
@@ -88,10 +93,18 @@ class PressLineServer:
         return self._loop.time() - self._t0
 
     async def start(self) -> None:
+        if bool(self.certificate) != bool(self.private_key):
+            raise ValueError("certificate and private_key must be set together")
         srv = Server()
         srv.set_endpoint(self.endpoint)
         srv.set_server_name("oxpecker-sim-pressline")
-        srv.set_security_IDs(["Anonymous"])
+        if self.certificate and self.private_key:
+            await srv.load_certificate(self.certificate)
+            await srv.load_private_key(self.private_key)
+            srv.set_security_policy([
+                ua.SecurityPolicyType.Basic256Sha256_SignAndEncrypt])
+        else:
+            srv.set_security_IDs(["Anonymous"])
         await srv.init()
         idx = await srv.register_namespace(NAMESPACE_URI)
         self._srv = srv

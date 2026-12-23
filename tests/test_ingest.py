@@ -207,6 +207,81 @@ def test_modbus_single_register_failure_is_isolated_not_fatal() -> None:
     _run(run())
 
 
+async def test_modbus_frozen_watchdog_annotates_and_resets() -> None:
+    """Opt-in value-change watchdog (acceptance observation #6): a server that
+    keeps answering identical values must surface "frozen_s" once the run of
+    unchanged reads exceeds frozen_after_s; any value change resets the clock;
+    default (0) keeps samples byte-for-byte unchanged."""
+    import asyncio
+
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.ingest.modbus import ModbusSource
+
+    class _Response:
+        def __init__(self, word: int) -> None:
+            self.registers = [word]
+
+        def isError(self) -> bool:
+            return False
+
+    class _Client:
+        word = 321
+
+        async def read_holding_registers(self, address, count=1, device_id=1):
+            return _Response(self.word)
+
+    def _source(frozen_after_s: float | None) -> ModbusSource:
+        params: dict = {"register_map": {
+            "temp": {"area": "holding_registers", "address": 0, "type": "uint16"},
+        }}
+        if frozen_after_s is not None:
+            params["frozen_after_s"] = frozen_after_s
+        return ModbusSource(SourceSpec(
+            kind=SourceKind.MODBUS, asset_id="pump1",
+            url="modbus://server.test", params=params,
+        ))
+
+    client = _Client()
+    src = _source(1.0)
+    loop_now = asyncio.get_running_loop().time
+    first = await src._read_one_sample(client)
+    assert "frozen_s" not in first  # first read establishes the baseline
+    row = await src._read_one_sample(client)
+    assert "frozen_s" not in row  # unchanged run just started (< 1 s)
+    # backdate the unchanged-since marker past the threshold (deterministic,
+    # no sleep): the next identical read must annotate the frozen duration
+    src._unchanged_since = loop_now() - 2.0
+    row = await src._read_one_sample(client)
+    assert row["frozen_s"] >= 2.0
+    # a value change resets the watchdog
+    client.word = 322
+    row = await src._read_one_sample(client)
+    assert "frozen_s" not in row
+    assert src._unchanged_since is None
+
+    # default off: identical reads never annotate
+    off = _source(None)
+    for _ in range(4):
+        row = await off._read_one_sample(client)
+        assert "frozen_s" not in row
+
+
+@pytest.mark.parametrize("value", [0.5, -1, 3601, float("inf"), True, "60"])
+def test_modbus_frozen_after_s_range_validation(value) -> None:
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.ingest.modbus import ModbusSource
+
+    with pytest.raises(ValueError):
+        ModbusSource(SourceSpec(
+            kind=SourceKind.MODBUS, asset_id="pump1",
+            url="modbus://server.test",
+            params={"frozen_after_s": value, "register_map": {
+                "temp": {"area": "holding_registers", "address": 0,
+                         "type": "uint16"},
+            }},
+        ))
+
+
 def test_modbus_read_error_closes_client(monkeypatch) -> None:
     import asyncio
 

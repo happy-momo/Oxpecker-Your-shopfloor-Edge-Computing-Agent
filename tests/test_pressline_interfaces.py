@@ -185,6 +185,52 @@ async def test_modbus_silent_device_registers_freeze() -> None:
         await srv.stop()
 
 
+async def test_modbus_frozen_watchdog_flags_silent_device() -> None:
+    """Observation #6 closed: with frozen_after_s set, a connected-but-frozen
+    device is annotated frozen_s and the snapshot's state_reason surfaces it;
+    a healthy device on the SAME server stays unannotated."""
+    from oxpecker.analytics import analyze
+    from oxpecker.config.model import AssetSpec, MetricSpec
+
+    model = PressLineModel(scenario="network", seed=42)  # press_op50 silent
+    srv = PressLineModbusServer(model=model, port=_free_port())
+    await srv.start()
+
+    def _src(asset_id: str) -> ModbusSource:
+        return ModbusSource(SourceSpec(
+            kind=SourceKind.MODBUS, asset_id=asset_id, url=srv.url,
+            poll_interval_s=0.5,
+            params={"timeout_s": 5, "frozen_after_s": 1.0,
+                    "unit_id": registers.UNIT_IDS[asset_id],
+                    "register_map": registers.register_map_params(asset_id)},
+        ))
+
+    frozen = _src("press_op50")
+    live = _src("press_op30")
+    try:
+        now = datetime.now(UTC)
+        await frozen.pull(now - timedelta(seconds=1), now)
+        await live.pull(now - timedelta(seconds=1), now)
+        await asyncio.sleep(4.0)
+        end = datetime.now(UTC) + timedelta(seconds=1)
+        frozen_rows = await frozen.pull(end - timedelta(seconds=3), end)
+        live_rows = await live.pull(end - timedelta(seconds=3), end)
+        assert frozen_rows and live_rows
+        assert any("frozen_s" in row for row in frozen_rows)
+        assert all("frozen_s" not in row for row in live_rows)
+        # the analytics layer must make the freeze visible in state_reason
+        metrics = [MetricSpec(key=m.key, unit=m.unit)
+                   for m in DEVICE_BY_ID["press_op50"].metrics]
+        asset = AssetSpec(asset_id="press_op50", name="OP50",
+                          window_s=60, sample_freq_s=0.5, metrics=metrics)
+        snap = analyze(asset, frozen_rows, source="modbus")
+        assert "values_frozen=" in snap.state_reason
+    finally:
+        await frozen.aclose()
+        await live.aclose()
+        await srv.stop()
+
+
 # --------------------------------------------------------------------------- #
 # MQTT — real amqtt broker + real publisher + real MqttSource
 # --------------------------------------------------------------------------- #
@@ -221,8 +267,12 @@ async def test_mqtt_real_broker_envelope_decode() -> None:
         now = datetime.now(UTC)
         await src.pull(now - timedelta(seconds=1), now)
         await asyncio.sleep(4.0)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        rows = await src.pull(end - timedelta(seconds=3), end)
+        # Anchor the window to the newest received sample (device-clock
+        # domain, like collect_window for OPC UA): a wall-clock window can
+        # clip a broker-delayed publish at the boundary under load.
+        newest = max(ts for ts, _ in src._samples)
+        rows = await src.pull(newest - timedelta(seconds=3),
+                              newest + timedelta(seconds=1))
         assert len(rows) >= 2
         for row in rows:
             assert _metric_keys("robot_out") <= set(row)
@@ -261,7 +311,9 @@ async def test_mqtt_silent_device_stops_publishing() -> None:
         await silent.pull(now - timedelta(seconds=1), now)
         await live.pull(now - timedelta(seconds=1), now)
         await asyncio.sleep(4.0)
-        end = datetime.now(UTC) + timedelta(seconds=1)
+        # device-clock anchored window (see envelope test above)
+        newest = max(ts for ts, _ in live._samples)
+        end = newest + timedelta(seconds=1)
         assert await silent.pull(end - timedelta(seconds=3), end) == []
         assert await live.pull(end - timedelta(seconds=3), end)
     finally:
