@@ -4,6 +4,37 @@
 
 ---
 
+## 未发布 / Unreleased
+
+### 仿真产线多协议数据接口（Modbus TCP / MQTT / REST）
+
+- 冲压线仿真器新增 **3 种协议接口**（OPC UA / Modbus TCP / MQTT / REST 共 4
+  种），全部复用同一确定性物理模型，数值同源；现有 OPC UA 默认行为零变化。
+  CLI：`python -m simulation.pressline --protocol {opcua,modbus,mqtt,rest}`
+  （默认端口 4840/5020/1883/8090；mqtt 支持 `--broker` 外部 broker 或
+  `--with-broker` 内嵌 amqtt 一条命令演示；rest 支持 `--api-key` 鉴权）。
+- **Modbus TCP**：pymodbus ≥ 3.13 SimDevice/SimData 新 API；`registers.py` 是
+  寄存器布局单一事实源（unit_id 1..8、基址 ×100、int16+scale 有损量化、
+  op20 电流 float32 双寄存器大端、mode/fault_code 状态字 + running coil）。
+- **MQTT**：Sparkplug B 风格信封 topic `oxpecker/pressline/{asset_id}`，
+  `timestamp` 为 epoch 秒（浮点，匹配连接器数字分支按秒解释）+
+  `payload` 嵌套；断连 1s→30s 退避重连。
+- **REST/historians**：内存 ring buffer（每设备 ≈ 2h@1Hz），
+  `GET /api/assets/{id}/samples?start&end` 带 `data` 信封；400/404/401 错误
+  契约齐全。网络静默语义四协议一致（寄存器冻结/停发布/停追加/时间戳停滞）。
+- **混合 demo**：`config.demo.mixed.json` 把 8 资产分布到全部 4 种协议；
+  `scripts/gen_demo_configs.py` 从 registers.py 生成 Modbus register_map，
+  杜绝手抄错。
+- **测试**：`tests/test_pressline_interfaces.py` 17 项——真 pymodbus server /
+  真 amqtt broker / 真 aiohttp server × 生产连接器全链路（非 mock）+ 四协议
+  等价性断言（Modbus 在量化容差内）；全量回归 675 绿。本机真机 E2E：四协议
+  全链路 story 剧本（Modbus 崩刃告警 / MQTT 过热 critical / REST healthy /
+  OPC UA 计划停机）验证通过。
+- **依赖**：运行时依赖零变化；amqtt>=0.12 仅入 dev extras（测试/演示用
+  broker，生产建议 mosquitto/EMQX）；连接器代码（oxpecker/ingest/）零改动。
+
+---
+
 ## 0.11.0 — 2026-12-23（告警出口 · 质量证据 · 操作员署名）
 
 夜班不开 HMI 也能收到告警、误报/漏报率可答、"谁确认的"可追责——三项 P0

@@ -1,0 +1,568 @@
+{
+  "workspace": "workspace-demo-mixed",
+  "demo": true,
+  "monitor_interval_s": 30,
+  "window_assembly": "watermark",
+  "data_freshness_s": 1800,
+  "coverage_threshold": 0.8,
+  "max_empty_windows": 3,
+  "learn_gate": "soft",
+  "memory_index": "off",
+  "memory_conflict_policy": "flag",
+  "runlog_enabled": true,
+  "hmi_pin": "none",
+  "hmi_host": "0.0.0.0",
+  "hmi_port": 8000,
+  "providers": {},
+  "assets": [
+    {
+      "asset_id": "destacker",
+      "name": "OP10 拆垛磁力上料机",
+      "kind": "destacker",
+      "description": "冲压线入口拆垛上料单元,磁力分张 + 真空吸盘拾料,每冲次供一张板料。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "真空保持负压约 -68 kPa;高于 -30 kPa 提示吸盘泄漏或板料双张。",
+        "拾料周期与整线 10 SPM 节拍同步(6 s)。"
+      ],
+      "metrics": [
+        {
+          "key": "cycle_time_s",
+          "unit": "s",
+          "norm_min": 5.5,
+          "norm_max": 6.5,
+          "warn_max": 7.5,
+          "crit_max": 9.0,
+          "persist": 5,
+          "description": "拾料周期"
+        },
+        {
+          "key": "vacuum_kPa",
+          "unit": "kPa",
+          "norm_min": -75,
+          "norm_max": -40,
+          "warn_max": -30,
+          "crit_max": -20,
+          "persist": 5,
+          "description": "真空吸盘负压(负值,越接近 0 越差)"
+        },
+        {
+          "key": "motor_temp",
+          "unit": "degC",
+          "norm_max": 55,
+          "warn_max": 62,
+          "crit_max": 75,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "升降电机温度"
+        }
+      ]
+    },
+    {
+      "asset_id": "press_op20",
+      "name": "OP20 2000t 拉延主压机",
+      "kind": "press",
+      "description": "六连杆 2000t 拉延主压机,整线节拍源(10 SPM)。滑块振动历史偏高,疑似导轨磨损初期。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "主电机电流呈 待机→下压→冲压峰值→回程 循环波形,峰值约 320 A。",
+        "滑块振动超过 4.0 mm/s 历史上先于导轨修复出现。",
+        "液压系统压力随冲次脉动,均值约 210 bar。"
+      ],
+      "metrics": [
+        {
+          "key": "slide_vibration",
+          "unit": "mm/s",
+          "norm_max": 3.5,
+          "warn_max": 4.0,
+          "crit_max": 6.0,
+          "persist": 5,
+          "description": "滑块导轨振动速度 (ISO 10816-3)"
+        },
+        {
+          "key": "oil_temp",
+          "unit": "degC",
+          "norm_max": 55,
+          "warn_max": 60,
+          "crit_max": 68,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "液压油温"
+        },
+        {
+          "key": "oil_pressure_bar",
+          "unit": "bar",
+          "norm_min": 180,
+          "norm_max": 250,
+          "warn_min": 160,
+          "warn_max": 265,
+          "crit_min": 140,
+          "crit_max": 285,
+          "persist": 5,
+          "description": "液压系统压力"
+        },
+        {
+          "key": "motor_current_a",
+          "unit": "A",
+          "norm_max": 360,
+          "warn_max": 400,
+          "crit_max": 460,
+          "persist": 5,
+          "description": "主电机电流(冲压峰值)"
+        },
+        {
+          "key": "cycle_time_s",
+          "unit": "s",
+          "norm_min": 5.5,
+          "norm_max": 6.5,
+          "warn_min": 5.0,
+          "warn_max": 8.0,
+          "crit_min": 4.0,
+          "crit_max": 12.0,
+          "persist": 5,
+          "description": "实际冲次周期(节拍劣化指示)"
+        }
+      ]
+    },
+    {
+      "asset_id": "press_op30",
+      "name": "OP30 800t 修边压机",
+      "kind": "press",
+      "description": "800t 修边压机。修边模刃口状态直接影响电流冲击特征。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "模具崩刃会先出现每冲次电流/振动冲击尖峰,再出现工件毛刺。",
+        "刃口常规修磨周期 3 个月。"
+      ],
+      "metrics": [
+        {
+          "key": "slide_vibration",
+          "unit": "mm/s",
+          "norm_max": 3.0,
+          "warn_max": 3.6,
+          "crit_max": 5.5,
+          "persist": 3,
+          "description": "滑块导轨振动速度"
+        },
+        {
+          "key": "oil_temp",
+          "unit": "degC",
+          "norm_max": 52,
+          "warn_max": 58,
+          "crit_max": 66,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "液压油温"
+        },
+        {
+          "key": "motor_current_a",
+          "unit": "A",
+          "norm_max": 180,
+          "warn_max": 200,
+          "crit_max": 230,
+          "persist": 3,
+          "description": "主电机电流(崩刃冲击尖峰指示)"
+        },
+        {
+          "key": "cycle_time_s",
+          "unit": "s",
+          "norm_min": 5.5,
+          "norm_max": 6.5,
+          "warn_max": 8.0,
+          "crit_max": 12.0,
+          "persist": 5,
+          "description": "实际冲次周期"
+        }
+      ]
+    },
+    {
+      "asset_id": "press_op40",
+      "name": "OP40 800t 冲孔压机",
+      "kind": "press",
+      "description": "800t 冲孔压机,演示计划换模停机窗口(planned_downtime)。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "downtime_windows": [
+        {
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-01-01T01:00:00Z"
+        }
+      ],
+      "scenario_notes": [
+        "换模期间节拍归零、主电机待机,属计划停机不告警。",
+        "冲孔凸模磨损会先出现毛刺高度上升。"
+      ],
+      "metrics": [
+        {
+          "key": "slide_vibration",
+          "unit": "mm/s",
+          "norm_max": 3.0,
+          "warn_max": 3.6,
+          "crit_max": 5.5,
+          "persist": 5,
+          "description": "滑块导轨振动速度"
+        },
+        {
+          "key": "oil_temp",
+          "unit": "degC",
+          "norm_max": 52,
+          "warn_max": 58,
+          "crit_max": 66,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "液压油温"
+        },
+        {
+          "key": "motor_current_a",
+          "unit": "A",
+          "norm_max": 180,
+          "warn_max": 200,
+          "crit_max": 230,
+          "persist": 5,
+          "description": "主电机电流"
+        },
+        {
+          "key": "cycle_time_s",
+          "unit": "s",
+          "norm_min": 5.5,
+          "norm_max": 6.5,
+          "warn_max": 8.0,
+          "crit_max": 12.0,
+          "persist": 5,
+          "description": "实际冲次周期"
+        }
+      ]
+    },
+    {
+      "asset_id": "press_op50",
+      "name": "OP50 800t 整形压机",
+      "kind": "press",
+      "description": "800t 整形压机,PLC 扫描周期偏慢(1.5 s),演示覆盖率不足(partial)与门禁降级。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "该工位 PLC 数据刷新 1.5 s,对 1 s 采样窗口覆盖率约 0.67。",
+        "覆盖率低于 0.8 时结论按 partial 降级,不得满信任输出。"
+      ],
+      "metrics": [
+        {
+          "key": "slide_vibration",
+          "unit": "mm/s",
+          "norm_max": 3.0,
+          "warn_max": 3.6,
+          "crit_max": 5.5,
+          "persist": 5,
+          "description": "滑块导轨振动速度"
+        },
+        {
+          "key": "oil_temp",
+          "unit": "degC",
+          "norm_max": 52,
+          "warn_max": 58,
+          "crit_max": 66,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "液压油温"
+        },
+        {
+          "key": "motor_current_a",
+          "unit": "A",
+          "norm_max": 180,
+          "warn_max": 200,
+          "crit_max": 230,
+          "persist": 5,
+          "description": "主电机电流"
+        },
+        {
+          "key": "cycle_time_s",
+          "unit": "s",
+          "norm_min": 5.5,
+          "norm_max": 6.5,
+          "warn_max": 8.0,
+          "crit_max": 12.0,
+          "persist": 5,
+          "description": "实际冲次周期"
+        }
+      ]
+    },
+    {
+      "asset_id": "shuttle",
+      "name": "工位间穿梭输送机",
+      "kind": "conveyor",
+      "description": "压机间板料穿梭输送单元,速度与整线节拍联锁。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "上游主压机停机时输送联动待机,速度归零属正常联锁。"
+      ],
+      "metrics": [
+        {
+          "key": "belt_speed_mps",
+          "unit": "m/s",
+          "norm_min": 0.8,
+          "norm_max": 1.6,
+          "warn_min": 0.5,
+          "warn_max": 1.9,
+          "crit_min": 0.2,
+          "crit_max": 2.3,
+          "persist": 5,
+          "description": "输送速度"
+        },
+        {
+          "key": "motor_temp",
+          "unit": "degC",
+          "norm_max": 60,
+          "warn_max": 68,
+          "crit_max": 80,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "驱动电机温度"
+        },
+        {
+          "key": "vibration",
+          "unit": "mm/s",
+          "norm_max": 2.5,
+          "warn_max": 3.2,
+          "crit_max": 4.8,
+          "persist": 5,
+          "description": "机架振动速度"
+        }
+      ]
+    },
+    {
+      "asset_id": "robot_out",
+      "name": "OP60 线尾卸料机器人",
+      "kind": "robot",
+      "description": "六轴卸料机器人,将成品件码放至料架。伺服温升与车间室温相关。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "伺服温度超过 80℃ 需检查散热风道与负载率。",
+        "夏季车间室温高,阈值需复核。"
+      ],
+      "metrics": [
+        {
+          "key": "servo_current_a",
+          "unit": "A",
+          "norm_max": 22,
+          "warn_max": 26,
+          "crit_max": 32,
+          "persist": 5,
+          "description": "伺服母线电流"
+        },
+        {
+          "key": "temp",
+          "unit": "degC",
+          "norm_max": 70,
+          "warn_max": 80,
+          "crit_max": 90,
+          "persist": 3,
+          "min_samples": 30,
+          "description": "伺服电机温度"
+        },
+        {
+          "key": "vibration",
+          "unit": "mm/s",
+          "norm_max": 2.8,
+          "warn_max": 3.5,
+          "crit_max": 5.0,
+          "persist": 5,
+          "description": "臂端振动速度"
+        }
+      ]
+    },
+    {
+      "asset_id": "hydraulic",
+      "name": "液压泵站",
+      "kind": "hydraulic_unit",
+      "description": "整线共用液压泵站。油温缓升伴随压力波动多为冷却器效率下降。",
+      "sample_freq_s": 1.0,
+      "window_s": 60,
+      "scenario_notes": [
+        "油温缓升先查水冷回路/冷却器结垢。",
+        "系统压力随全线冲次脉动,均值约 205 bar。"
+      ],
+      "metrics": [
+        {
+          "key": "oil_temp",
+          "unit": "degC",
+          "norm_max": 52,
+          "warn_max": 58,
+          "crit_max": 65,
+          "persist": 5,
+          "min_samples": 30,
+          "description": "油箱油温"
+        },
+        {
+          "key": "oil_pressure_bar",
+          "unit": "bar",
+          "norm_min": 180,
+          "norm_max": 235,
+          "warn_min": 165,
+          "warn_max": 250,
+          "crit_min": 145,
+          "crit_max": 270,
+          "persist": 5,
+          "description": "系统压力"
+        },
+        {
+          "key": "pump_vibration",
+          "unit": "mm/s",
+          "norm_max": 3.2,
+          "warn_max": 4.0,
+          "crit_max": 5.6,
+          "persist": 5,
+          "description": "泵组振动速度"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "kind": "rest",
+      "asset_id": "destacker",
+      "url": "http://127.0.0.1:8090/api/assets/destacker/samples",
+      "poll_interval_s": 1.0,
+      "params": {
+        "response_path": "data"
+      }
+    },
+    {
+      "kind": "modbus",
+      "asset_id": "press_op20",
+      "url": "modbus://127.0.0.1:5020",
+      "poll_interval_s": 1.0,
+      "params": {
+        "unit_id": 2,
+        "register_map": {
+          "slide_vibration": {
+            "area": "holding_registers",
+            "address": 100,
+            "type": "int16",
+            "scale": 0.01
+          },
+          "oil_temp": {
+            "area": "holding_registers",
+            "address": 101,
+            "type": "int16",
+            "scale": 0.1
+          },
+          "motor_current_a": {
+            "area": "holding_registers",
+            "address": 102,
+            "type": "float32"
+          },
+          "cycle_time_s": {
+            "area": "holding_registers",
+            "address": 104,
+            "type": "int16",
+            "scale": 0.01
+          },
+          "oil_pressure_bar": {
+            "area": "holding_registers",
+            "address": 105,
+            "type": "int16",
+            "scale": 0.1
+          }
+        }
+      }
+    },
+    {
+      "kind": "modbus",
+      "asset_id": "press_op30",
+      "url": "modbus://127.0.0.1:5020",
+      "poll_interval_s": 1.0,
+      "params": {
+        "unit_id": 3,
+        "register_map": {
+          "slide_vibration": {
+            "area": "holding_registers",
+            "address": 200,
+            "type": "int16",
+            "scale": 0.01
+          },
+          "oil_temp": {
+            "area": "holding_registers",
+            "address": 201,
+            "type": "int16",
+            "scale": 0.1
+          },
+          "motor_current_a": {
+            "area": "holding_registers",
+            "address": 202,
+            "type": "int16",
+            "scale": 0.1
+          },
+          "cycle_time_s": {
+            "area": "holding_registers",
+            "address": 203,
+            "type": "int16",
+            "scale": 0.01
+          }
+        }
+      }
+    },
+    {
+      "kind": "opcua",
+      "asset_id": "press_op40",
+      "url": "opc.tcp://127.0.0.1:4840",
+      "poll_interval_s": 1.0,
+      "params": {
+        "node_map": {
+          "slide_vibration": "ns=2;s=\"PressLine\".\"OP40_PiercePress\".\"SlideVibration\"",
+          "oil_temp": "ns=2;s=\"PressLine\".\"OP40_PiercePress\".\"OilTemp\"",
+          "motor_current_a": "ns=2;s=\"PressLine\".\"OP40_PiercePress\".\"MotorCurrent\"",
+          "cycle_time_s": "ns=2;s=\"PressLine\".\"OP40_PiercePress\".\"CycleTime\""
+        }
+      }
+    },
+    {
+      "kind": "opcua",
+      "asset_id": "press_op50",
+      "url": "opc.tcp://127.0.0.1:4840",
+      "poll_interval_s": 1.0,
+      "params": {
+        "node_map": {
+          "slide_vibration": "ns=2;s=\"PressLine\".\"OP50_RestrikePress\".\"SlideVibration\"",
+          "oil_temp": "ns=2;s=\"PressLine\".\"OP50_RestrikePress\".\"OilTemp\"",
+          "motor_current_a": "ns=2;s=\"PressLine\".\"OP50_RestrikePress\".\"MotorCurrent\"",
+          "cycle_time_s": "ns=2;s=\"PressLine\".\"OP50_RestrikePress\".\"CycleTime\""
+        }
+      }
+    },
+    {
+      "kind": "rest",
+      "asset_id": "shuttle",
+      "url": "http://127.0.0.1:8090/api/assets/shuttle/samples",
+      "poll_interval_s": 1.0,
+      "params": {
+        "response_path": "data"
+      }
+    },
+    {
+      "kind": "mqtt",
+      "asset_id": "robot_out",
+      "url": "mqtt://127.0.0.1:1883",
+      "topic": "oxpecker/pressline/robot_out",
+      "params": {
+        "qos": 0,
+        "timestamp_field": "timestamp",
+        "response_path": "payload"
+      }
+    },
+    {
+      "kind": "mqtt",
+      "asset_id": "hydraulic",
+      "url": "mqtt://127.0.0.1:1883",
+      "topic": "oxpecker/pressline/hydraulic",
+      "params": {
+        "qos": 0,
+        "timestamp_field": "timestamp",
+        "response_path": "payload"
+      }
+    }
+  ]
+}

@@ -195,11 +195,20 @@ archived snapshot. 0 表示不限（边缘磁盘不建议）；剪枝随每次�
 ## 3. Connectors 连接器
 
 Four kinds ship today: `opcua`, `modbus`, `mqtt`, `rest`. Demos and drills
-are fed by the external [press-line simulator](../simulation/README.md)
-over standard OPC UA — the demo path is the deployment path.
+are fed by the external [press-line simulator](../simulation/README.md),
+which exposes the SAME physics over all four protocols (`--protocol
+opcua|modbus|mqtt|rest`) — the demo path is the deployment path.
+`config.demo.mixed.json` wires the 8 demo assets across all four kinds
+(Modbus register maps generated from `simulation/pressline/registers.py`
+via `scripts/gen_demo_configs.py`); start one simulator process per
+protocol, then `oxpecker serve config.demo.mixed.json`.
 
 内置四种连接器：`opcua`、`modbus`、`mqtt`、`rest`。演示与演练由外部
-[冲压线仿真器](../simulation/README.md)经标准 OPC UA 供数——演示链路即部署链路。
+[冲压线仿真器](../simulation/README.md)供数——同一物理模型提供全部四种
+协议接口（`--protocol opcua|modbus|mqtt|rest`），演示链路即部署链路。
+`config.demo.mixed.json` 把 8 个 demo 资产分布到四种协议（Modbus 寄存器表
+由 registers.py 经 `scripts/gen_demo_configs.py` 生成）；每协议起一个仿真
+进程后 `oxpecker serve config.demo.mixed.json` 即可全链路演练。
 
 Sources are top-level entries referencing their asset by ID:
 
