@@ -26,7 +26,7 @@
 
 ### 单实例容量标定（实测 + 推荐硬件档）
 
-- 新增 `acceptance/capacity_probe.py`：走生产同源 `Supervisor.run_tick`
+- 新增 `scripts/capacity_probe.py`：走生产同源 `Supervisor.run_tick`
   （分片并行 pull→analyze→真实归档 I/O），4 指标/1Hz/60s 窗口合成负载，
   可注入设备读取延迟；LLM 层按设计拆分（信号量隔离已由 scale-out 回归证明）。
 - 实测（28 核工作站）：5/10/20/40/80 资产 tick p95 =

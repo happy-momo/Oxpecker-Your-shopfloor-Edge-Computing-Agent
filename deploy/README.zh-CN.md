@@ -134,7 +134,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.1
+  ghcr.io/happy-momo/oxpecker:0.12.0
 ```
 
 不挂配置时镜像用内置 demo 配置兜底：八台设备的冲压线演示——entrypoint

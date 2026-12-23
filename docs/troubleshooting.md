@@ -4,7 +4,11 @@ Symptom → cause → fix, ordered by where problems actually happen. Everything
 here is grounded in the shipped code and tests; nothing requires plant
 hardware to reproduce except the connector sections.
 
-[Back to README](../README.md) · [中文说明](README.zh-CN.md)
+[Back to README](../README.md) · [中文说明](README.zh-CN.md) · [Docs index 文档索引](README.md)
+
+> 本页为双语（英文在前，中文在后），无需单独的中文版。
+> This page is bilingual (English first, Chinese second) — no separate
+> Chinese edition needed.
 
 ---
 
@@ -164,7 +168,7 @@ late, only when accessed through nginx/Caddy.
 
 **Fix:** two mandatory settings — `proxy_buffering off` and a
 `proxy_read_timeout` larger than the task ceiling (600 s); see the nginx
-example in the [deployment guide](../deploy/README.md#7-tls-termination-required-in-production).
+example in the [deployment guide](../deploy/README.md#7-secure-access--tls-required-in-production).
 
 ## Writes return 403 although I'm on the same machine / 同机写被拒
 

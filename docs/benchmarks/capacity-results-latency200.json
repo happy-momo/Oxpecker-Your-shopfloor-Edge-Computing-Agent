@@ -1,0 +1,33 @@
+{
+  "env": {
+    "version": "0.12.0",
+    "python": "3.11.9",
+    "os": "Windows-10-10.0.26200-SP0",
+    "cpu_count": 28,
+    "machine": "AMD64",
+    "date_utc": "2026-12-23T09:05:05+00:00",
+    "method": "Supervisor.run_tick, synthetic 4-metric 1Hz sources, 60s window, no LLM (cron disabled), real archive+runlog I/O"
+  },
+  "tiers": [
+    {
+      "assets": 20,
+      "shard": 8,
+      "latency_ms": 200.0,
+      "ticks": 5,
+      "tick_wall_s": {
+        "p50": 0.864,
+        "p95": 0.917,
+        "max": 0.917
+      },
+      "per_asset_run_s": {
+        "p50": 0.281,
+        "p95": 0.31,
+        "max": 0.326
+      },
+      "healthy_ratio": 1.0,
+      "snapshots_delivered": 100,
+      "disk_bytes_after": 297124,
+      "assets_per_s": 23.3
+    }
+  ]
+}
