@@ -400,6 +400,7 @@ function closeDialog(): void {
                   <span class="al-subject" :style="{ color: levelColor(row.original) }">
                     {{ levelLabel(row.original) }}</span>
                   <span v-if="row.original.acked" class="al-acked-tag">{{ $t("alerts.acked") }}</span>
+                  <span v-if="row.original.ack_by" class="al-ackby-tag mono">{{ row.original.ack_by }}</span>
                 </span>
                 <!-- the operator's handling note renders as a quoted block -->
                 <span v-if="(row.original as any).ack_note" class="al-note">
@@ -516,6 +517,8 @@ function closeDialog(): void {
 .al-subject { font-size: var(--fs-meta); letter-spacing: .05em; }
 .al-acked-tag { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
   border-radius: var(--r-pill); padding: 0 7px; }
+.al-ackby-tag { font-size: var(--fs-meta); color: var(--tx-dim); border: 1px solid var(--line-2);
+  border-radius: var(--r-pill); padding: 0 7px; background: var(--bg2); }
 .al-note { display: block; margin-top: 4px; font-size: var(--fs-body); color: var(--tx-dim);
   /* quoted note: indent + slightly dimmer ink instead of a side-stripe bar */
   padding: 2px 0 2px 10px; line-height: 1.5; }

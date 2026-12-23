@@ -291,6 +291,11 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
             protected_config = (
                 path in {"/api/configuration", "/api/connectors/test"}
                 or path.startswith("/api/connector-credentials/")
+                # v0.11: notification channels bind vault secrets to an outbound
+                # destination — same class as connector configuration, no PIN →
+                # no access, not even reads (channel list exposes topology).
+                or path == "/api/notifications"
+                or path.startswith("/api/notifications/")
                 or (path == "/api/assets" and method == "POST")
                 or (
                     path.startswith("/api/assets/")
@@ -359,6 +364,8 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
     app.include_router(stats_router)
     from .router_configuration import router as configuration_router
     app.include_router(configuration_router)
+    from .router_notifications import router as notifications_router
+    app.include_router(notifications_router)
     from .router_discovery import router as discovery_router
     app.include_router(discovery_router)
     from .router_metrics import router as metrics_router

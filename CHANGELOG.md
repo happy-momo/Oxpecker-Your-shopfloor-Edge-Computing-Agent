@@ -4,6 +4,70 @@
 
 ---
 
+## 0.11.0 — 2026-12-23（告警出口 · 质量证据 · 操作员署名）
+
+夜班不开 HMI 也能收到告警、误报/漏报率可答、"谁确认的"可追责——三项 P0
+能力一次交付，均为默认零行为变化的可选增强。
+
+### 告警通知子系统（HMI 可配置的通用 JSON webhook）
+
+- **出站通道**：`notification_channels[]` 配置 + Settings 页"告警通知"面板
+  （NotificationManager.vue）：路由（min_level/assets/subjects）、启用开关、
+  模板、超时/抑重、测试发送即时反馈。不做原生钉钉/企微卡片、不做 SMTP——
+  模板接入企微（默认模板即可用）/钉钉（关键词模式）/邮件网关，手册给三套
+  现成模板。
+- **密钥纪律**：webhook URL 可能含 access_token，整体 Fernet 入 CredentialVault
+  （`notify-<id>`），配置只存 `secret_ref` + 掩码回显；复用现有依赖零新增。
+- **投递纪律**：模板占位符白名单 + JSON 转义防注入；2xx 即成功，非 2xx/超时
+  重试 2 次（2s/8s），最终失败落审计（kind=notify）不阻塞告警管线；通道级
+  cooldown 抑重；单通道异常隔离。
+- **两条路径全覆盖**：web 的 publish_alert 与无头 serve 的 _ServeAlertSink 都
+  fire-and-forget 推送；配置热更即时生效。API `/api/notifications` CRUD+test
+  归入配置保护类（无 PIN 不开放），编辑留 notify_config 审计，删除清 orphan
+  凭据。
+
+### 质量证据包（oxpecker benchmark）
+
+- 新 CLI `oxpecker benchmark`：离线重放冲压线仿真（纯函数 values，不起 OPC UA
+  server）→ 真实分析引擎 → 逐窗口真值标注（seed 决定的 fault_code/mode，
+  无需人工标注）。默认 6 场景 × 3 seeds × 30 分钟 = 4320 窗口。
+- **双混淆矩阵**：A = 确定性引擎层（零 LLM、秒级，precision/recall/FPR/FNR
+  + 逐故障检测延迟）；B = LLM 判断层（`--llm`，复用 QA 共享路径，确定性
+  判读器 alarm/nominal/unclear，reviewer 仅兜底）。诚实原则沿用 eval 循环：
+  Provider 失败不编分，unclear 不入分母。
+- 产出 benchmark-report.json/.md（模型/preset/seed/版本可复现三要素齐全）；
+  同 seed 重跑逐字节一致；独立临时 workspace 不污染生产数据。实测证据报告
+  归档 docs/benchmarks/2026-12-23-pressline-v0.11.0.md（本地 qwen3.5:4b，
+  4320 窗口 + 153 例 LLM 抽样：引擎层误报率 0.0%、漏报率 13.2% 全为渐进
+  磨损越阈前窗口，崩刃 60s 内检出 recall 100%；LLM 层与引擎一致率 96.9%）。
+- **真值标注区间重叠判定**：planned（急停/换模）改按窗口区间与停机区间
+  重叠判定，不再按窗口结束时刻瞬时探针——跨界窗口（如急停 [30,150) vs
+  窗口 [120,180)）的重启瞬态此前被误标 nominal 记成假误报；与调度器逐
+  tick 判 planned 的语义对齐。
+
+### 操作员署名（最小可行，无 RBAC）
+
+- HMI 确认/反馈必填署名（浏览器 localStorage 记住整班，换班改一次）；API
+  层 `operator` 可选保持 CLI/脚本兼容。告警行写 `ack_by`，审计 actor 记
+  `hmi:<名字>`，反馈笔记加【名字】前缀进学习闭环；CLI feedback 加
+  `--operator`。署名是审计增强不是身份认证（单席位 PIN 模型不变）。
+
+### 其它
+
+- **仿真器崩刃信号可检性修复**：crash 特征原为每冲次约 1s 的窄脉冲，在
+  1s 设备采样下每冲次只落 1 个孤立样本，被 persist≥3 持续性过滤正当抹掉
+  ——真值 fault 而引擎永远 nominal（benchmark 与真机验证同时暴露的漏报）。
+  崩刃改为持续基线抬升（电流 +160A、振动 +2.2mm/s）+ 原有冲击尖峰，
+  warn 带持续越带可检，healthy 场景零误报不变。
+- 版本三方同步 0.11.0（`__init__`/pyproject/CHANGELOG）+ compose 镜像钉版。
+- 新测试：test_notify（16）/ test_notifications_api（8）/ test_operator（9）/
+  test_benchmark（28）；HMI vitest 补 operator 透传与署名校验。
+- HMI 补齐 en-US 的 19 个 notify_* 错误文案（与 zh-CN 键集对齐）：此前缺键
+  导致 vue-tsc 消息 schema 双类型分裂（TS2719 级联 88 个 TS18046），
+  对齐后类型检查恢复全绿且保留键校验。
+
+---
+
 ## 0.10.1 — 2026-12-22（LLM 生产参数定型：上下文总闸 + FTS 检索 + QA/例程分流 instruct）
 
 真实硬件（RTX 2000 Ada Laptop 8GB）上的 AI 可靠性实测矩阵驱动的发布：

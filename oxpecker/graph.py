@@ -18,6 +18,7 @@ from typing import Any
 from .config.model import AdviserConfig
 from .core.asset_store import AssetStore
 from .core.credential_vault import CredentialVault
+from .core.notify import NotificationDispatcher
 from .core.scheduler import Supervisor
 from .eval.engine import EvalEngine
 from .learn import FeedbackService
@@ -43,6 +44,9 @@ class ServiceGraph:
     feedback: FeedbackService
     eval_engine: EvalEngine
     supervisor: Supervisor
+    # v0.11: outbound alert webhooks — wired here so web AND headless serve
+    # push through the exact same dispatcher (no drift, same lesson as eval).
+    notifier: NotificationDispatcher
 
 
 def build_service_graph(
@@ -100,9 +104,10 @@ def build_service_graph(
         eval_engine=eval_engine,
         qa=qa,
     )
+    notifier = NotificationDispatcher(config, store, credential_vault.get)
     return ServiceGraph(
         config=config, store=store, credential_vault=credential_vault,
         context=context, gateway=gateway, report_gen=report_gen,
         learner=learner, qa=qa, feedback=feedback, eval_engine=eval_engine,
-        supervisor=supervisor,
+        supervisor=supervisor, notifier=notifier,
     )

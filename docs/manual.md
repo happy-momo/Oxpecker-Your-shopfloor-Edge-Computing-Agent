@@ -308,13 +308,20 @@ Behavior guarantees 行为保证:
   deterministic verdict and the AI interpretation are visually separate.
   确定性判定与 AI 解读分开呈现。
 - **Alerts 告警** — filter, acknowledge with a handling note (kept as
-  operator feedback), bulk-ack. 确认备注留作反馈。
+  operator feedback), bulk-ack. Every HMI acknowledgement requires an
+  **operator signature** (remembered per browser for the shift); the audit
+  row records `hmi:<name>` and the note is prefixed 【name】.
+  确认备注留作反馈。HMI 确认必填**操作员署名**（浏览器记住整班）；
+  审计行记录 `hmi:<名字>`，备注加【名字】前缀。署名是审计增强，不是身份
+  认证（单席位 PIN 模型不变）。
 - **Q&A 问答** — answers cite the snapshot they were built from; refusals
   show the gate reason. 答案标注所据快照；拒绝显示门禁原因。
-- **Audit 审计** — the runlog with actor (cron/hmi), outcome, elapsed time,
-  token usage; CSV export. 含触发者、结果、耗时、token 用量，可导出 CSV。
+- **Audit 审计** — the runlog with actor (cron/hmi/hmi:署名/system), outcome,
+  elapsed time, token usage; CSV export. 含触发者、结果、耗时、token 用量，
+  可导出 CSV。
 - **Settings 设置** — configuration editor, connection tests, credential
-  vault, provider health, disk usage. 配置编辑、连接测试、凭据、模型健康、磁盘。
+  vault, **alert notification channels**, provider health, disk usage.
+  配置编辑、连接测试、凭据、告警通知通道、模型健康、磁盘。
 
 ### API map 接口速览
 
@@ -331,11 +338,107 @@ Interactive reference at `/docs`; OpenAPI JSON at `/openapi.json`. PIN mode:
 | Reports 报告 | `GET /api/assets/{id}/reports[/{date}]` + `download.md/.json/.html` |
 | Audit 审计 | `GET /api/assets/{id}/runlog[.csv]` `/alerts` `/feedback` · `POST .../alerts/{ts}/ack` `.../alerts/ack-all` `.../feedback` |
 | Configuration 配置 | `GET /api/configuration` · `PUT /api/assets/{id}/configuration` · `PATCH /api/assets/{id}/metrics/{key}/thresholds` · `POST /api/connectors/test` · `PUT/DELETE /api/connector-credentials/{id}` |
+| Notifications 通知 | `GET/POST /api/notifications` · `PUT/DELETE /api/notifications/{id}` · `POST /api/notifications/{id}/test` (configuration-protected) |
 | Live 实时 | `GET /stream/telemetry` `/stream/alerts` `/stream/task/{token}` (SSE) |
 
 Threshold PATCH writes back to config.json and leaves a `threshold_edit`
 audit row — configuration rollback follows those records.
 阈值 PATCH 写回 config.json 并留 `threshold_edit` 审计行——配置回滚按记录恢复。
+
+### Alert notifications 告警通知
+
+Outbound alert push over a **generic JSON webhook** — one POST per new alert,
+configurable live from Settings → 告警通知 (no restart). Both serving modes
+are covered: the web loop and headless `oxpecker serve` (night shifts without
+a browser still get pushed). 告警经通用 JSON webhook 外发，Settings 页即时
+配置即时生效；web 与无头 serve 两条路径都推送。
+
+Prerequisite: `OXPECKER_CREDENTIAL_KEY` must be set — the endpoint URL may
+embed a secret (DingTalk `access_token` lives in the query string), so the
+whole URL + headers are stored Fernet-encrypted in the credential vault
+(`notify-<id>`); config JSON only carries routing and a masked echo.
+前提是设置 `OXPECKER_CREDENTIAL_KEY`：URL 可能含密钥，整体入保险库，配置只存
+路由与掩码回显。
+
+Channels are normally created from the HMI (which writes the vault entry for
+you). A hand-written config entry references an existing vault entry via
+`secret_ref`; the URL itself never appears in config JSON:
+通道通常由 HMI 创建（自动写保险库）；手写配置用 `secret_ref` 引用已有凭据，
+URL 本身绝不落配置：
+
+```json
+"notification_channels": [
+  { "id": "wecom-ops", "name": "运维群", "enabled": true,
+    "secret_ref": "notify-wecom-ops", "min_level": "warn",
+    "assets": [], "subjects": [], "template": "",
+    "timeout_s": 10, "cooldown_s": 300 }
+]
+```
+
+Per-channel keys 通道配置项（`notification_channels[]`）:
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `id` / `name` | — | Channel id (letters/digits/`_-`, ≤64) and display name |
+| `enabled` | `true` | Toggle without deleting 启用开关 |
+| `min_level` | `"critical"` | `warn` admits warn+critical; both admit `offline`/`stale` data faults 数据故障始终放行 |
+| `assets` / `subjects` | `[]` | Empty = all; subjects: warn/critical/offline/stale |
+| `template` | `""` | JSON body template, ≤8192 chars; empty = built-in text shape |
+| `timeout_s` | `10` | POST timeout, 1–30 s |
+| `cooldown_s` | `300` | Per channel+dedup_key suppression window 同通道同告警抑重 |
+
+Template placeholders 模板占位符（白名单，其余保存时拒绝）:
+`{asset_id}` `{asset_name}` `{subject}` `{level}` `{headline}` `{reason}`
+`{window_end}` `{ts_iso}` `{hmi_url}` — values are JSON-escaped before
+substitution (an alert headline can never inject JSON structure).
+值替换前经 JSON 转义，告警文本无法注入 JSON 结构。
+
+Delivery discipline 投递纪律: 2xx = success; non-2xx/timeout retried twice
+(2 s / 8 s); final failure lands in the runlog (`kind=notify`,
+`actor=system`) and never blocks the alert pipeline or other channels.
+Every channel edit leaves a `notify_config` audit row; the **测试发送**
+button posts a `[TEST]` sample synchronously and shows the status code.
+非 2xx/超时重试 2 次，最终失败落审计不阻塞管线；通道编辑留审计；测试发送
+同步返回状态码。
+
+Ready-made templates 现成模板（钉钉用“自定义关键词”安全模式，关键词
+`Oxpecker`，默认模板已含；本版本不做加签）:
+
+- **WeCom 企业微信群机器人** — the built-in default works as-is:
+  ```json
+  {"msgtype":"text","text":{"content":"[Oxpecker {level}] {asset_name}({asset_id}) {headline} @{ts_iso}"}}
+  ```
+- **DingTalk 钉钉群机器人**（安全设置选自定义关键词 `Oxpecker`）:
+  ```json
+  {"msgtype":"text","text":{"content":"[Oxpecker {level}] {asset_name}({asset_id}) {headline} @{ts_iso}"}}
+  ```
+- **Mail gateway 邮件网关**（自建/第三方 HTTP→SMTP 网关，字段名按网关文档改）:
+  ```json
+  {"to":"ops@example.com","subject":"[Oxpecker {level}] {asset_name}","body":"{headline}\n{reason}\n窗口: {window_end}\n{hmi_url}"}
+  ```
+
+In-flight notifications are not persisted: a process crash may drop a push
+(the alert ledger itself survives — the HMI still shows the alert after
+restart). 在途通知不持久化：进程崩溃可丢推送，但告警账本仍在。
+
+### Quality benchmark 质量基准
+
+`oxpecker benchmark <config>` replays the press-line simulator offline (pure
+model values, no OPC UA server) through the real analytics engine in an
+isolated workspace, labels every window from the model's seed-determined
+fault codes, and writes `benchmark-report.json` + `.md`: a deterministic
+engine-layer confusion matrix (precision / recall / FPR / FNR) with detection
+latency per fault episode, plus — with `--llm` — a real-model judgment matrix
+over stratified windows answered through the shared QA path. Unclear answers
+and provider failures stay out of every denominator (same honesty rule as
+the eval loop). Flags: `--scenarios --seeds --duration --cases
+--llm/--no-llm --out`. Requires the repository checkout (the simulator ships
+in `simulation/`, not the wheel). Archived evidence runs live under
+[docs/benchmarks/](benchmarks/).
+
+离线重放冲压线仿真→真实分析引擎→双混淆矩阵（引擎层零 LLM；`--llm` 加真实
+模型判断层）+ 逐故障检测延迟；unclear/Provider 失败不入分母；同 seed 重跑
+逐字节一致。需仓库检出运行；实测报告归档于 docs/benchmarks/。
 
 ### Commissioning checklist 上线清单
 
@@ -348,9 +451,11 @@ row in the audit page.
 ## 6. Audit and knowledge 审计与知识
 
 **Runlog.** One append-only row per task: `kind` (run_once / monitor /
-deep_report / learn / qa / ack / feedback / eval), `outcome` (ok / no_data /
+deep_report / learn / qa / ack / feedback / eval / notify / notify_config),
+`outcome` (ok / no_data /
 provider_failed / prompt_too_large / exception / gated / skipped), `reason`,
-`actor` (cron / hmi), `elapsed_s`, `tokens_in/out`. Refusals are rows, not
+`actor` (cron / hmi / hmi:署名 / system), `elapsed_s`, `tokens_in/out`.
+Refusals are rows, not
 silence — a missing report day is traceable. `prompt_too_large` means the
 context pre-flight refused BEFORE any provider call (prompt-size problem,
 not a provider fault). 拒绝也是记录而非沉默；`prompt_too_large` 是预检拒绝，

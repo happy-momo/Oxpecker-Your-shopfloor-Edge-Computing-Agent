@@ -98,6 +98,9 @@ export interface AlertRec {
   ts: number
   acked: boolean
   acked_at?: string | number | null  // epoch SECONDS (backend) — formatTs handles both
+  ack_note?: string
+  /** operator signature recorded at ack time (shift-crew attribution) */
+  ack_by?: string
   dedup_key: string
 }
 
@@ -439,8 +442,8 @@ export const useRuntime = defineStore('runtime', {
       this.history[assetId] = d || []
       return this.history[assetId]
     },
-    async acknowledge(asset_id: string, ts: number, note = '') {
-      await api.post(`/api/assets/${asset_id}/alerts/${ts}/ack`, { ts, note })
+    async acknowledge(asset_id: string, ts: number, note = '', operator = '') {
+      await api.post(`/api/assets/${asset_id}/alerts/${ts}/ack`, { ts, note, operator })
       const a = this.alerts.find((x) => x.asset_id === asset_id && x.ts === ts)
       if (a) {
         a.acked = true
@@ -448,7 +451,8 @@ export const useRuntime = defineStore('runtime', {
         // writes time.time()); an ISO string here made the acked-sort compare
         // 1.7e3 against 1.7e9 (P1 fix)
         a.acked_at = Math.floor(Date.now() / 1000)
-        if (note) (a as any).ack_note = note
+        if (note) a.ack_note = note
+        if (operator) a.ack_by = operator
       }
     },
     /** mirror the backend's bulk-ack semantics locally: mark every unacked
@@ -457,7 +461,7 @@ export const useRuntime = defineStore('runtime', {
      * rewritten but this store never updated, so the table kept showing
      * acknowledged rows until a full page refresh (severity chips and
      * per-asset badges too, they all read rt.alerts). */
-    _mirrorBulkAck(assetIds: string[], subject: string | null, note: string): number {
+    _mirrorBulkAck(assetIds: string[], subject: string | null, note: string, operator = ''): number {
       const ids = new Set(assetIds)
       const now = Math.floor(Date.now() / 1000)
       let n = 0
@@ -472,7 +476,8 @@ export const useRuntime = defineStore('runtime', {
         }
         a.acked = true
         a.acked_at = now
-        if (note) (a as any).ack_note = note
+        if (note) a.ack_note = note
+        if (operator) a.ack_by = operator
         n += 1
       }
       // per-asset badge mirrors the getters' source (alertCountFor), so the
@@ -487,26 +492,26 @@ export const useRuntime = defineStore('runtime', {
     },
     /** bulk-ack selected assets (per-asset ack-all endpoint). Returns the
      * mirrored count — UI toasts can use it without a refetch. */
-    async acknowledgeMany(assetIds: string[], subject: string | null = null, note = ''): Promise<number> {
+    async acknowledgeMany(assetIds: string[], subject: string | null = null, note = '', operator = ''): Promise<number> {
       let total = 0
       for (const id of assetIds) {
-        const r = await ackAllAsset(id, subject, note)
+        const r = await ackAllAsset(id, subject, note, operator)
         total += r?.acked ?? 0
       }
-      this._mirrorBulkAck(assetIds, subject, note)
+      this._mirrorBulkAck(assetIds, subject, note, operator)
       return total
     },
     /** fleet-wide bulk-ack (fleet ack-all endpoint). Mirrors locally like
      * acknowledgeMany — every consumer (Alerts page, drawer, future ones)
      * gets the same instant state sync the single-ack path always had. */
-    async acknowledgeFleet(subject: string | null = null, note = ''): Promise<number> {
-      const r = await ackAllFleet(note, subject)
+    async acknowledgeFleet(subject: string | null = null, note = '', operator = ''): Promise<number> {
+      const r = await ackAllFleet(note, subject, operator)
       const assetIds = this.overviewCards.map((c) => c.asset_id)
-      this._mirrorBulkAck(assetIds, subject, note)
+      this._mirrorBulkAck(assetIds, subject, note, operator)
       return r?.acked ?? 0
     },
-    async sendFeedback(asset_id: string, note: string) {
-      await api.post(`/api/assets/${asset_id}/feedback`, { note })
+    async sendFeedback(asset_id: string, note: string, operator = '') {
+      await api.post(`/api/assets/${asset_id}/feedback`, { note, operator })
     },
     async runNow(asset_id: string) {
       const d = await api.post<any>(`/api/assets/${asset_id}/run-now`)

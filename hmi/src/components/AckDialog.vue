@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogOverlay, AlertDialogPortal, AlertDialogRoot, AlertDialogTitle } from 'reka-ui'
 import { fmtTs } from '../utils/fmt'
+import { loadOperator, saveOperator, cleanOperator, OPERATOR_MAX } from '../utils/operator'
 import { useRuntime, type AlertRec } from '../stores/runtime'
 import { toast } from '../stores/toast'
 import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
@@ -48,6 +49,14 @@ const note = ref('')
 const sending = ref(false)
 const NOTE_MAX = 2000
 
+// operator signature — REQUIRED on the HMI (shift-crew attribution: whose
+// ack is this?). Prefilled from localStorage so one entry lasts a shift;
+// a handover edits it once. The API keeps it optional for scripts/CLI.
+const operator = ref(loadOperator())
+const operatorClean = computed(() => cleanOperator(operator.value))
+const operatorError = computed(() =>
+  operatorClean.value ? '' : i18n.global.t('ack.operatorRequired'))
+
 const noteError = computed(() => {
   const n = note.value.trim()
   if (n.length > NOTE_MAX) return i18n.global.t('ack.noteTooLong', { max: NOTE_MAX })
@@ -58,8 +67,8 @@ const noteError = computed(() => {
 // reset the note each time the target changes (dialog reopen semantics) —
 // but not when the target clears on close: the exit phase must keep showing
 // the alert details while the dialog fades out
-watch(() => props.alert, (a) => { if (a) note.value = '' })
-watch(() => [props.assets, props.fleet], () => { note.value = '' })
+watch(() => props.alert, (a) => { if (a) { note.value = ''; operator.value = loadOperator() } })
+watch(() => [props.assets, props.fleet], () => { note.value = ''; operator.value = loadOperator() })
 
 // ------------------------------------------------------------- exit phase --
 // The parent clears the target props on close; without a hold the portal
@@ -128,22 +137,25 @@ function displayHeadline(a: AlertRec): string {
 // a page refresh (Alerts center "全场确认 didn't clear anything" bug).
 async function confirm(): Promise<void> {
   if (sending.value) return
+  const op = operatorClean.value
+  if (!op) return  // signature is mandatory on the HMI path
   sending.value = true
   try {
     const n = note.value.trim()
     if (props.alert) {
-      await rt.acknowledge(props.alert.asset_id, props.alert.ts, n)
+      await rt.acknowledge(props.alert.asset_id, props.alert.ts, n, op)
       toast(n ? i18n.global.t('ack.okWithNote') : i18n.global.t('ack.ok'))
     } else if (props.fleet) {
       // honor the active severity filter — a fleet sweep must never silently
       // widen beyond what the operator is looking at
-      const total = await rt.acknowledgeFleet(props.subject || null, n)
+      const total = await rt.acknowledgeFleet(props.subject || null, n, op)
       toast(i18n.global.t('ack.fleetOk', { total, note: n ? i18n.global.t('ack.noteRecorded') : '' }))
     } else {
       // bulk-ack the filtered assets (subject filter applies at the API)
-      const total = await rt.acknowledgeMany(props.assets || [], props.subject || null, n)
+      const total = await rt.acknowledgeMany(props.assets || [], props.subject || null, n, op)
       toast(i18n.global.t('ack.bulkOk', { total, note: n ? i18n.global.t('ack.noteRecorded') : '' }))
     }
+    saveOperator(op)  // remember for the rest of the shift
     emit('confirmed')
     emit('close')
   } catch (e) {
@@ -184,6 +196,19 @@ async function confirm(): Promise<void> {
           <p v-if="shownAlert.reason && shownAlert.headline" class="ad-reason">{{ shownAlert.reason }}</p>
         </div>
 
+        <label class="ad-op-label">
+          <span class="ad-k">{{ $t("ack.operatorLabel") }} <span class="ad-opt">{{ $t("ack.operatorHint") }}</span></span>
+          <input
+            v-model="operator"
+            type="text"
+            class="ad-op"
+            :maxlength="OPERATOR_MAX"
+            :placeholder="$t('ack.operatorPlaceholder')"
+            autocomplete="off"
+          />
+          <span v-if="operatorError" class="ad-note-foot ad-note-err">{{ operatorError }}</span>
+        </label>
+
         <label class="ad-note-label">
           <span class="ad-k">{{ $t("ack.noteLabel") }} <span class="ad-opt">{{ $t("ack.noteHint") }}</span></span>
           <textarea
@@ -205,7 +230,7 @@ async function confirm(): Promise<void> {
           <button
             type="button"
             class="ad-btn ad-btn-primary"
-            :disabled="sending || !!noteError"
+            :disabled="sending || !!noteError || !operatorClean"
             @click="confirm"
           >{{ sending ? $t('overview.acking') : $t('common.confirm') }}</button>
         </div>
@@ -241,6 +266,13 @@ async function confirm(): Promise<void> {
 .ad-reason { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
 
 .ad-note-label { display: flex; flex-direction: column; gap: 5px; }
+.ad-op-label { display: flex; flex-direction: column; gap: 5px; }
+.ad-op { width: 100%; background: var(--bg2); border: 1px solid var(--line-2);
+  border-radius: var(--r-m); color: var(--tx-hi); font-size: 12px;
+  font-family: inherit; padding: 8px 12px;
+  box-shadow: inset 0 1px 2px rgba(2, 6, 12, 0.35);
+  transition: border-color .15s var(--ease-out), box-shadow .2s var(--ease-out); }
+.ad-op:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ad-note { width: 100%; background: var(--bg2); border: 1px solid var(--line-2);
   border-radius: var(--r-m); color: var(--tx-hi); font-size: 12px;
   font-family: inherit; padding: 9px 12px; resize: vertical; min-height: 56px;

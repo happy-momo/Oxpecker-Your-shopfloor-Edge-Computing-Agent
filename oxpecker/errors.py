@@ -192,6 +192,26 @@ _MSG: dict[str, str] = {
     "cfg_audit_asset_removed": "asset removed; history retained",
     "cfg_connector_test_name": "connector test",
 
+    # ---- notification channels (outbound alert webhooks, v0.11) ------------
+    "notify_id_invalid": "Notification channel ID must be 1-64 chars of letters, digits, '_' or '-' starting alphanumeric",
+    "notify_name_required": "Notification channel name is required",
+    "notify_id_exists": "Notification channel ID already exists",
+    "notify_unknown_channel": "Notification channel not found",
+    "notify_min_level": "min_level must be warn or critical",
+    "notify_subject_invalid": "subjects entries must be warn, critical, offline or stale",
+    "notify_timeout_range": "Notification timeout must be between 1 and 30 seconds",
+    "notify_cooldown_range": "Notification cooldown must be between 0 and 86400 seconds",
+    "notify_template_size": "Notification template must not exceed 8192 characters",
+    "notify_template_placeholder": "Notification template contains unsupported placeholder: {name}",
+    "notify_template_json": "Rendered notification template is not valid JSON",
+    "notify_url_invalid": "Webhook URL must be a valid http:// or https:// URL",
+    "notify_url_required": "Webhook URL is required for a new channel",
+    "notify_url_parts": "Webhook URL must not contain embedded credentials or a fragment",
+    "notify_url_target": "Webhook URL must not use link-local, unspecified or multicast addresses",
+    "notify_header_invalid": "Webhook header names/values must be non-empty single-line strings (≤4096 chars)",
+    "notify_secret_missing": "Notification channel has no webhook URL configured",
+    "notify_assets_unknown": "Notification channel references unknown assets: {ids}",
+
     # ---- discovery / scan API ---------------------------------------------
     "disc_protocol_unsupported": "Unsupported protocol for scanning",
     "disc_scan_expired": "Scan session expired",

@@ -141,7 +141,7 @@ class RunLogEntry:
     missing report day is traceable instead of silently absent."""
     asset_id: str = ""
     date: str = ""            # YYYY-MM-DD
-    kind: str = ""            # run_once|monitor|deep_report|learn|qa|ack|feedback|serve_start
+    kind: str = ""            # run_once|monitor|deep_report|learn|qa|ack|feedback|notify|serve_start
     outcome: str = ""         # ok|no_data|provider_failed|exception|gated
     reason: str = ""
     detail: str = ""
@@ -238,6 +238,40 @@ class ProviderSpec:
 
 
 # --------------------------------------------------------------------------- #
+# Notification channel spec (outbound alert webhook, v0.11)
+# --------------------------------------------------------------------------- #
+@dataclass
+class NotificationChannelSpec:
+    """One outbound webhook destination for alerts (generic JSON POST).
+
+    The endpoint URL may embed a secret (DingTalk access_token lives in the
+    query string), so it is NEVER stored in the config JSON: ``secret_ref``
+    names a CredentialVault entry holding {"url": ..., "headers": json-str}.
+    The config only carries routing + rendering, which are safe to display.
+    """
+    id: str
+    name: str = ""
+    enabled: bool = True
+    secret_ref: str = ""
+    # routing: "warn" admits warn+critical, "critical" admits critical — and
+    # BOTH admit the offline/stale data faults (a dead PLC is always worth a
+    # push; subjects can narrow that explicitly).
+    min_level: str = "critical"      # warn | critical
+    assets: list[str] = field(default_factory=list)    # empty = all assets
+    subjects: list[str] = field(default_factory=list)  # empty = all subjects
+    # JSON body template with {placeholder} slots; empty = built-in default
+    # (a text-message shape that WeCom accepts as-is; DingTalk/mail gateways
+    # supply their own template — see docs/manual.md).
+    template: str = ""
+    timeout_s: float = 10.0
+    # per (channel, dedup_key) suppression window on top of the ledger dedup
+    cooldown_s: int = 300
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+# --------------------------------------------------------------------------- #
 # Top-level advisor config
 # --------------------------------------------------------------------------- #
 @dataclass
@@ -248,6 +282,9 @@ class AdviserConfig:
     providers: dict[str, ProviderSpec] = field(default_factory=dict)
     assets: list[AssetSpec] = field(default_factory=list)
     sources: list[SourceSpec] = field(default_factory=list)
+    # v0.11: outbound alert webhook channels (empty = feature off, zero
+    # behavior change). Configured live from the HMI Settings page.
+    notification_channels: list[NotificationChannelSpec] = field(default_factory=list)
 
     monitor_interval_s: float = 60.0
     # v0.8.1: how the scheduler turns periodic pulls into analysis windows.

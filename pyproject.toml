@@ -1,6 +1,6 @@
 [project]
 name = "oxpecker"
-version = "0.10.1"
+version = "0.11.0"
 description = "Edge-deployed equipment intelligence agent built on nanobot."
 readme = "README.md"
 requires-python = ">=3.11"

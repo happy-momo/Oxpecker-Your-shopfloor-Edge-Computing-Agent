@@ -131,7 +131,7 @@ def test_all_msg_templates_render() -> None:
         "cls": "X", "metric": "m", "key": "k", "band": "warn", "kind": "REST",
         "params": "p", "prefix": "http://", "name": "scale", "area": "coils",
         "start": 0, "exc_type": "E", "cap": 120, "lo": 1.0, "hi": 2.0,
-        "reason": "r", "limit": 600,
+        "reason": "r", "limit": 600, "ids": "a1, a2",
     }
     for code, tpl in _MSG.items():
         try:

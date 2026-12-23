@@ -137,7 +137,7 @@ Environment knobs (set in the shell or `deploy/.env` — never commit secrets):
 |---|---|---|
 | `OXPECKER_PORT` | `8000` | Host port published for the HMI/API |
 | `OXPECKER_SIM_PORT` | `4840` | Host port published for the press-line simulator (`sim` profile) |
-| `OXPECKER_CREDENTIAL_KEY` | empty | Fernet key encrypting connector credentials; required once the HMI stores credentials. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `OXPECKER_CREDENTIAL_KEY` | empty | Fernet key encrypting connector credentials; required once the HMI stores credentials — **including alert notification channels** (the webhook URL is a vault secret, see the manual's 告警通知 section). Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OXPECKER_OLLAMA_API_BASE` | empty | Rewrites every loopback provider `apiBase` in a workspace copy of the runtime config (explicit remote gateways are left alone). With the `llm` profile use `http://ollama:11434/v1`; for host-run Ollama use a host-gateway address |
 | `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `900` | Must stay above the gateway's total deadline (`providers.timeout_s` × 3 by default) so the Oxpecker client timeout is the only deadline that fires |
 

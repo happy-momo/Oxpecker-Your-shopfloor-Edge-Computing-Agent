@@ -120,7 +120,7 @@ docker compose up -d            # 直接拉取发布镜像（推荐，边缘机�
 |---|---|---|
 | `OXPECKER_PORT` | `8000` | 宿主机发布的 HMI/API 端口 |
 | `OXPECKER_SIM_PORT` | `4840` | 宿主机发布的冲压线仿真器端口（`sim` profile） |
-| `OXPECKER_CREDENTIAL_KEY` | 空 | 加密连接器凭据的 Fernet 密钥；HMI 保存凭据后必需。生成：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `OXPECKER_CREDENTIAL_KEY` | 空 | 加密连接器凭据的 Fernet 密钥；HMI 保存凭据后必需——**告警通知通道同样依赖它**（webhook URL 整体入保险库，见手册“告警通知”节）。生成：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `OXPECKER_OLLAMA_API_BASE` | 空 | 在工作区副本中重写所有 loopback provider 的 `apiBase`（显式配置的远程网关不受影响）。`llm` profile 用 `http://ollama:11434/v1`；宿主机 Ollama 用 host-gateway 地址 |
 | `NANOBOT_STREAM_IDLE_TIMEOUT_S` | `900` | 须大于网关总兜底（默认 `providers.timeout_s` × 3），保证只有 Oxpecker 客户端超时先生效 |
 

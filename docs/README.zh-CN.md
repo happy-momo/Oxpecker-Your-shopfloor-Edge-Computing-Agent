@@ -250,8 +250,18 @@ workspace/assets/<asset_id>/
 **知识闭环** —— 逐资产 `MEMORY.md` 与保守冲突策略；操作员反馈和告警确认
 汇入学习；soft/strict 学习门禁；回顾评估对照历史快照给回答质量打分。
 
+**质量证据** —— `oxpecker benchmark` 离线重放冲压线仿真、经真实分析引擎
+产出双混淆矩阵（确定性引擎层零 LLM + 真实模型判断层）与逐故障检测延迟；
+同 seed 重跑逐字节一致。实测 4320 窗口（6 场景 × 3 seeds，本地 `qwen3.5:4b`，
+153 例 LLM 抽样）：引擎层误报率 **0.0%**、漏报率 13.2%（全部为渐进磨损的
+越阈前窗口；突发崩刃 60s 内检出、recall 100%）；LLM 层与引擎一致率 96.9%。
+完整报告见 [docs/benchmarks/](benchmarks/)。
+
 **系统运维** —— 浏览器 HMI（可设 PIN，桌面 + 移动布局，中英双语）；告警
-确认备注留作反馈；报告/学习/评估的 cron 调度在 web、无头、CLI 三种形态下
+确认备注留作反馈，HMI 确认必填操作员署名（浏览器记住整班，审计记
+`hmi:<名字>`）；HMI 可配置告警 webhook 通道（通用 JSON POST，模板接入
+企微/钉钉/邮件网关，密钥入加密保险库，重试+审计+测试发送，无头模式同样
+推送）；报告/学习/评估的 cron 调度在 web、无头、CLI 三种形态下
 行为一致；按保留上限管控的存储适配无风扇工控机；Linux（Docker/systemd）与
 Windows（Docker/原生 venv）一键安装器；可选 `--with-llm` 连同 Ollama 部署
 并自动拉取配置的模型。
@@ -308,6 +318,7 @@ curl -fsS http://localhost:8000/api/health
 | `oxpecker report config.json <asset>` | 深度报告（强/在线 Provider） |
 | `oxpecker learn config.json [asset]` | 把运行历史蒸馏进 `MEMORY.md` |
 | `oxpecker eval config.json [asset]` | 执行一次回顾评估 |
+| `oxpecker benchmark config.json [--llm]` | 离线质量基准：混淆矩阵 + 检测延迟 |
 | `oxpecker ask config.json <asset> "问题"` | 基于快照 + 知识的问答 |
 | `oxpecker feedback config.json <asset> "备注"` | 记录操作员反馈 |
 | `oxpecker serve config.json` | 调度循环（无 HMI） |
