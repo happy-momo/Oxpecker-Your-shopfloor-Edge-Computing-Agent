@@ -4,7 +4,11 @@ A step-by-step walkthrough from the offline demo to a live Modbus TCP device,
 then a section on OPC UA certificates. No screenshots are fabricated here —
 every step is verifiable in the HMI or the workspace files.
 
+中文版：[接入第一台真实设备](connect-your-first-device.zh-CN.md) ·
 [Back to README](../../README.md) · [Troubleshooting](../troubleshooting.md)
+
+More connector walkthroughs 其他连接器教程:
+[OPC UA](connect-opcua.md) · [MQTT](connect-mqtt.md) · [REST/HTTP](connect-rest.md)
 
 ---
 
@@ -58,6 +62,7 @@ Sources are top-level and reference their asset by ID. Replace the demo's
       "params": {
         "unit_id": 1,                        // Modbus unit/slave ID (default 1)
         "timeout_s": 5,
+        "frozen_after_s": 120,               // optional watchdog: flag values unchanged for 120s (0/omit = off)
         "register_map": {
           "temperature": {
             "area": "holding_registers",     // or input_registers / coils / discrete_inputs
@@ -77,6 +82,12 @@ Sources are top-level and reference their asset by ID. Replace the demo's
 The register map keys (`temperature`) must equal the metric `key`s. Wrong
 values (not connection errors) are almost always address base, word order, or
 scaling — see the [Modbus troubleshooting table](../troubleshooting.md#modbus-values-are-wrong-not-connection-errors--modbus-读数错值).
+
+`frozen_after_s` is the opt-in frozen-value watchdog (range 1–3600 s): a
+silent device whose registers stop changing while the gateway still answers
+gets a `frozen_s` sample annotation and `values_frozen=<x>s` in the
+snapshot's state reason. Pick a threshold comfortably above the longest
+legitimately steady operating plateau of your device.
 
 ## 3. Or let the HMI discover the points (scan → suggest → confirm)
 
@@ -129,7 +140,8 @@ key for you.
 
 ## 6. OPC UA: the certificate section
 
-OPC UA adds a trust-chain step that Modbus does not have:
+OPC UA adds a trust-chain step that Modbus does not have (full walkthrough:
+[Connect an OPC UA device](connect-opcua.md)):
 
 ```jsonc
 {

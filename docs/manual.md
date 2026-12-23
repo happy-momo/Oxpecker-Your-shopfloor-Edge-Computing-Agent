@@ -8,6 +8,12 @@ is the authority if they ever disagree.
 面向操作员、联调工程师与集成开发者。[README](../README.md) 说明产品是什么，
 本手册说明怎么把它跑好。文中默认值以 `oxpecker/config/model.py` 为准。
 
+> **语言约定 Language policy.** 本手册与故障排查为双语（英文在前，中文在后）；
+> 教程以英文为主，每篇附完整中文版；README 与部署指南提供独立中文版。
+> This manual and the troubleshooting guide are bilingual (English first,
+> Chinese second); tutorials are English-first with a full Chinese edition
+> each; README and the deployment guide ship standalone Chinese versions.
+
 | Section 章节 | Contents 内容 |
 |---|---|
 | [1. Concepts 核心概念](#1-concepts-核心概念) | Windows, snapshots, states, trust, gates |
@@ -18,6 +24,9 @@ is the authority if they ever disagree.
 | [6. Audit and knowledge 审计与知识](#6-audit-and-knowledge-审计与知识) | Runlog, feedback, MEMORY.md, evaluation |
 | [7. Storage and retention 存储与保留](#7-storage-and-retention-存储与保留) | Workspace layout, caps, backup |
 | [8. Security 安全](#8-security-安全) | PIN, tokens, TLS, credential vault |
+
+Static API reference 静态接口参考: [api-reference.md](api-reference.md) ·
+文档索引 [docs index](README.md)
 
 Related guides 相关指南:
 [Connect your first device 接入第一台设备](tutorials/connect-your-first-device.md) ·
@@ -103,6 +112,46 @@ configuration editor writes back to the same file and audits every change.
 单一 JSON 文件（从样例复制起步）。相对路径以配置文件所在目录为基准。HMI
 配置编辑器写回同一文件，每次修改都留审计记录。
 
+### Assets and metrics 资产与指标
+
+Per-asset keys 每个资产（`assets[]`）：
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `asset_id` / `name` | — | Stable id (used in paths/API) and display name 稳定标识与显示名 |
+| `kind` | `"machine"` | Equipment class label 设备类型标签 |
+| `description` / `scenario_notes` | `""` / `[]` | Free-text background injected into prompts 注入提示词的背景知识 |
+| `sample_freq_s` | `1.0` | Expected sampling period (sets expected samples) 期望采样周期 |
+| `window_s` | `60` | Analysis window length 分析窗口长度 |
+| `downtime_windows` | `[]` | `{"start": iso, "end": iso}` — empty windows inside are `planned_downtime`, not offline 计划停机窗口 |
+| `enabled` | `true` | Skip scheduling when false 停用开关 |
+
+Per-metric keys 每个指标（`metrics[]`）：
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `key` / `unit` | — / `""` | Metric name — must match the connector's mapping keys 指标名，须与连接器映射键一致 |
+| `norm_min` / `norm_max` | `null` | Normal band (chart shading) 正常带（图表底色） |
+| `warn_min` / `warn_max` | `null` | Warning band edges 警告阈值 |
+| `crit_min` / `crit_max` | `null` | Critical band edges 严重阈值 |
+| `persist` | `1` | Consecutive out-of-band samples before an exceedance counts 连续越限样本数才计数 |
+| `min_samples` | `0` | Below this the metric is `insufficient`, never "nominal" (0 = no bound) 样本下限，不足则判 insufficient |
+| `description` | `""` | Engineering description for prompts 工程描述 |
+
+### Sources 数据源
+
+Top-level `sources[]`, one per asset 顶层数组，每资产一条：
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `kind` | — | `modbus` / `opcua` / `mqtt` / `rest` |
+| `asset_id` | — | Asset this source feeds 供数对象 |
+| `url` | `""` | Protocol endpoint (MQTT: broker only, no credentials in URL) 协议地址 |
+| `topic` | `""` | MQTT subscription topic (wildcards allowed) MQTT 订阅主题 |
+| `poll_interval_s` | `1.0` | Connector-internal polling cadence 连接器内部轮询节拍 |
+| `params` | `{}` | Per-kind params — see [Connectors](#3-connectors-连接器) 按类型的参数白名单 |
+| `credential_id` | `""` | Vault entry reference (values never in config JSON) 保险库凭据引用 |
+
 ### Cadence and scheduling 节拍与调度
 
 | Key | Default | Meaning 说明 |
@@ -133,6 +182,7 @@ cron 任务以后台任务派发：慢模型不会阻塞采集节拍。同一（
 | `coverage_full_tol` | `0.05` | Clock-skew tolerance for `healthy` 设备时钟偏差容忍（只影响状态判定，数值覆盖率保持诚实） |
 | `max_empty_windows` | `3` | Consecutive empty windows → `offline` 连续空窗判离线 |
 | `read_gate` | `"strict"` | `strict` / `off` (freshness only) 读取门禁严格度 |
+| `analysis_regime` | `"clean"` | Transport label injected into snapshots 快照的工况标签 |
 | `learn_gate` | `"soft"` | `soft` / `strict` / `off` 学习输入门禁 |
 | `learn_validation` | `"on"` | Output validation on learned memory 学习输出校验 |
 | `report_number_check` | `"stamp"` | `stamp` / `strict` / `off` 报告数字核对 |
@@ -142,6 +192,8 @@ cron 任务以后台任务派发：慢模型不会阻塞采集节拍。同一（
 | Key | Default | Meaning 说明 |
 |---|---|---|
 | `learn_evidence_snapshots` | `6` | Evidence windows injected into learning 注入学习的证据窗口数 |
+| `learn_evidence_max_chars` | `12000` | Evidence pack char budget (trimmed newest-first before prompting) 证据包字符预算，超限先裁剪 |
+| `learn_snapshot_limit` | `12` | Disk-fallback snapshot depth when the buffer is empty 缓冲为空时的磁盘回退深度 |
 | `learn_validate_max_untraceable` | `3` | Untraceable-number cap 不可追溯数字上限 |
 | `learn_validate_max_untraceable_ratio` | `0.15` | …as a ratio …占比上限 |
 | `learn_validate_max_section_deletion` | `0.34` | Old-section deletion cap 旧章节删除上限 |
@@ -180,6 +232,8 @@ archived snapshot. 0 表示不限（边缘磁盘不建议）；剪枝随每次�
 | `hmi_pin` | `"none"` | Shared access PIN; required for any network exposure 网络暴露必设 |
 | `trusted_hosts` | `[]` | Bare-hostname allowlist behind a proxy 反代后的 Host 白名单 |
 | `hmi_host` / `hmi_port` | `"0.0.0.0"` / `8000` | Bind address 绑定地址 |
+| `hmi_ssl_certfile` / `hmi_ssl_keyfile` | `""` | Native TLS PEM paths (set both together) 原生 TLS 证书对 |
+| `workspace` | `"."` | Workspace root (or `OXPECKER_WORKSPACE`) 工作区根目录 |
 | `demo` | `false` | Mock gateway + seeded workspace 演示模式 |
 
 ### Environment variables 环境变量
@@ -231,14 +285,27 @@ HMI 配置编辑器按连接器类型校验参数白名单、在线测试连接�
 Modbus 支持点位发现（扫描 → 建议 → 确认）。完整 Modbus 联调与 OPC UA 证书
 步骤见[设备教程](tutorials/connect-your-first-device.md)。
 
+Per-connector walkthroughs 逐连接器教程:
+[Modbus](tutorials/connect-your-first-device.md) ·
+[OPC UA](tutorials/connect-opcua.md) ·
+[MQTT](tutorials/connect-mqtt.md) ·
+[REST/HTTP](tutorials/connect-rest.md) (each with a Chinese edition 均附中文版)
+
 Protocol notes worth knowing before commissioning:
 
 - **Modbus TCP** has no device clock: samples are stamped at read-completion
-  time. A responsive server holding frozen register values reads as healthy
-  — verify engineering values against the device, and watch value-change
+  time. A responsive server holding frozen register values would read as
+  healthy — enable the opt-in watchdog `params.frozen_after_s` (seconds,
+  1–3600; 0/omitted = off): when ALL mapped values stay identical for that
+  long, samples carry a `frozen_s` annotation and the snapshot's
+  `state_reason` shows `values_frozen=<x>s`; any value change resets it.
+  Still verify engineering values against the device — watch value-change
   behavior, not just connectivity.
-  Modbus 无设备时钟：以读取完成时刻打戳。服务器应答但寄存器冻结时仍判
-  healthy——联调时对照工程值核对，并关注值变化而非仅连通性。
+  Modbus 无设备时钟：以读取完成时刻打戳。服务器应答但寄存器冻结时会误判
+  healthy——启用可选看门狗 `params.frozen_after_s`（秒，1–3600；0/缺省=关）：
+  全部映射值连续不变超过阈值后样本附 `frozen_s` 注解，快照 `state_reason`
+  显示 `values_frozen=<x>s`，值一变化立即复位。联调时仍应对照工程值核对，
+  关注值变化而非仅连通性。
 - **MQTT** buffers between pulls; disconnect backfill is not guaranteed.
   Use `window_assembly: "watermark"`.
   MQTT 在拉取间隙缓冲；断线期间的补发不保证。使用 watermark 装配。
@@ -334,7 +401,8 @@ Behavior guarantees 行为保证:
 
 ### API map 接口速览
 
-Interactive reference at `/docs`; OpenAPI JSON at `/openapi.json`. PIN mode:
+Interactive reference at `/docs`; OpenAPI JSON at `/openapi.json`. A static,
+versioned endpoint table lives in [api-reference.md](api-reference.md). PIN mode:
 `POST /api/auth/pin` exchanges the PIN for a short-lived HMAC token used as
 `Authorization: Bearer <token>`; SSE streams accept `?token=` (12 h expiry).
 
@@ -521,7 +589,7 @@ replace the code/image; the workspace volume is untouched. Retention caps
   内置 demo 配置豁免（冲压线仿真 + mock 网关）。
 - **TLS**: terminate at a reverse proxy; SSE needs `proxy_buffering off`
   and a read timeout above the task ceiling. Copy-ready nginx/Caddy configs
-  in the [deployment guide](../deploy/README.md#7-tls-termination-required-in-production).
+  in the [deployment guide](../deploy/README.md#7-secure-access--tls-required-in-production).
 - **Credential vault**: Fernet-encrypted at rest; key injected via
   environment, never committed. Losing the key means re-entering
   credentials — back it up through your key-management process.

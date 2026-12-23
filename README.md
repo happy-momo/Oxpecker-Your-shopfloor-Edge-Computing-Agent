@@ -17,7 +17,7 @@ Deterministic measurement · data-trust gates · grounded LLM interpretation · 
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
-[![Tests](https://img.shields.io/badge/tests-596%20collected-2ea44f?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-687%20collected-2ea44f?style=flat-square)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](oxpecker/server/app.py)
@@ -120,6 +120,34 @@ Oxpecker separates the two jobs:
 
 Oxpecker sits alongside your SCADA/Grafana stack: it adds the interpretation
 and knowledge layer on top of telemetry you already collect.
+
+### When NOT to use Oxpecker
+
+Honest fit matters more than a pitch. Reach for something else when:
+
+- **You only need dashboards and threshold alerts.** Grafana + alert rules
+  or Node-RED already do that well, with zero LLM cost. Oxpecker earns its
+  keep when someone has to *interpret* the telemetry — status lines, deep
+  reports, plain-language Q&A, and per-machine memory — not just plot it.
+- **You need fleet-wide historical analytics or ML training.** This is an
+  edge agent for one line or cell; ship your data to a historian/data lake
+  for cross-plant analytics.
+- **You need multi-user auth, RBAC, or compliance reporting out of the
+  box.** The HMI is a single shared PIN (single-seat by design); per-user
+  roles are on the roadmap, not shipped.
+- **Your devices speak S7 or EtherNet/IP.** Today's connectors are Modbus
+  TCP, OPC UA, MQTT, and REST/HTTP; the others are roadmap items.
+- **You need hard real-time control or safety functions.** Oxpecker is
+  advisory-only and read-only toward equipment; interlocks and safety stay
+  in the PLC.
+
+Known limitations in the current release: the Modbus frozen-value watchdog
+is opt-in (`frozen_after_s`) — enable it for registers that should always
+move; LLM throughput, not the scheduler, sets the practical fleet size per
+box (a local 4B model digests ~2.4 questions/min — see the
+[capacity note](docs/benchmarks/2026-12-23-single-instance-capacity.md));
+and one instance watches one workspace — beyond ~40 devices, split into
+one instance per line.
 
 ## How it works
 
@@ -263,7 +291,9 @@ layout, configuration reference, API surface, and day-2 operations in depth.
 
 **Ingestion** — four connectors with a unified async interface; HMI-guided
 point discovery (scan → suggest → confirm) for OPC UA and Modbus; encrypted
-credential vault with connection testing; custom sources implement
+credential vault with connection testing; an opt-in Modbus frozen-value
+watchdog (`frozen_after_s`) flags silent devices whose registers stop
+changing while the server still answers; custom sources implement
 `DataSource.pull(window_start, window_end)` + `aclose()`.
 
 **Trust and audit** — deterministic window classification; read gates that
@@ -290,7 +320,11 @@ Measured on 4,320 windows (6 scenarios × 3 seeds, local `qwen3.5:4b`, 153 LLM
 cases): engine false-alarm rate **0.0%**, miss rate 13.2% (all pre-threshold
 ramp-up windows of gradual wear; sudden die crashes detected within 60 s,
 100% recall); LLM layer 96.9% agreement with the engine. Full report:
-[docs/benchmarks/](docs/benchmarks/).
+[docs/benchmarks/](docs/benchmarks/). A measured
+[single-instance capacity note](docs/benchmarks/2026-12-23-single-instance-capacity.md)
+answers "how many devices per box": the observation path held 80 assets at
+<1.5 s per 60 s tick — the LLM interpretation lane, not the scheduler, sets
+the practical fleet size per hardware tier.
 
 **Operations** — browser HMI (PIN-protectable, desktop + mobile, EN/中文);
 alert acknowledgement with notes retained as feedback and a mandatory
@@ -312,7 +346,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.1
+  ghcr.io/happy-momo/oxpecker:0.12.0
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -337,8 +371,11 @@ checklists per protocol, TLS, upgrades, rollback.
 
 | Guide | Contents |
 |---|---|
+| [Documentation index](docs/README.md) | All guides organized by task — start here |
 | [Operations manual](docs/manual.md) | Concepts, configuration reference, CLI/API, workspace layout, day-2 operations |
 | [Connect your first device](docs/tutorials/connect-your-first-device.md) | Modbus TCP walkthrough, point discovery, OPC UA certificates, go-live checklist |
+| Connector walkthroughs | [OPC UA](docs/tutorials/connect-opcua.md) · [MQTT](docs/tutorials/connect-mqtt.md) · [REST/HTTP](docs/tutorials/connect-rest.md) — each with a full Chinese edition |
+| [API reference](docs/api-reference.md) | Static endpoint tables with auth/protection classes (live version at `/docs`) |
 | [LLM setup](docs/llm-setup.md) | Local Ollama and online API provider configs, verification |
 | [Deployment guide](deploy/README.md) | One-command installers, Docker/systemd/Windows, TLS, commissioning |
 | [Troubleshooting](docs/troubleshooting.md) | Symptom-indexed fixes for connectors, providers, proxies, Windows |

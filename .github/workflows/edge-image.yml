@@ -16,7 +16,7 @@ jobs:
   build-push:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write   # create the GitHub Release object for the tag
       packages: write   # needed for GHCR push
 
     steps:
@@ -55,3 +55,44 @@ jobs:
             ${{ steps.meta.outputs.latest == 'true' && format('{0}:latest', env.IMAGE) }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The Release page must never be empty for a published tag: create the
+      # Release object with notes extracted from the matching CHANGELOG
+      # section (the file's first "## " heading is the version contract, so
+      # the section for THIS tag is located by exact version match).
+      - name: Create GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists — skipping"
+            exit 0
+          fi
+          python3 - "$version" <<'PY' > release-notes.md
+          import os, re, sys
+          version = sys.argv[1]
+          owner = os.environ["REPO_OWNER"].lower()
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(
+              rf"^## {re.escape(version)}\b.*?(?=^## |\Z)",
+              text, re.S | re.M)
+          body = m.group(0).strip() if m else f"See CHANGELOG.md for {version}."
+          print(body)
+          print()
+          print("---")
+          print(f"**Container image 镜像**: `ghcr.io/{owner}/oxpecker:{version}` "
+                "(linux/amd64 + linux/arm64)")
+          print()
+          print("**Full changelog 完整更新记录**: see CHANGELOG.md at this tag.")
+          print()
+          print("**Upgrade 升级**: pull the pinned image "
+                f"`ghcr.io/{owner}/oxpecker:{version}` (or `:latest`), "
+                "then restart the service. 拉取钉版镜像后重启服务。")
+          PY
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            --verify-tag

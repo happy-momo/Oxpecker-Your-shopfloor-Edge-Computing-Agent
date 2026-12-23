@@ -151,7 +151,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.1
+  ghcr.io/happy-momo/oxpecker:0.12.0
 ```
 
 With no config bind-mount the image boots its built-in eight-asset press-line

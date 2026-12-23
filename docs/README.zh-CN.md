@@ -16,7 +16,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
-[![Tests](https://img.shields.io/badge/tests-596%20collected-2ea44f?style=flat-square)](../tests/)
+[![Tests](https://img.shields.io/badge/tests-687%20collected-2ea44f?style=flat-square)](../tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
@@ -103,6 +103,28 @@ Oxpecker 把两件事分开：
 | 了解每台设备 | 否 | 否 | **逐资产 `MEMORY.md`、操作员反馈、质量门禁** |
 
 Oxpecker 与现有 SCADA/Grafana 体系互补：在已有遥测之上叠加解读与知识层。
+
+### 什么时候不该用 Oxpecker
+
+诚实的选型比推销更重要。以下场景请选别的工具：
+
+- **只需要仪表盘和阈值告警。** Grafana + 告警规则或 Node-RED 已经做得很好，
+  且零 LLM 成本。Oxpecker 的价值在于有人需要*解读*遥测——状态行、深度报告、
+  自然语言问答、逐设备记忆——而不只是画图。
+- **需要全厂级历史分析或 ML 训练。** 这是面向一条产线/一个单元的边缘
+  agent；跨厂分析请把数据送往历史库/数据湖。
+- **需要开箱即用的多用户认证、RBAC 或合规报表。** HMI 是单一共享 PIN
+  （单席位设计）；逐用户角色在路线图上，尚未交付。
+- **设备说 S7 或 EtherNet/IP。** 当前连接器为 Modbus TCP、OPC UA、MQTT、
+  REST/HTTP；其余在路线图上。
+- **需要硬实时控制或安全功能。** Oxpecker 只做咨询建议、对设备只读；
+  联锁与安全永远留在 PLC。
+
+当前版本的已知局限：Modbus 冻结值看门狗是 opt-in（`frozen_after_s`），
+对应该持续变化的寄存器请显式开启；决定单盒子实用设备数的是 LLM 吞吐而非
+调度器（本地 4B 模型约消化 2.4 问/分钟，见
+[容量标定](benchmarks/2026-12-23-single-instance-capacity.md)）；
+一个实例盯一个工作区——超过约 40 台设备请按产线拆实例。
 
 ## 工作原理
 
@@ -237,7 +259,9 @@ workspace/assets/<asset_id>/
 ## 产品能力
 
 **数据接入** —— 四种连接器统一异步接口；HMI 引导的点位发现（扫描 → 建议 →
-确认）覆盖 OPC UA 与 Modbus；加密凭据保险库带连接测试；自定义数据源只需实现
+确认）覆盖 OPC UA 与 Modbus；加密凭据保险库带连接测试；Modbus 可选冻结值
+看门狗（`frozen_after_s`）标记"服务器仍应答但寄存器不再变化"的静默设备；
+自定义数据源只需实现
 `DataSource.pull(window_start, window_end)` + `aclose()`。
 
 **信任与审计** —— 确定性窗口定性；模型调用前拒绝的读取门禁；降级放行标注；
@@ -255,7 +279,10 @@ workspace/assets/<asset_id>/
 同 seed 重跑逐字节一致。实测 4320 窗口（6 场景 × 3 seeds，本地 `qwen3.5:4b`，
 153 例 LLM 抽样）：引擎层误报率 **0.0%**、漏报率 13.2%（全部为渐进磨损的
 越阈前窗口；突发崩刃 60s 内检出、recall 100%）；LLM 层与引擎一致率 96.9%。
-完整报告见 [docs/benchmarks/](benchmarks/)。
+完整报告见 [docs/benchmarks/](benchmarks/)。另有实测的
+[单实例容量标定](benchmarks/2026-12-23-single-instance-capacity.md)
+回答"一个盒子最多看几台设备"：观测面 80 资产每 60s tick 仅耗 <1.5s——
+决定各硬件档实际设备数的是 LLM 解读通道，不是调度器。
 
 **系统运维** —— 浏览器 HMI（可设 PIN，桌面 + 移动布局，中英双语）；告警
 确认备注留作反馈，HMI 确认必填操作员署名（浏览器记住整班，审计记
@@ -275,7 +302,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.10.1
+  ghcr.io/happy-momo/oxpecker:0.12.0
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -298,8 +325,11 @@ curl -fsS http://localhost:8000/api/health
 
 | 指南 | 内容 |
 |---|---|
+| [文档索引](README.md) | 按任务组织的全部文档——从这里开始 |
 | [操作手册](manual.md) | 核心概念、配置参考、CLI/API、工作区、日常运维 |
-| [接入第一台真实设备](tutorials/connect-your-first-device.md) | Modbus TCP 分步教程、点位发现、OPC UA 证书、上线清单 |
+| [接入第一台真实设备](tutorials/connect-your-first-device.zh-CN.md) | Modbus TCP 分步教程、点位发现、OPC UA 证书、上线清单 |
+| 连接器教程 | [OPC UA](tutorials/connect-opcua.zh-CN.md) · [MQTT](tutorials/connect-mqtt.zh-CN.md) · [REST/HTTP](tutorials/connect-rest.zh-CN.md) |
+| [接口参考](api-reference.md) | 静态端点表与认证/保护级别（运行时版在 `/docs`） |
 | [LLM 接入](llm-setup.md) | 本地 Ollama 与在线 API 的 Provider 配置与验证 |
 | [部署指南](../deploy/README.zh-CN.md) | 一键安装器、Docker/systemd/Windows、TLS、联调 |
 | [故障排查](troubleshooting.md) | 按症状索引：连接器、Provider、反代、Windows |

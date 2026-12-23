@@ -7,7 +7,7 @@
 
 ## 方法与诚实边界
 
-- **压测脚本**: `acceptance/capacity_probe.py`（可重跑），走生产同源路径
+- **压测脚本**: [`scripts/capacity_probe.py`](../../scripts/capacity_probe.py)（随仓库分发，可重跑），走生产同源路径
   `Supervisor.run_tick`：分片并行 pull → `analyze`（线程池）→ 快照归档 +
   runlog 真实磁盘 I/O，默认 `max_shard_size=8`。
 - **负载规格**: 每资产 4 指标、1 Hz 采样、60s 窗口（与冲压线设备同规格），
@@ -17,8 +17,8 @@
 - **LLM 不参与本压测**（cron 全关）：这是有意的拆分。LLM 任务由
   `max_concurrent_jobs`（默认 2）信号量隔离在后台，tick 不被其阻塞已由
   `tests/test_scale_out.py` 回归验证；LLM 层时延引用既有实测（见下）。
-- **证据**: `acceptance/evidence/capacity_v1/results.json`（5ms 档）+
-  `results_latency200.json`（200ms 档）。
+- **证据**: [`capacity-results.json`](capacity-results.json)（5ms 档）+
+  [`capacity-results-latency200.json`](capacity-results-latency200.json)（200ms 档），随仓库归档。
 
 ## 运行环境
 
@@ -51,8 +51,8 @@
 
 ## LLM 层——真正的容量约束（既有实测引用）
 
-来源：`acceptance/BLIND_WELDING_ACCEPTANCE_REPORT.md`（qwen3.5:4b，
-单卡 Ollama，同工作站）：
+来源：盲测验收实测（qwen3.5:4b，单卡 Ollama，同工作站；完整报告见
+仓库 Discussions 的验收帖）：
 
 - QA 串行：p50 **23.8s**，max 36.3s
 - QA 8 并发：p50 **64.3s**，max 150.6s——时延随并发近似线性增长，
@@ -80,6 +80,6 @@
 ## 复现
 
 ```powershell
-& .\.venv\Scripts\python.exe acceptance\capacity_probe.py --tiers 5,10,20,40,80 --ticks 5 --latency-ms 5
-& .\.venv\Scripts\python.exe acceptance\capacity_probe.py --tiers 20 --ticks 5 --latency-ms 200
+python scripts/capacity_probe.py --tiers 5,10,20,40,80 --ticks 5 --latency-ms 5
+python scripts/capacity_probe.py --tiers 20 --ticks 5 --latency-ms 200 --out docs/benchmarks/capacity-results-latency200.json
 ```

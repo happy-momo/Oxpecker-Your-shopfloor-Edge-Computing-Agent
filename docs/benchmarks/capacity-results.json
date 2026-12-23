@@ -1,0 +1,113 @@
+{
+  "env": {
+    "version": "0.12.0",
+    "python": "3.11.9",
+    "os": "Windows-10-10.0.26200-SP0",
+    "cpu_count": 28,
+    "machine": "AMD64",
+    "date_utc": "2026-12-23T09:05:12+00:00",
+    "method": "Supervisor.run_tick, synthetic 4-metric 1Hz sources, 60s window, no LLM (cron disabled), real archive+runlog I/O"
+  },
+  "tiers": [
+    {
+      "assets": 5,
+      "shard": 8,
+      "latency_ms": 5.0,
+      "ticks": 5,
+      "tick_wall_s": {
+        "p50": 0.048,
+        "p95": 0.076,
+        "max": 0.076
+      },
+      "per_asset_run_s": {
+        "p50": 0.051,
+        "p95": 0.064,
+        "max": 0.075
+      },
+      "healthy_ratio": 1.0,
+      "snapshots_delivered": 25,
+      "disk_bytes_after": 74270,
+      "assets_per_s": 89.3
+    },
+    {
+      "assets": 10,
+      "shard": 8,
+      "latency_ms": 5.0,
+      "ticks": 5,
+      "tick_wall_s": {
+        "p50": 0.105,
+        "p95": 0.152,
+        "max": 0.152
+      },
+      "per_asset_run_s": {
+        "p50": 0.063,
+        "p95": 0.079,
+        "max": 0.079
+      },
+      "healthy_ratio": 1.0,
+      "snapshots_delivered": 50,
+      "disk_bytes_after": 148606,
+      "assets_per_s": 90.2
+    },
+    {
+      "assets": 20,
+      "shard": 8,
+      "latency_ms": 5.0,
+      "ticks": 5,
+      "tick_wall_s": {
+        "p50": 0.334,
+        "p95": 0.357,
+        "max": 0.357
+      },
+      "per_asset_run_s": {
+        "p50": 0.111,
+        "p95": 0.143,
+        "max": 0.143
+      },
+      "healthy_ratio": 1.0,
+      "snapshots_delivered": 100,
+      "disk_bytes_after": 297124,
+      "assets_per_s": 59.4
+    },
+    {
+      "assets": 40,
+      "shard": 8,
+      "latency_ms": 5.0,
+      "ticks": 5,
+      "tick_wall_s": {
+        "p50": 0.677,
+        "p95": 0.696,
+        "max": 0.696
+      },
+      "per_asset_run_s": {
+        "p50": 0.125,
+        "p95": 0.156,
+        "max": 0.161
+      },
+      "healthy_ratio": 1.0,
+      "snapshots_delivered": 200,
+      "disk_bytes_after": 594288,
+      "assets_per_s": 59.1
+    },
+    {
+      "assets": 80,
+      "shard": 8,
+      "latency_ms": 5.0,
+      "ticks": 5,
+      "tick_wall_s": {
+        "p50": 1.407,
+        "p95": 1.443,
+        "max": 1.443
+      },
+      "per_asset_run_s": {
+        "p50": 0.129,
+        "p95": 0.159,
+        "max": 0.179
+      },
+      "healthy_ratio": 1.0,
+      "snapshots_delivered": 400,
+      "disk_bytes_after": 1188544,
+      "assets_per_s": 56.5
+    }
+  ]
+}
