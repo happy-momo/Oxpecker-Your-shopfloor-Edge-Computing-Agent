@@ -55,6 +55,9 @@ dev = [
     "pytest-asyncio>=0.23",
     "ruff>=0.6",
     "mypy>=1.10",
+    # pure-Python MQTT broker for the press-line interface tests/demos only
+    # (runtime dependency footprint unchanged; production plants run mosquitto)
+    "amqtt>=0.12",
 ]
 
 [build-system]
