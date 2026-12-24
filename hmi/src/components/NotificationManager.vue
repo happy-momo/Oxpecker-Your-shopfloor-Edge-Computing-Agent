@@ -617,15 +617,19 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-primary { border-color: var(--cyan-dim); color: var(--cyan); }
 .cm-danger { border-color: color-mix(in srgb, var(--crit) 55%, var(--line)); color: var(--crit); }
 .cm-primary:disabled, .cm-secondary:disabled, .cm-danger:disabled { opacity: .48; cursor: not-allowed; transform: none; }
+/* overlay + dialog: OPAQUE surfaces, no backdrop-filter — two stacked blur
+   layers re-sample the whole page on every keystroke/scroll and crater the
+   frame rate on software-composited machines (same fix as ConfigurationManager). */
 .cm-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
-  padding: 14px; background: rgba(2, 5, 10, 0.6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  padding: 14px; background: rgba(2, 5, 10, 0.72);
   animation: cm-ov-in var(--dur-2) var(--ease-out); }
 @keyframes cm-ov-in { from { opacity: 0; } to { opacity: 1; } }
 .cm-overlay[data-state="closed"] { animation: cm-ov-out var(--dur-2) var(--ease-out) forwards; pointer-events: none; }
 @keyframes cm-ov-out { from { opacity: 1; } to { opacity: 0; } }
 .cm-dialog { width: min(680px, 100%); max-height: min(90vh, 900px); display: flex; flex-direction: column;
-  overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-xl); background: var(--glass-strong);
-  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: var(--shadow-lg);
+  overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-xl);
+  background: linear-gradient(180deg, var(--bg2), var(--bg1));
+  box-shadow: var(--shadow-lg);
   animation: cm-in var(--dur-3) var(--ease-spring); }
 @keyframes cm-in { from { opacity: 0; transform: translateY(16px) scale(0.98); }
   to { opacity: 1; transform: none; } }

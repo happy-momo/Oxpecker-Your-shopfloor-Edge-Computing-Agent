@@ -690,6 +690,7 @@
     "errAssetIdRequired": "请填写设备 ID",
     "errAssetIdFormat": "设备 ID 仅可含英文字母、数字、下划线和连字符，且须以字母或数字开头",
     "assetName": "设备名称",
+    "errNameRequired": "请填写设备名称",
     "kind": "设备类型",
     "sampleFreq": "采样间隔（秒）",
     "window": "分析窗口（秒）",
