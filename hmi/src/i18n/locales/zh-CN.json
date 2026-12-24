@@ -282,8 +282,10 @@
       "offline": "数据断连 · 判定已冻结",
       "insufficient": "数据不足 · 待积累样本",
       "partial": "数据部分可用 · 覆盖率待达标",
-      "unknown": "无数据 · 状态未知"
-    }
+      "unknown": "无数据 · 状态未知",
+      "collectOnly": "仅采集 · 未设告警阈值"
+    },
+    "collectOnlyTip": "该设备正在采集数据，但尚未设置告警阈值：灰色圆点表示“无法判断正常/异常”，并非确认正常。数据仍在正常存储，趋势与报告照常生成。可在 设备详情 → 设置 页点击“按实测建议”根据实测数据自动生成阈值，或手动设置上下限。"
   },
   "ack": {
     "fleetScope": "全场",
@@ -413,6 +415,13 @@
     "currentValue": "当前 {v}",
     "unset": "未设",
     "ruleNote": "校验：留空保持当前值；warn 下限 ≤ 上限、crit 下限 ≤ 上限；严重与警告区间不得重叠。",
+    "calibBtn": "按实测建议",
+    "calibTitle": "根据近期快照的实测分布自动生成阈值建议（不使用 AI），填入编辑器后由你确认保存",
+    "calibLoading": "计算中…",
+    "calibBasis": "依据最近 {n} 个样本：p95={p95}，σ={std}；建议值已填入，请确认后保存",
+    "calibInsufficient": "样本不足：可用快照 {n} 个，至少需要 {need} 个。设备运行一段时间后再试。",
+    "calibFailed": "标定建议失败：{msg}",
+    "calibFailedPlain": "标定建议失败",
     "saving": "保存中…",
     "mustBeFinite": "{field} 必须是有限数字",
     "warnOrder": "警告下限必须 ≤ 警告上限",
@@ -677,6 +686,9 @@
     "closeEditor": "关闭配置",
     "basic": "基本信息",
     "assetId": "设备 ID",
+    "assetIdPh": "如 destacker / press_op20，仅字母数字下划线连字符",
+    "errAssetIdRequired": "请填写设备 ID",
+    "errAssetIdFormat": "设备 ID 仅可含英文字母、数字、下划线和连字符，且须以字母或数字开头",
     "assetName": "设备名称",
     "kind": "设备类型",
     "sampleFreq": "采样间隔（秒）",
@@ -766,7 +778,7 @@
     "savedUpdate": "设备配置已更新",
     "savedCreate": "设备已添加",
     "saveFailed": "保存失败",
-    "appliedMappings": "已应用 {n} 个点位映射，请补全阈值后测试连接",
+    "appliedMappings": "已应用 {n} 个点位映射：正常区间已按实测值自动填入，可直接保存；告警阈值可在“设置”页后补",
     "credCleanupFailed": "未使用凭据清理失败：{msg}",
     "credCleanupFailedPlain": "未使用凭据清理失败",
     "deleteEyebrow": "删除设备配置",
@@ -874,7 +886,9 @@
   },
   "scan": {
     "title": "点位扫描",
-    "hint": "自动发现设备点位，AI 推荐映射后人工确认",
+    "hint": "自动发现设备点位，勾选后自动填入指标与映射",
+    "assistTitle": "AI 语义推荐（可选）",
+    "assistHint": "需本地模型 · 失败不影响手动配置 · 常见点位名已自动识别",
     "scanning": "扫描中…",
     "start": "开始扫描",
     "connecting": "正在连接设备并读取点位…",

@@ -26,7 +26,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Send } from '@lucide/vue'
-import { fetchAsset, patchThresholds, sendFeedback } from '../../api'
+import { fetchAsset, patchThresholds, sendFeedback, suggestCalibration } from '../../api'
 import { loadOperator, saveOperator, cleanOperator, OPERATOR_MAX } from '../../utils/operator'
 import { apiMsg } from '../../i18n/apiMsg'
 import { useRuntime } from '../../stores/runtime'
@@ -297,6 +297,51 @@ function syncStoreSpecs(): void {
   if (c.metrics) c.metrics = specs.value.map(toStore)
 }
 
+// ------------------------------------------------------ measured calibration --
+// "按实测建议": ask the backend for a deterministic band suggestion derived
+// from the asset's own snapshot history (p50/p95/std — no LLM). The suggestion
+// PREFILLS the inline editor; nothing is applied until the engineer saves, so
+// the confirmation step stays in human hands and the basis (basis stats) is
+// shown next to the fields for review.
+const calibrating = ref('')          // metric key currently fetching a suggestion
+const calibrationNote = ref('')      // basis line rendered inside the editor
+
+async function applySuggestion(m: MetricSpecMeta): Promise<void> {
+  if (calibrating.value || !props.assetId) return
+  calibrating.value = m.key
+  try {
+    const s = await suggestCalibration(props.assetId, m.key)
+    const d = (s as any)?.data ?? s
+    if (!d?.sufficient || !d?.suggest) {
+      calibrationNote.value = t('asset.calibInsufficient', {
+        n: d?.snapshots ?? 0, need: d?.needed ?? '—',
+      })
+      return
+    }
+    if (editKey.value !== m.key) openEdit(m)
+    const sg = d.suggest as Record<string, number | undefined>
+    for (const f of FIELDS) {
+      const v = sg[f]
+      if (typeof v === 'number' && Number.isFinite(v)) editForm[f] = String(v)
+    }
+    const b = d.basis
+    calibrationNote.value = b
+      ? t('asset.calibBasis', {
+          n: d.total_samples ?? '—', p95: fmtNum(b.p95), std: fmtNum(b.std),
+        })
+      : ''
+  } catch (e) {
+    calibrationNote.value = ''
+    toast(e instanceof Error ? t('asset.calibFailed', { msg: apiMsg(e) }) : t('asset.calibFailedPlain'), 'crit')
+  } finally {
+    calibrating.value = ''
+  }
+}
+
+function fmtNum(v: number): string {
+  return Math.abs(v) >= 100 ? v.toFixed(0) : String(Math.round(v * 1000) / 1000)
+}
+
 // --------------------------------------------------------- planned downtime --
 const downtime = computed<DowntimeWindow[]>(() =>
   Array.isArray(detail.value?.downtime_windows) ? detail.value!.downtime_windows! : [])
@@ -465,6 +510,15 @@ async function submitFeedback(): Promise<void> {
                 <button
                   type="button"
                   class="ts-edit-btn"
+                  :disabled="calibrating === m.key"
+                  :title="$t('asset.calibTitle')"
+                  @click="applySuggestion(m)"
+                >
+                  {{ calibrating === m.key ? $t('asset.calibLoading') : $t('asset.calibBtn') }}
+                </button>
+                <button
+                  type="button"
+                  class="ts-edit-btn"
                   @click="editKey === m.key ? resetEdit() : openEdit(m)"
                 >
                   {{ editKey === m.key ? $t('asset.collapseEditor') : $t('common.edit') }}
@@ -488,6 +542,7 @@ async function submitFeedback(): Promise<void> {
                     <span v-if="fieldError(f)" class="ts-err">{{ fieldError(f) }}</span>
                   </label>
                 </div>
+                <p v-if="calibrationNote" class="ts-rule ts-calib-note mono">{{ calibrationNote }}</p>
                 <p class="ts-rule">{{ $t('asset.ruleNote') }}</p>
                 <p v-if="formError" class="ts-err ts-err-form" role="alert">{{ formError }}</p>
                 <div class="ts-editor-foot">
@@ -651,6 +706,7 @@ async function submitFeedback(): Promise<void> {
 .ts-err { font-size: var(--fs-body); color: var(--warn); line-height: 1.4; }
 .ts-err-form { margin: 8px 0 0; }
 .ts-rule { margin: 10px 0 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
+.ts-calib-note { color: var(--cyan); }
 .ts-editor-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .ts-btn {
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);

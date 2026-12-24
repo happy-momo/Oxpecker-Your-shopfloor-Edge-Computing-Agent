@@ -334,6 +334,22 @@ export const ackAllFleet = (note = '', subject?: string | null, operator = '') =
 export const patchThresholds = (id: string, metricKey: string, bands: ThresholdBands) =>
   api.patch<any>(`/api/assets/${id}/metrics/${metricKey}/thresholds`, bands)
 
+/** Deterministic alarm-band suggestion from measured snapshot statistics
+ *  (no LLM). sufficient=false when the asset lacks snapshot history —
+ *  the caller should keep the button disabled in that case. */
+export interface CalibrationSuggestion {
+  sufficient: boolean
+  snapshots?: number
+  needed?: number
+  total_samples?: number
+  needed_samples?: number
+  reason?: string
+  basis?: { p50: number; p95: number; std: number; observed_min: number | null }
+  suggest?: Partial<ThresholdBands>
+}
+export const suggestCalibration = (id: string, metricKey: string) =>
+  api.get<CalibrationSuggestion>(`/api/assets/${id}/metrics/${metricKey}/calibration`)
+
 /** Operator feedback note — recorded and fed into the learn loop.
  * operator prefixes the note with the crew signature for attribution. */
 export const sendFeedback = (id: string, note: string, operator = '') =>
