@@ -690,6 +690,7 @@
     "errAssetIdRequired": "Please provide a Device ID",
     "errAssetIdFormat": "Device ID may only contain letters, digits, underscores and hyphens, and must start with a letter or digit",
     "assetName": "Device name",
+    "errNameRequired": "Please provide a device name",
     "kind": "Device type",
     "sampleFreq": "Sample interval (s)",
     "window": "Analysis window (s)",

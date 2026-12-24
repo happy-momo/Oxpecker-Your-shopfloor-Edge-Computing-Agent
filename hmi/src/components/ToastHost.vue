@@ -118,7 +118,10 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
    so the scoped data-v attr never lands on the rendered <li> — every scoped
    .th-root rule silently missed (the toast shipped as unstyled text). Same
    constraint as the QaPanel popper block; th- prefixes keep collisions away. */
-.th-viewport { position: fixed; bottom: 16px; right: 16px; z-index: 90;
+/* z-index: 110 — above the settings dialogs (.cm-overlay z=100): operation
+   feedback ("已应用映射"/"测试未通过") fires while a dialog is open and must
+   stay readable, not hide behind the modal scrim. */
+.th-viewport { position: fixed; bottom: 16px; right: 16px; z-index: 110;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   margin: 0; padding: 0; list-style: none; outline: none;
   max-width: min(360px, calc(100vw - 32px)); }

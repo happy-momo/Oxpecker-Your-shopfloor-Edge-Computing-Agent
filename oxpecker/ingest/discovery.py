@@ -224,6 +224,14 @@ async def scan_opcua(url: str, params: dict[str, Any],
                 continue
             for child in children:
                 child_id = child.nodeid.to_string()
+                # ns=0 is the OPC UA standard namespace (Server capabilities,
+                # OperationLimits, diagnostics…). Variables there are server
+                # internals written once at startup: their SourceTimestamp
+                # never advances, so every sampled window misses them and the
+                # connector test reports "no valid values". User data never
+                # lives in ns=0 — skip the whole namespace at the browse gate.
+                if child_id.startswith("i=") or child_id.startswith("ns=0;"):
+                    continue
                 if child_id in seen_nodes:
                     continue
                 try:

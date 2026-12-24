@@ -101,7 +101,8 @@ evidence/
 # impeccable-ignore-end
 
 # ── local test session artifacts (weld-line / press-line testing) ─────────
-# mock weld-line test rig: config + its timestamped backups + mock server log
+# mock weld-line test rig: server script + config + backups + log
+mock_weldline_opcua.py
 config.weldline.json
 config.weldline.json.bak-*
 workspace-weldline/

@@ -529,7 +529,7 @@ function parseModbusRegisterMap(): Record<string, Record<string, unknown>> {
   return result
 }
 
-function buildConfig(): AssetConfigurationInput {
+function buildConfig(probe = false): AssetConfigurationInput {
   const sampleFreq = Number(form.sample_freq_s)
   const window = Number(form.window_s)
   if (!Number.isFinite(sampleFreq) || sampleFreq <= 0) throw new Error(t('cm.errSampleFreq'))
@@ -540,6 +540,11 @@ function buildConfig(): AssetConfigurationInput {
   if (!metrics.value.length || metrics.value.some((metric) => !metric.key.trim())) {
     throw new Error(t('cm.errMetrics'))
   }
+  // the test endpoint runs the same backend validator as save; an empty name
+  // would surface as a raw English server error there, so seed a placeholder
+  // for the probe only (save still requires the real name below)
+  const name = form.name.trim() || (probe ? form.asset_id.trim() : '')
+  if (!probe && !name) throw new Error(t('cm.errNameRequired'))
   const params: Record<string, unknown> = {}
   if (
     form.connector === 'rest' || form.connector === 'mqtt'
@@ -591,7 +596,7 @@ function buildConfig(): AssetConfigurationInput {
   }
   return {
     asset_id: form.asset_id.trim(),
-    name: form.name.trim(),
+    name: form.name.trim() || (probe ? form.asset_id.trim() : ''),
     kind: form.kind.trim() || 'machine',
     description: form.description.trim(),
     sample_freq_s: sampleFreq,
@@ -655,8 +660,8 @@ watch(() => form.connector, (connector, previous) => {
   }
 })
 
-async function buildRequestConfig(): Promise<AssetConfigurationInput> {
-  const config = buildConfig()
+async function buildRequestConfig(probe = false): Promise<AssetConfigurationInput> {
+  const config = buildConfig(probe)
   await saveNewCredential()
   config.source.credential_id = form.connector === 'rest'
     || form.connector === 'mqtt' || form.connector === 'opcua'
@@ -730,7 +735,11 @@ async function runTest(): Promise<void> {
   testResult.value = null
   testing.value = true
   try {
-    const config = await buildRequestConfig()
+    // probe=true: the connector test only needs a reachable source — the
+    // backend re-runs the full asset validator, so an empty display name
+    // would otherwise fail the probe with "Asset name is required" before
+    // the connection is even attempted. The asset ID stands in for it.
+    const config = await buildRequestConfig(true)
     testResult.value = await testConnector(config)
     if (testResult.value.ok) {
       const liveTests: Partial<Record<EditorForm['connector'], string>> = {
@@ -789,6 +798,10 @@ async function save(): Promise<void> {
  *  设置 tab. Zero-valued points (e.g. a stopped line) keep an empty norm band
  *  rather than a degenerate [0,0] that would flag any non-zero reading. */
 function applyScanMappings(mappings: ConfirmedMapping[]): void {
+  // the seeded blank row (resetForm's `[blankMetric()]`) has no key and is
+  // invisible to the de-dup set — drop it so scan→apply→save works without a
+  // manual delete (an empty key fails buildConfig's errMetrics check).
+  metrics.value = metrics.value.filter((m) => m.key.trim() !== '')
   const knownKeys = new Set(metrics.value.map((m) => m.key.trim()).filter(Boolean))
   const fieldMapLines: string[] = []
   const modbusLines: string[] = []
@@ -1328,7 +1341,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-primary:disabled, .cm-secondary:disabled, .cm-danger:disabled { opacity: .48; cursor: not-allowed;
   transform: none; }
 .cm-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
-  padding: 14px; background: rgba(2, 5, 10, 0.6); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  padding: 14px; background: rgba(2, 5, 10, 0.72);
   animation: cm-ov-in var(--dur-2) var(--ease-out); }
 @keyframes cm-ov-in { from { opacity: 0; } to { opacity: 1; } }
 /* exit phase — closeXxxNow() holds the mount for --dur-2 while these play;
@@ -1336,10 +1349,15 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-overlay[data-state="closed"] { animation: cm-ov-out var(--dur-2) var(--ease-out) forwards;
   pointer-events: none; }
 @keyframes cm-ov-out { from { opacity: 1; } to { opacity: 0; } }
+/* dialog surface: OPAQUE gradient — no backdrop-filter here. Two stacked
+   blur layers (overlay + dialog) forced a full-page re-sample on every
+   keystroke/scroll and dropped the editor to single-digit FPS on
+   software-composited Windows machines (same failure FleetSpectrum's popper
+   hit; see its OPAQUE-base note). Depth comes from border + shadow instead. */
 .cm-dialog { width: min(760px, 100%); max-height: min(90vh, 900px); display: flex; flex-direction: column;
-  overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-xl); background: var(--glass-strong);
-  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); box-shadow: var(--shadow-lg);
-  animation: cm-in var(--dur-3) var(--ease-spring); }
+  overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-xl);
+  background: linear-gradient(180deg, var(--bg2), var(--bg1));
+  box-shadow: var(--shadow-lg); animation: cm-in var(--dur-3) var(--ease-spring); }
 @keyframes cm-in { from { opacity: 0; transform: translateY(16px) scale(0.98); }
   to { opacity: 1; transform: none; } }
 .cm-dialog[data-state="closed"] { animation: cm-out var(--dur-2) var(--ease-out) forwards; }
