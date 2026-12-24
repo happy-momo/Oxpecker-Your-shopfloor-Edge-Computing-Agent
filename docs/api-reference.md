@@ -94,7 +94,7 @@ Oxpecker 0.12.x 静态接口参考。权威且始终最新的参考是运行实�
 | PUT | `/api/assets/{id}/configuration` | C | Update asset + source (validated allowlists) 更新资产与数据源 |
 | DELETE | `/api/assets/{id}/configuration` | C | Delete asset (backup first) 删除资产 |
 | GET | `/api/assets/{id}/backup.json` | C | Deletion backup download 删除备份下载 |
-| PATCH | `/api/assets/{id}/metrics/{key}/thresholds` | W | Threshold edit → config write-back + audit row 阈值修改回写并留审计 |
+| PATCH | `/api/assets/{id}/metrics/{key}/thresholds` | W | Metric normal/warn/critical bounds → config write-back + audit row 指标正常/警告/严重边界回写并留审计 |
 | POST | `/api/connectors/test` | C | Live connection test, nothing saved 在线连接测试不落盘 |
 | PUT | `/api/connector-credentials/{id}` | C | Upsert vault credential (Fernet-encrypted) 写入凭据保险库 |
 | DELETE | `/api/connector-credentials/{id}` | C | Delete credential (409 while bound) 删除凭据（被引用时 409） |

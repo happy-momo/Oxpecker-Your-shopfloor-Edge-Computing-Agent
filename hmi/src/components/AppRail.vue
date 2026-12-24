@@ -140,7 +140,8 @@ function onEntry(name: string, isQa: boolean) {
 .rail-btn { position: relative; width: 36px; height: 36px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid transparent; border-radius: var(--r-pill); background: transparent;
-  color: var(--tx-dim); cursor: pointer; padding: 0; transition: var(--motion); }
+  color: var(--tx-dim); cursor: pointer; padding: 0; appearance: none;
+  -webkit-tap-highlight-color: transparent; transition: var(--motion); }
 .rail-btn:hover { background: var(--bg2); color: var(--tx); }
 .rail-btn:active { transform: scale(0.96); }
 .rail-btn.active, .rail-btn[aria-current="page"] { background: var(--cyan-dim);

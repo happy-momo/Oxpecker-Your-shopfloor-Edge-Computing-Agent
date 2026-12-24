@@ -13,8 +13,10 @@ import { api, connectSSE, downloadFile, downloadJsonFile } from './http'
 
 // ---- shared payload/response types (field names == backend contract) ---- //
 
-/** warn/crit alarm bands for one metric (PATCH /metrics/{key}/thresholds). */
+/** Normal and alarm bounds for one metric (PATCH /metrics/{key}/thresholds). */
 export interface ThresholdBands {
+  norm_min?: number | null
+  norm_max?: number | null
   warn_min?: number | null
   warn_max?: number | null
   crit_min?: number | null

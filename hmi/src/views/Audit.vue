@@ -296,44 +296,46 @@ const gapDays = computed<string[]>(() => {
       <!-- asset selector: the header comment always promised one, but the
            page shipped hard-wired to assets[0] — every other asset's ledger
            was unreachable from the UI (live-journey regression) -->
-      <SelectRoot :key="'audit-' + locale" v-model="assetId" @update:open="(o: boolean) => { if (o) assetFilter = '' }">
-        <SelectTrigger class="au-sel" :aria-label="$t('audit.asset')">
-          <SelectValue :placeholder="rt.assetById(assetId)?.name || assetId || $t('audit.asset')" />
-        </SelectTrigger>
-        <SelectContent class="au-pop" position="popper" :side-offset="4">
-          <!-- stopPropagation shields the filter input from reka's typeahead
-               nav — but Escape must REACH reka to close the popup, so only
-               swallow non-Escape keys -->
-          <div
-            class="au-pop-filter"
-            @keydown="(e: KeyboardEvent) => { if (e.key !== 'Escape') e.stopPropagation() }"
-          >
-            <input
-              v-model="assetFilter"
-              class="au-pop-filter-input"
-              type="search"
-              inputmode="search"
-              :aria-label="$t('asset.filterAssets')"
-              :placeholder="$t('asset.filterPlaceholder', { n: rt.assets.length })"
+      <div class="au-asset">
+        <SelectRoot :key="'audit-' + locale" v-model="assetId" @update:open="(o: boolean) => { if (o) assetFilter = '' }">
+          <SelectTrigger class="au-sel" :aria-label="$t('audit.asset')">
+            <SelectValue :placeholder="rt.assetById(assetId)?.name || assetId || $t('audit.asset')" />
+          </SelectTrigger>
+          <SelectContent class="au-pop" position="popper" :side-offset="4">
+            <!-- stopPropagation shields the filter input from reka's typeahead
+                 nav — but Escape must REACH reka to close the popup, so only
+                 swallow non-Escape keys -->
+            <div
+              class="au-pop-filter"
+              @keydown="(e: KeyboardEvent) => { if (e.key !== 'Escape') e.stopPropagation() }"
             >
-            <button
-              v-if="assetFilter" type="button"
-              class="au-pop-filter-clear"
-              :aria-label="$t('asset.clearFilter')"
-              @click="assetFilter = ''"
-            >×</button>
-          </div>
-          <SelectViewport class="au-pop-viewport">
-            <SelectItem
-              v-for="a in filterableAssets" :key="a.asset_id"
-              :value="a.asset_id" class="au-pop-item"
-            >
-              <SelectItemText>{{ a.name }}</SelectItemText>
-            </SelectItem>
-            <div v-if="!filterableAssets.length" class="au-pop-no-match">{{ $t('asset.noAssetsMatch', { q: assetFilter.trim() }) }}</div>
-          </SelectViewport>
-        </SelectContent>
-      </SelectRoot>
+              <input
+                v-model="assetFilter"
+                class="au-pop-filter-input"
+                type="search"
+                inputmode="search"
+                :aria-label="$t('asset.filterAssets')"
+                :placeholder="$t('asset.filterPlaceholder', { n: rt.assets.length })"
+              >
+              <button
+                v-if="assetFilter" type="button"
+                class="au-pop-filter-clear"
+                :aria-label="$t('asset.clearFilter')"
+                @click="assetFilter = ''"
+              >×</button>
+            </div>
+            <SelectViewport class="au-pop-viewport">
+              <SelectItem
+                v-for="a in filterableAssets" :key="a.asset_id"
+                :value="a.asset_id" class="au-pop-item"
+              >
+                <SelectItemText>{{ a.name }}</SelectItemText>
+              </SelectItem>
+              <div v-if="!filterableAssets.length" class="au-pop-no-match">{{ $t('asset.noAssetsMatch', { q: assetFilter.trim() }) }}</div>
+            </SelectViewport>
+          </SelectContent>
+        </SelectRoot>
+      </div>
       <div class="au-chips">
         <button
           v-for="k in KINDS"
@@ -361,7 +363,9 @@ const gapDays = computed<string[]>(() => {
       </div>
 
       <div class="au-actions">
-        <span v-if="okRate !== null" class="au-rate mono">{{ $t('audit.okRate', { n: okRate }) }}</span>
+        <span class="au-rate mono" :class="{ 'au-rate-hidden': okRate === null }">
+          {{ okRate === null ? '' : $t('audit.okRate', { n: okRate }) }}
+        </span>
         <button
           type="button"
           class="au-btn"
@@ -472,12 +476,15 @@ const gapDays = computed<string[]>(() => {
 .au-page { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px;
   min-height: 0; flex: 1; overflow: hidden auto; }
 
-.au-top { display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; flex-wrap: wrap; }
+.au-top { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto;
+  align-items: start; gap: 12px; }
+.au-asset { min-width: 0; }
 .au-sel { display: inline-flex; align-items: center; gap: 8px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx-hi);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
-  min-height: 34px; min-width: 0; transition: var(--motion); }
+  height: 34px; width: 100%; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: var(--motion); }
 .au-sel:hover { border-color: var(--cyan-dim); }
 .au-sel:active { transform: scale(0.98); }
 .au-sel:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -498,13 +505,16 @@ const gapDays = computed<string[]>(() => {
 .au-chip-zero { opacity: .5; }
 .au-chip-label { font-size: var(--fs-body); color: var(--tx-dim); }
 .au-chip-n { font-size: 12px; color: var(--tx-hi); font-variant-numeric: tabular-nums; }
+.au-chip-n { width: 3ch; text-align: right; }
 
-.au-actions { display: flex; align-items: center; gap: 8px; }
-.au-rate { font-size: 11px; color: var(--cyan); font-variant-numeric: tabular-nums; }
+.au-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
+.au-rate { width: 12ch; flex-shrink: 0; font-size: 11px; color: var(--cyan); font-variant-numeric: tabular-nums; }
+.au-rate-hidden { visibility: hidden; }
 .au-btn { display: inline-flex; align-items: center; gap: 7px;
   border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 6px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; white-space: nowrap; transition: var(--motion); }
+.au-btn-labeled { width: 120px; justify-content: center; }
 .au-btn:hover:not(:disabled) { border-color: var(--cyan-dim); color: var(--tx-hi); }
 .au-btn:active:not(:disabled) { transform: scale(0.96); }
 .au-btn:disabled { opacity: .45; cursor: default; transform: none; }
@@ -550,6 +560,12 @@ const gapDays = computed<string[]>(() => {
 @media (max-width: 899.98px) {
   .au-table th, .au-row td { padding: 7px 8px; }
   .au-reason { max-width: 180px; }
+}
+@media (max-width: 699.98px) {
+  .au-top { grid-template-columns: minmax(0, 1fr); }
+  .au-asset { width: 180px; }
+  .au-sel { width: 100%; }
+  .au-actions { justify-self: end; }
 }
 </style>
 

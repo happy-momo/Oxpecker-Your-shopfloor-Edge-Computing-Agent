@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // TabSettings — the 设置 tab (spec §5.2): read-only asset
-// profile (描述/采样频率/分析窗口/数据源) + per-metric threshold editing
+// profile (描述/采样频率/分析窗口/数据源) + per-metric band editing
 // (MetricBand strip + inline form → PATCH /metrics/{key}/thresholds) +
 // planned-downtime windows (display) + footer 提交反馈 (textarea → sendFeedback).
 //
@@ -9,11 +9,11 @@
 // downtime windows carry no edit affordance, which is honest on its own.
 //
 // VALIDATION (client-side, mirrors server/router_assets.py patch_thresholds):
-//   * all four values must be finite numbers or empty (empty = keep current)
-//   * warn_min ≤ warn_max, crit_min ≤ crit_max (each band ordered)
-//   * crit band must not overlap the warn band (high-side trip crit ABOVE warn,
-//     or a legitimate low-side trip crit BELOW warn — genuine intersection is
-//     rejected because it makes the level derivation ambiguous)
+//   * all six values must be finite numbers or empty (empty = keep current)
+//   * norm_min ≤ norm_max, warn_min ≤ warn_max, crit_min ≤ crit_max
+//   * crit bounds must preserve escalation order against warning and normal
+//     bounds; nested bands are valid when the crit trip boundaries extend
+//     beyond the warn boundaries on both sides
 // Errors render inline under the form the moment they are detectable; the
 // save button stays enabled so the engineer can read the message while typing.
 //
@@ -36,7 +36,10 @@ import EmptyState from '../../components/EmptyState.vue'
 import MetricBand from '../../components/MetricBand.vue'
 import type { ThresholdBands } from '../../api'
 import type { MetricSpecMeta } from '../../theme/meta'
-import { parseThresholdField as parseField } from './thresholdField'
+import {
+  findThresholdBandInversion,
+  parseThresholdField as parseField,
+} from './thresholdField'
 
 const props = defineProps<{ assetId: string }>()
 
@@ -169,19 +172,26 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
 // ------------------------------------------------- inline threshold editing --
 interface EditForm {
+  norm_min: string
+  norm_max: string
   warn_min: string
   warn_max: string
   crit_min: string
   crit_max: string
 }
-const FIELDS: Array<keyof EditForm> = ['warn_min', 'warn_max', 'crit_min', 'crit_max']
+const FIELDS: Array<keyof EditForm> = [
+  'norm_min', 'norm_max', 'warn_min', 'warn_max', 'crit_min', 'crit_max',
+]
 const FIELD_LABEL_KEY: Record<keyof EditForm, string> = {
+  norm_min: 'asset.normMin', norm_max: 'asset.normMax',
   warn_min: 'asset.warnMin', warn_max: 'asset.warnMax',
   crit_min: 'asset.critMin', crit_max: 'asset.critMax',
 }
 
 const editKey = ref('')
-const editForm = reactive<EditForm>({ warn_min: '', warn_max: '', crit_min: '', crit_max: '' })
+const editForm = reactive<EditForm>({
+  norm_min: '', norm_max: '', warn_min: '', warn_max: '', crit_min: '', crit_max: '',
+})
 const saving = ref(false)
 
 function openEdit(m: MetricSpecMeta): void {
@@ -226,16 +236,24 @@ const formError = computed<string>(() => {
     if (p.kind === 'bad') return 'bad'
     return p.v
   }
+  const nm = get('norm_min'), nx = get('norm_max')
   const wm = get('warn_min'), wx = get('warn_max')
   const cm = get('crit_min'), cx = get('crit_max')
-  if (wm === 'bad' || wx === 'bad' || cm === 'bad' || cx === 'bad') return ''
+  if (nm === 'bad' || nx === 'bad' || wm === 'bad' || wx === 'bad' ||
+      cm === 'bad' || cx === 'bad') return ''
+  if (nm !== null && nx !== null && nm > nx) return t('asset.normOrder')
   if (wm !== null && wx !== null && wm > wx) return t('asset.warnOrder')
   if (cm !== null && cx !== null && cm > cx) return t('asset.critOrder')
-  // genuine overlap: crit band intersects the warn band (either ordering)
-  if (wm !== null && wx !== null && cm !== null && cx !== null &&
-      cx > wm && cm < wx) {
-    return t('asset.bandOverlap')
-  }
+  const inversion = findThresholdBandInversion({
+    norm_min: nm,
+    norm_max: nx,
+    warn_min: wm,
+    warn_max: wx,
+    crit_min: cm,
+    crit_max: cx,
+  })
+  if (inversion === 'warn') return t('asset.bandOverlap')
+  if (inversion === 'normal') return t('asset.bandNormOverlap')
   return ''
 })
 

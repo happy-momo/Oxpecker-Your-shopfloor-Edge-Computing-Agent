@@ -279,6 +279,30 @@ def test_threshold_patch_validates_and_persists(tmp_path: Path) -> None:
     assert any(x.get("kind") == "threshold_edit" for x in rl.json()["data"]["rows"])
 
 
+def test_threshold_patch_updates_normal_bounds(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                json={"norm_min": 40, "norm_max": 70})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    data = r.json()["data"]
+    assert data["changed"]["norm_min"] == [None, 40]
+    assert data["changed"]["norm_max"] == [None, 70]
+    assert data["metric"]["norm_min"] == 40
+    assert data["metric"]["norm_max"] == 70
+    raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    metric = raw["assets"][0]["metrics"][0]
+    assert metric["norm_min"] == 40 and metric["norm_max"] == 70
+
+
+def test_threshold_patch_rejects_normal_bounds_that_conflict_with_critical(
+        tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                json={"norm_min": 60, "norm_max": 80})
+    assert r.json()["ok"] is False
+    assert "normal" in r.json()["error"]
+
+
 def test_threshold_patch_rejects_inverted_band(tmp_path: Path) -> None:
     c = _client(tmp_path)
     r = c.patch("/api/assets/pump1/metrics/temp/thresholds",

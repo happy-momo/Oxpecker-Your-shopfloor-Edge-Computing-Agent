@@ -1415,7 +1415,11 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   background: var(--bg1); color: var(--tx); font: var(--fs-body) var(--font-mono); }
 .cm-dialog-foot {
   position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px;
-  padding-top: 12px; border-top: 1px solid var(--line); background: var(--bg0);
+  padding-top: 12px; border-top: 1px solid var(--line);
+  /* match the dialog surface's bottom stop (--bg1): the old --bg0 strip was
+     tuned for the translucent glass dialog and now reads as a black bar
+     against the opaque --bg2→--bg1 gradient */
+  background: linear-gradient(180deg, rgba(8, 15, 26, 0), var(--bg1) 40%);
 }
 .cm-spacer { flex: 1; }
 .cm-lock-hint { color: var(--warn); font-size: var(--fs-body); }

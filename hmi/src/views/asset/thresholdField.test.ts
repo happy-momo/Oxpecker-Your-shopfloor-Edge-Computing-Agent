@@ -1,5 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { parseThresholdField } from './thresholdField'
+import { findThresholdBandInversion, parseThresholdField } from './thresholdField'
+
+describe('threshold band escalation validation', () => {
+  it('allows a critical band that contains the warning band', () => {
+    expect(findThresholdBandInversion({
+      warn_min: 60, warn_max: 68, crit_min: 55, crit_max: 70,
+    })).toBeNull()
+  })
+
+  it('rejects a critical boundary that falls inside the warning band', () => {
+    expect(findThresholdBandInversion({
+      warn_min: 60, warn_max: 68, crit_min: 55, crit_max: 65,
+    })).toBe('warn')
+  })
+
+  it('allows a low-side critical band below the normal range', () => {
+    expect(findThresholdBandInversion({
+      norm_min: 40, norm_max: 65,
+      warn_min: 60, crit_min: 10, crit_max: 30,
+    })).toBeNull()
+  })
+
+  it('checks critical boundaries against the normal range too', () => {
+    expect(findThresholdBandInversion({
+      norm_min: 40, norm_max: 65, crit_min: 45, crit_max: 70,
+    })).toBe('normal')
+  })
+})
 
 describe('threshold field parsing', () => {
   it('accepts numbers supplied by a number input at runtime', () => {

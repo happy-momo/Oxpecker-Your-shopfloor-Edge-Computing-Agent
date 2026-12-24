@@ -190,6 +190,8 @@ async def asset_metadata(request: Request, asset_id: str) -> Any:
 # SSH + JSON edit + restart. Writes are validated, atomic, and audited.
 # --------------------------------------------------------------------------- #
 class ThresholdIn(BaseModel):
+    norm_min: float | None = None
+    norm_max: float | None = None
     warn_min: float | None = None
     warn_max: float | None = None
     crit_min: float | None = None
@@ -352,12 +354,11 @@ async def suggest_calibration(request: Request, asset_id: str, key: str) -> Any:
 @router.patch("/assets/{asset_id}/metrics/{key}/thresholds")
 async def patch_thresholds(request: Request, asset_id: str, key: str,
                            body: ThresholdIn) -> Any:
-    """Update one metric's alarm bands; persists to the config JSON atomically.
+    """Update one metric's normal/alarm bounds; persist config JSON atomically.
 
-    Validation: values must be finite, warn band inside crit band, and both
-    sides of each band ordered — a bad band would silently disable alarming or
-    flip the chart zones. The edit lands in runlog (what changed, from → to) so
-    a midnight threshold tweak is attributable.
+    Validation: values must be finite, each bounded range ordered, and critical
+    boundaries must preserve escalation against normal/warning bounds. The edit
+    lands in runlog (what changed, from → to) for operator traceability.
     """
     import math
     state: AppState = await _state(request)
@@ -368,24 +369,24 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
     if metric is None:
         return fail(f"unknown metric: {key}")
 
-    vals = {"warn_min": body.warn_min, "warn_max": body.warn_max,
+    vals = {"norm_min": body.norm_min, "norm_max": body.norm_max,
+            "warn_min": body.warn_min, "warn_max": body.warn_max,
             "crit_min": body.crit_min, "crit_max": body.crit_max}
     for name, v in vals.items():
         if v is not None and not math.isfinite(v):
             return fail(f"{name} must be a finite number")
 
-    # validate ordering against the merged (new) band set — norm values are
-    # read-only here (the PATCH cannot change them) but participate in the
-    # overlap check, since a crit band pulled inside the norm range would
-    # re-tag in-norm samples as critical (weld-line test, 2026-12-19)
     merged = {
-        "norm_min": metric.norm_min,
-        "norm_max": metric.norm_max,
+        "norm_min": vals["norm_min"] if vals["norm_min"] is not None else metric.norm_min,
+        "norm_max": vals["norm_max"] if vals["norm_max"] is not None else metric.norm_max,
         "warn_min": vals["warn_min"] if vals["warn_min"] is not None else metric.warn_min,
         "warn_max": vals["warn_max"] if vals["warn_max"] is not None else metric.warn_max,
         "crit_min": vals["crit_min"] if vals["crit_min"] is not None else metric.crit_min,
         "crit_max": vals["crit_max"] if vals["crit_max"] is not None else metric.crit_max,
     }
+    if merged["norm_min"] is not None and merged["norm_max"] is not None \
+            and merged["norm_min"] > merged["norm_max"]:
+        return fail("norm_min must be <= norm_max")
     if merged["warn_min"] is not None and merged["warn_max"] is not None \
             and merged["warn_min"] > merged["warn_max"]:
         return fail("warn_min must be <= warn_max")
