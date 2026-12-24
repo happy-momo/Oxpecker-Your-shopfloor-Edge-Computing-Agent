@@ -131,7 +131,7 @@ Per-metric keys 每个指标（`metrics[]`）：
 | Key | Default | Meaning 说明 |
 |---|---|---|
 | `key` / `unit` | — / `""` | Metric name — must match the connector's mapping keys 指标名，须与连接器映射键一致 |
-| `norm_min` / `norm_max` | `null` | Normal band (chart shading) 正常带（图表底色） |
+| `norm_min` / `norm_max` | `null` | Normal-range bounds; editable in the asset Settings tab 正常范围上下限，可在设备“设置”页编辑 |
 | `warn_min` / `warn_max` | `null` | Warning band edges 警告阈值 |
 | `crit_min` / `crit_max` | `null` | Critical band edges 严重阈值 |
 | `persist` | `1` | Consecutive out-of-band samples before an exceedance counts 连续越限样本数才计数 |
@@ -418,9 +418,11 @@ versioned endpoint table lives in [api-reference.md](api-reference.md). PIN mode
 | Notifications 通知 | `GET/POST /api/notifications` · `PUT/DELETE /api/notifications/{id}` · `POST /api/notifications/{id}/test` (configuration-protected) |
 | Live 实时 | `GET /stream/telemetry` `/stream/alerts` `/stream/task/{token}` (SSE) |
 
-Threshold PATCH writes back to config.json and leaves a `threshold_edit`
-audit row — configuration rollback follows those records.
-阈值 PATCH 写回 config.json 并留 `threshold_edit` 审计行——配置回滚按记录恢复。
+The metric-bound PATCH writes back to config.json and leaves a `threshold_edit`
+audit row — configuration rollback follows those records. The device Settings
+tab can edit normal, warning, and critical bounds together.
+指标边界 PATCH 写回 config.json 并留 `threshold_edit` 审计行——配置回滚按记录恢复。
+设备“设置”页支持一起编辑正常、警告和严重边界。
 
 ### Alert notifications 告警通知
 

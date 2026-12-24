@@ -34,6 +34,14 @@ interface ChannelForm {
 
 const SUBJECTS = ['warn', 'critical', 'offline', 'stale'] as const
 
+/* JSON sample shown as the template textarea's placeholder. NOT an i18n
+   entry: vue-i18n parses every {…} in message strings as an interpolation
+   placeholder, so the JSON braces crashed message compilation at render time
+   ("Invalid token in placeholder") — the whole add/edit dialog failed to
+   mount. It's a literal syntax example, not prose; a plain constant is both
+   safe and language-neutral. */
+const TEMPLATE_PLACEHOLDER = '{"msgtype":"text","text":{"content":"[Oxpecker {level}] {asset_name}({asset_id}) {headline} @{ts_iso}"}}'
+
 const channels = ref<NotificationChannel[]>([])
 const credentialStoreReady = ref(false)
 const assetOptions = ref<Array<{ id: string; name: string }>>([])
@@ -516,7 +524,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
             <div class="cm-fields">
               <label class="cm-wide">{{ $t('nm.template') }}
                 <textarea v-model="form.template" rows="4" class="nm-mono"
-                  :placeholder="$t('nm.templatePh')" maxlength="8192" />
+                  :placeholder="TEMPLATE_PLACEHOLDER" maxlength="8192" />
               </label>
               <p class="cm-note cm-wide">{{ $t('nm.templateNote') }}</p>
             </div>
@@ -673,7 +681,10 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   background: color-mix(in srgb, var(--cyan) 8%, var(--bg1)); }
 .cm-dialog-foot {
   position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px;
-  padding-top: 12px; border-top: 1px solid var(--line); background: var(--bg0);
+  padding-top: 12px; border-top: 1px solid var(--line);
+  /* match the dialog surface's bottom stop (--bg1) — same reasoning as
+     ConfigurationManager's foot */
+  background: linear-gradient(180deg, rgba(8, 15, 26, 0), var(--bg1) 40%);
 }
 .cm-spacer { flex: 1; }
 .cm-delete > p { margin: 12px 18px 0; color: var(--tx); font-size: 12px; line-height: 1.6; }
