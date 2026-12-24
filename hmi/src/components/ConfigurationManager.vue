@@ -346,6 +346,43 @@ function numberField(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
 }
 
+/** Backend contract mirrored from router_configuration._ASSET_ID:
+ *  ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ — letters/digits/underscore/hyphen,
+ *  must start with a letter or digit, max 64 chars. */
+const ASSET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/** Derive a legal asset_id from free text (device name / first metric key).
+ *  Non-ASCII and illegal chars are dropped; a leading non-alphanumeric is
+ *  stripped so the result always starts with a letter or digit. */
+function sanitizeAssetId(candidate: string): string {
+  const cleaned = candidate.trim()
+    .replace(/[^A-Za-z0-9_-]/g, '')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .slice(0, 64)
+  return cleaned
+}
+
+/** The "自动填充" fallback: when Application is applied and the operator
+ *  hasn't given an Asset ID yet, seed one so the save never trips the
+ *  backend's cfg_asset_id_invalid on an empty field. Preference order:
+ *  a user-typed name → the first node map metric key → a fixed default. */
+function seedAssetIdIfEmpty(): void {
+  if (form.asset_id.trim()) return
+  const fromName = sanitizeAssetId(form.name)
+  if (fromName) { form.asset_id = fromName; return }
+  const fromMetric = sanitizeAssetId(metrics.value[0]?.key || '')
+  form.asset_id = fromMetric || 'line1'
+}
+
+/** A metric with all four alarm-band fields empty is collect-only: the system
+ *  stores snapshots and trends for it but derives no warn/critical verdicts.
+ *  Surfacing this in the editor keeps "no thresholds" visually distinct from
+ *  "verified normal" (the collect-only badge). */
+function metricIsCollectOnly(metric: MetricForm): boolean {
+  return !metric.warn_min.trim() && !metric.warn_max.trim()
+    && !metric.crit_min.trim() && !metric.crit_max.trim()
+}
+
 function resetForm(): void {
   Object.assign(form, {
     asset_id: '', name: '', kind: 'machine', description: '',
@@ -497,6 +534,9 @@ function buildConfig(): AssetConfigurationInput {
   const window = Number(form.window_s)
   if (!Number.isFinite(sampleFreq) || sampleFreq <= 0) throw new Error(t('cm.errSampleFreq'))
   if (!Number.isInteger(window) || window < 1) throw new Error(t('cm.errWindow'))
+  const assetId = form.asset_id.trim()
+  if (!assetId) throw new Error(t('cm.errAssetIdRequired'))
+  if (!ASSET_ID_RE.test(assetId)) throw new Error(t('cm.errAssetIdFormat'))
   if (!metrics.value.length || metrics.value.some((metric) => !metric.key.trim())) {
     throw new Error(t('cm.errMetrics'))
   }
@@ -740,22 +780,46 @@ async function save(): Promise<void> {
  *  The applied selection is a complete snapshot — mapping text is rebuilt
  *  from scratch instead of appended onto stale lines, so node_map keys
  *  always equal the applied metric set (backend set(node_map) != keys
- *  cannot drift). */
+ *  cannot drift).
+ *
+ *  Scan convenience: a discovered point that becomes a new metric is seeded
+ *  with a conservative norm band (±50% of the observed current_value) and
+ *  empty warn/crit bands, so a scan-configured asset can be saved without
+ *  hand-filling six threshold fields — the engineer tunes bands later in the
+ *  设置 tab. Zero-valued points (e.g. a stopped line) keep an empty norm band
+ *  rather than a degenerate [0,0] that would flag any non-zero reading. */
 function applyScanMappings(mappings: ConfirmedMapping[]): void {
   const knownKeys = new Set(metrics.value.map((m) => m.key.trim()).filter(Boolean))
   const fieldMapLines: string[] = []
   const modbusLines: string[] = []
   for (const mapping of mappings) {
-    if (!knownKeys.has(mapping.metric_key)) {
+    // de-dup metric keys: a PLC often has two sensors with the same browse
+    // name (two `Temp` nodes). Duplicate keys fail cfg_metric_key_dup and the
+    // front-end errMetrics check, so suffix '_2', '_3', … until unique.
+    let key = mapping.metric_key
+    if (knownKeys.has(key)) {
+      const base = key
+      let suffix = 2
+      while (knownKeys.has(key)) key = `${base}_${suffix++}`
+    }
+    knownKeys.add(key)
+
+    if (!metrics.value.some((m) => m.key.trim() === key)) {
       const metric = blankMetric()
-      metric.key = mapping.metric_key
+      metric.key = key
       metric.unit = mapping.unit
       metric.description = mapping.description
+      const observed = Number(mapping.current_value)
+      if (Number.isFinite(observed) && observed !== 0) {
+        const span = Math.abs(observed) * 0.5
+        metric.norm_min = String(observed - span)
+        metric.norm_max = String(observed + span)
+      }
       metrics.value.push(metric)
-      knownKeys.add(mapping.metric_key)
     }
+
     if (form.connector === 'opcua' || form.connector === 'mqtt' || form.connector === 'rest') {
-      fieldMapLines.push(`${mapping.metric_key}=${mapping.ref}`)
+      fieldMapLines.push(`${key}=${mapping.ref}`)
     } else if (form.connector === 'modbus') {
       // ref is "area:address" from the scan; default a conservative type
       const [area, address] = mapping.ref.split(':')
@@ -763,7 +827,7 @@ function applyScanMappings(mappings: ConfirmedMapping[]): void {
         ? area : (area || 'holding_registers')
       const type = areaName === 'coils' || areaName === 'discrete_inputs'
         ? 'bool' : 'uint16'
-      modbusLines.push(`${mapping.metric_key}=${areaName},${address},${type}`)
+      modbusLines.push(`${key}=${areaName},${address},${type}`)
     }
   }
   // rebuild (not append): the applied selection replaces the mapping text
@@ -774,6 +838,9 @@ function applyScanMappings(mappings: ConfirmedMapping[]): void {
   if (form.connector === 'modbus') {
     form.modbus_register_map = modbusLines.join('\n')
   }
+  // 自动填充兜底：扫描/推荐把 node_map 与指标写进来了，但 Asset ID 从不会
+  // 被自动填写——留空保存会撞 cfg_asset_id_invalid。这里补一个合法 ID。
+  seedAssetIdIfEmpty()
   toast(t('cm.appliedMappings', { n: mappings.length }))
 }
 
@@ -936,7 +1003,8 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
             <legend>{{ $t('cm.basic') }}</legend>
             <div class="cm-fields">
               <label>{{ $t('cm.assetId') }}
-                <input v-model="form.asset_id" :disabled="!!editingId" required maxlength="64" autocomplete="off">
+                <input v-model="form.asset_id" :disabled="!!editingId" required maxlength="64"
+                  :placeholder="$t('cm.assetIdPh')" autocomplete="off">
               </label>
               <label>{{ $t('cm.assetName') }}
                 <input v-model="form.name" required maxlength="120">
@@ -974,6 +1042,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
                   :aria-expanded="expandedMetrics.has(metricPageBase + index)"
                   @click="toggleMetric(metricPageBase + index)">
                   <strong>{{ metric.key || $t('cm.metricN', { n: metricPageBase + index + 1 }) }}</strong>
+                  <span v-if="metricIsCollectOnly(metric)" class="cm-collect-only">{{ $t('cm.collectOnly') }}</span>
                   <span class="cm-metric-summary mono">{{ metric.unit || '—' }}</span>
                   <ChevronDown class="cm-metric-caret" :size="14" :stroke-width="1.5" aria-hidden="true" />
                 </button>
@@ -1311,6 +1380,9 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-metric-toggle:hover { color: var(--tx-hi); }
 .cm-metric-toggle .cm-metric-summary { color: var(--tx-dim); font-size: var(--fs-meta);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-collect-only { display: inline-block; padding: 0 8px; border-radius: var(--r-pill);
+  font-size: var(--fs-meta); line-height: 1.5; white-space: nowrap;
+  color: var(--tx-dim); border: 1px dashed var(--line-2); flex-shrink: 0; }
 .cm-metric-caret { color: var(--tx-dim); transition: transform .15s ease; margin-left: auto; flex-shrink: 0; }
 .cm-metric.is-open .cm-metric-caret { transform: rotate(180deg); }
 .cm-metric .cm-fields { margin-top: 8px; }

@@ -282,8 +282,10 @@
       "offline": "Disconnected · verdict frozen",
       "insufficient": "Insufficient data · collecting samples",
       "partial": "Partially available · coverage below threshold",
-      "unknown": "No data · state unknown"
-    }
+      "unknown": "No data · state unknown",
+      "collectOnly": "Collect-only · no alarm thresholds set"
+    },
+    "collectOnlyTip": "This device is collecting data but has no alarm thresholds yet: the gray dot means \"cannot judge normal/abnormal\", NOT verified normal. Data is still stored and trends/reports are generated as usual. Open device detail → Settings and click \"Suggest from data\" to derive thresholds from measurements, or set the limits manually."
   },
   "ack": {
     "fleetScope": "the whole fleet",
@@ -413,6 +415,13 @@
     "currentValue": "current {v}",
     "unset": "unset",
     "ruleNote": "Validation: empty keeps the current value; warn min ≤ max, crit min ≤ max; the crit band must not overlap the warn band.",
+    "calibBtn": "Suggest from data",
+    "calibTitle": "Derives a threshold suggestion from the measured distribution of recent snapshots (no AI); values prefill the editor and apply only after you save",
+    "calibLoading": "Computing…",
+    "calibBasis": "Based on {n} samples: p95={p95}, σ={std}; suggestion prefilled — review and save",
+    "calibInsufficient": "Not enough history: {n} usable snapshots, need {need}. Let the device run for a while and retry.",
+    "calibFailed": "Calibration suggestion failed: {msg}",
+    "calibFailedPlain": "Calibration suggestion failed",
     "saving": "Saving…",
     "mustBeFinite": "{field} must be a finite number",
     "warnOrder": "Warn min must be ≤ warn max",
@@ -677,6 +686,9 @@
     "closeEditor": "Close editor",
     "basic": "Basics",
     "assetId": "Device ID",
+    "assetIdPh": "e.g. destacker / press_op20 — letters, digits, underscores, hyphens",
+    "errAssetIdRequired": "Please provide a Device ID",
+    "errAssetIdFormat": "Device ID may only contain letters, digits, underscores and hyphens, and must start with a letter or digit",
     "assetName": "Device name",
     "kind": "Device type",
     "sampleFreq": "Sample interval (s)",
@@ -766,7 +778,7 @@
     "savedUpdate": "Device configuration updated",
     "savedCreate": "Device added",
     "saveFailed": "Save failed",
-    "appliedMappings": "Applied {n} point mappings — fill in thresholds, then test the connection",
+    "appliedMappings": "Applied {n} point mappings — normal band seeded from measured value, ready to save; alarm thresholds can be tuned later in the Settings tab",
     "credCleanupFailed": "Unused credential cleanup failed: {msg}",
     "credCleanupFailedPlain": "Unused credential cleanup failed",
     "deleteEyebrow": "Delete device configuration",
@@ -874,7 +886,9 @@
   },
   "scan": {
     "title": "Point scan",
-    "hint": "Auto-discover device points; AI suggests mappings, you confirm",
+    "hint": "Auto-discover device points; check rows and metrics fill in automatically",
+    "assistTitle": "AI semantic assist (optional)",
+    "assistHint": "needs a local model · failure never blocks manual setup · common point names are matched locally",
     "scanning": "Scanning…",
     "start": "Start scan",
     "connecting": "Connecting to the device and reading points…",

@@ -59,6 +59,18 @@ function levelOf(c: AssetCard): AlertLevel {
     : 'ok'
 }
 
+/** TRUE when EVERY configured metric has an empty alarm band (warn/crit all
+ *  null): the asset is collected but has no judging criteria yet. An INFO
+ *  verdict on such an asset is "no criteria", NOT "verified normal" — the
+ *  ledger note + dot color must say so or the fleet reads as all-green. */
+function isCollectOnly(c: AssetCard): boolean {
+  const cfg = c.config?.metrics || c.metrics || []
+  if (!cfg.length) return false
+  return cfg.every((m) =>
+    (m.warn_min ?? null) === null && (m.warn_max ?? null) === null
+    && (m.crit_min ?? null) === null && (m.crit_max ?? null) === null)
+}
+
 /** the read gate blocks interpretation on fault states — never fake a trend */
 function isFaultState(c: AssetCard): boolean {
   const st = stateOf(c)
@@ -214,6 +226,11 @@ function ledgerNote(c: AssetCard): string {
   if (st === 'insufficient') return i18n.global.t('overview.ledger.insufficient')
   if (st === 'partial') return i18n.global.t('overview.ledger.partial')
   if (st === 'unknown') return i18n.global.t('overview.ledger.unknown')
+  // healthy-but-uncalibrated: an INFO verdict with no alarm bands anywhere is
+  // "collecting, no criteria yet" — never render it as a green "normal"
+  if (stateOf(c) === 'healthy' && isCollectOnly(c)) {
+    return i18n.global.t('overview.ledger.collectOnly')
+  }
   return ''
 }
 
@@ -383,7 +400,11 @@ onMounted(() => {
         >
           <span class="lrow-id mono" :title="c.asset_id">{{ c.asset_id }}</span>
           <span class="lrow-name" :title="c.name">{{ c.name }}</span>
-          <span v-if="ledgerNote(c)" class="lrow-note">{{ ledgerNote(c) }}</span>
+          <span v-if="ledgerNote(c)" class="lrow-note"
+            :title="stateOf(c) === 'healthy' && isCollectOnly(c)
+              ? $t('overview.collectOnlyTip')
+              : localizeConditionText(c.runtime.state_reason) || ledgerNote(c)"
+          >{{ ledgerNote(c) }}</span>
           <span v-else class="lrow-vals mono">
             <span
               v-for="cell in ledgerShown(c)"
@@ -402,8 +423,13 @@ onMounted(() => {
             >+{{ ledgerHiddenKeys(c).length }}</span>
           </span>
           <span class="lrow-cov"><CoverageBar :coverage="c.runtime.coverage" :samples="c.runtime.sample_count" /></span>
-          <span class="lrow-dot">
-            <StateDot :state="stateOf(c)" :glow="stateOf(c) === 'critical' || stateOf(c) === 'offline'" />
+          <span class="lrow-dot"
+            :title="stateOf(c) === 'healthy' && isCollectOnly(c)
+              ? $t('overview.collectOnlyTip')
+              : stateLabel(stateOf(c))"
+          >
+            <StateDot :state="stateOf(c) === 'healthy' && isCollectOnly(c) ? 'unknown' : stateOf(c)"
+              :glow="stateOf(c) === 'critical' || stateOf(c) === 'offline'" />
           </span>
           <span
             v-if="unackedOf(c.asset_id) > 0"

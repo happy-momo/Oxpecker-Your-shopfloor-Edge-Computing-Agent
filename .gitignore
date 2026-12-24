@@ -99,3 +99,23 @@ evidence/
 **/.impeccable/live/deferred-svelte-component-accepts.json
 **/.impeccable/live/*.png
 # impeccable-ignore-end
+
+# ── local test session artifacts (weld-line / press-line testing) ─────────
+# mock weld-line test rig: config + its timestamped backups + mock server log
+config.weldline.json
+config.weldline.json.bak-*
+workspace-weldline/
+mock_weldline_opcua.log
+
+# local no-demo deployment config + press-line sim launcher (per-host only)
+deploy/config.nodemo.local.json
+deploy/run-pressline-sim.cmd
+
+# ad-hoc UI test session: screenshots, journey script, throwaway API dump
+ui_test_*.png
+ui_user_journey.py
+openapi_tmp.json
+
+# calibration route scratch (in-repo testing leftovers)
+calibration_test_output*.json
+deploy/config.nodemo.local.json.bak-*

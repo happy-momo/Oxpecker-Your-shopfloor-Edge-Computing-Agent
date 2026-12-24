@@ -19,16 +19,21 @@ import {
 } from '../api'
 import { connectSSE } from '../api/http'
 import { apiMsg } from '../i18n/apiMsg'
+import { lookupPointVocab } from '../utils/pointVocabulary'
 
 const { t } = useI18n()
 
-// a confirmed mapping row: one discovered point + operator-set identity
+// a confirmed mapping row: one discovered point + operator-set identity.
+// `current_value` is carried through so the parent editor can seed a
+// reasonable norm band from the scan's observed value (no free text needed
+// to save a scan-configured asset).
 export interface ConfirmedMapping {
   ref: string
   path: string
   metric_key: string
   unit: string
   description: string
+  current_value: unknown
 }
 
 /** Last path segment → a legal metric_key (backend regex: [A-Za-z][A-Za-z0-9_.-]{0,63}).
@@ -144,15 +149,22 @@ function draftFor(point: DiscoveredPoint) {
   return draft
 }
 
-/** Auto-fill a row's metric_key from scan data — LLM suggestion first, then
- *  the last path segment — and its unit from the suggestion or the scan's
- *  EngineeringUnit, without clobbering operator-typed values. Used
- *  when a row gets selected (checkbox, page toggle, select-all) so keys are
- *  always ready to review and still freely editable by hand. */
+/** Auto-fill a row's metric_key from scan data. Priority ladder (most
+ *  deterministic first):
+ *   1. vocabulary hit  — local rules, always reproducible (no LLM)
+ *   2. LLM suggestion  — optional assist; only present when suggest ran
+ *   3. scan EngineeringUnit for the unit, slug for the key
+ * Operator-typed values are never clobbered. Used when a row gets selected
+ * (checkbox, page toggle, select-all) so keys are always ready to review and
+ * still freely editable by hand. */
 function prefillRow(ref: string): void {
   const point = points.value.find((p) => p.ref === ref)
   if (!point) return
   const hint = suggestionByRef.value[ref]
+  // path tail first (last segment carries the point identity, e.g.
+  // "Objects/PressLine/OP20/MotorCurrent" → "MotorCurrent")
+  const tail = (point.path.split('/').pop() || point.path)
+  const vocab = lookupPointVocab(tail) ?? lookupPointVocab(point.path)
   const draft = rowDraft.value[ref]
     ?? { metric_key: '', unit: '', description: '' }
   rowDraft.value = {
@@ -160,10 +172,10 @@ function prefillRow(ref: string): void {
     [ref]: {
       ...draft,
       metric_key: draft.metric_key.trim()
-        ? draft.metric_key : (hint?.metric_key || slugifyKey(point.path)),
-      unit: draft.unit.trim() ? draft.unit : (hint?.unit || scanUnit(point)),
+        ? draft.metric_key : (vocab?.key || hint?.metric_key || slugifyKey(point.path)),
+      unit: draft.unit.trim() ? draft.unit : (vocab?.unit || hint?.unit || scanUnit(point)),
       description: draft.description.trim()
-        ? draft.description : (hint?.description || point.path),
+        ? draft.description : (hint?.description || vocab?.desc || point.path),
     },
   }
 }
@@ -249,6 +261,7 @@ function apply(): void {
       metric_key: draft.metric_key.trim(),
       unit: draft.unit.trim(),
       description: draft.description.trim(),
+      current_value: point.current_value,
     })
   }
   if (!mappings.length) return
@@ -393,20 +406,29 @@ defineExpose({ resetScan })
         <span v-if="bulkMsg" class="bulk-msg">{{ bulkMsg }}</span>
       </div>
 
-      <div class="scan-suggest">
-        <input
-          v-model="intent"
-          class="input intent"
-          type="text"
-          :placeholder="$t('scan.intentPh')"
-          maxlength="120"
-        >
-        <button type="button" class="btn" :disabled="suggesting || !intent.trim()" @click="requestSuggestions">
+      <!-- optional AI assist: demoted to a collapsed secondary block. The main
+           path (vocab prefill + slug) needs no LLM and never blocks here; the
+           assist only refines semantic mapping for obscure point names. -->
+      <details class="scan-assist">
+        <summary>
           <Sparkles :size="13" :stroke-width="1.5" aria-hidden="true" />
-          <span>{{ suggesting ? $t('scan.suggesting') : $t('scan.suggest') }}</span>
-        </button>
-      </div>
-      <p v-if="suggestError" class="scan-err">{{ suggestError }}</p>
+          <span>{{ $t('scan.assistTitle') }}</span>
+          <span class="scan-assist-hint">{{ $t('scan.assistHint') }}</span>
+        </summary>
+        <div class="scan-suggest">
+          <input
+            v-model="intent"
+            class="input intent"
+            type="text"
+            :placeholder="$t('scan.intentPh')"
+            maxlength="120"
+          >
+          <button type="button" class="btn" :disabled="suggesting || !intent.trim()" @click="requestSuggestions">
+            <span>{{ suggesting ? $t('scan.suggesting') : $t('scan.suggest') }}</span>
+          </button>
+        </div>
+        <p v-if="suggestError" class="scan-err">{{ suggestError }}</p>
+      </details>
 
       <div class="scan-table" role="region" :aria-label="$t('scan.tableAria')">
         <table class="tbl">
@@ -484,6 +506,17 @@ defineExpose({ resetScan })
 .scan-err { font-size: var(--fs-body); color: var(--warn); }
 .scan-suggest { display: flex; gap: 8px; flex-wrap: wrap; }
 .intent { flex: 1; min-width: 220px; }
+
+/* demoted AI assist: quiet collapsed strip, clearly optional */
+.scan-assist { border: 1px dashed var(--line-2); border-radius: var(--r-m);
+  padding: 6px 10px; }
+.scan-assist summary { display: flex; align-items: center; gap: 7px;
+  cursor: pointer; color: var(--tx-dim); font-size: var(--fs-body);
+  list-style: none; user-select: none; }
+.scan-assist summary::-webkit-details-marker { display: none; }
+.scan-assist summary:hover { color: var(--tx); }
+.scan-assist-hint { font-size: var(--fs-meta); color: var(--tx-dim); }
+.scan-assist .scan-suggest { margin-top: 8px; }
 
 .scan-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .filter { flex: 1; min-width: 200px; }

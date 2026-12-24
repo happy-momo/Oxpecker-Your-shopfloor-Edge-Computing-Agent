@@ -238,6 +238,117 @@ def _backup_config(cfg_path: Path) -> Path | None:
     return bak
 
 
+@router.get("/assets/{asset_id}/metrics/{key}/calibration")
+async def suggest_calibration(request: Request, asset_id: str, key: str) -> Any:
+    """Deterministic alarm-band suggestion from measured snapshot statistics.
+
+    Aggregates the recent persisted snapshots' per-metric stats (p50/p95/std)
+    and derives warn/crit bands from the distribution — no LLM involved, so
+    the suggestion is reproducible and auditable. This is the natural
+    companion of scan-configured assets: collect first, then calibrate the
+    bands from observed data instead of hand-filling six numbers at intake.
+
+    Suggestion policy (high-side only by default):
+      warn_max = p95 + 0.5·std   crit_max = p95 + 2·std
+    A low side is suggested only when the observed distribution clearly sits
+    away from zero (min > 0 → low trip plausible; min < 0 → negative values
+    are normal for this metric, skip the low side).
+
+    Guard rails:
+      * fewer than MIN_SNAPSHOTS usable snapshots → insufficient (fail-closed,
+        never fabricate bands from a handful of samples)
+      * the latest snapshot must be HEALTHY-ish — calibrating over an offline
+        or excursion window would bake the fault into the "normal" range
+    """
+    import math
+    state: AppState = await _state(request)
+    asset = state.config.asset(asset_id)
+    if asset is None:
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
+    metric = asset.metric(key)
+    if metric is None:
+        return fail(f"unknown metric: {key}")
+
+    MIN_SNAPSHOTS = 10
+    MIN_SAMPLES = 200
+
+    rows = []
+    for f in state.store.list_snapshots(asset_id, limit=60):
+        s = state.store.read_persisted_snapshot(asset_id, f.name)
+        if s is None:
+            continue
+        if str(s.get("status", "")) not in ("healthy", "warn"):
+            continue  # skip offline/stale/downtime windows: not "normal" evidence
+        m = next((x for x in s.get("metrics", []) if x.get("key") == key), None)
+        if not m or m.get("n", 0) <= 0:
+            continue
+        rows.append(m)
+        if len(rows) >= MIN_SNAPSHOTS * 3:
+            break
+    if len(rows) < MIN_SNAPSHOTS:
+        return ok(data={"sufficient": False,
+                        "snapshots": len(rows),
+                        "needed": MIN_SNAPSHOTS})
+
+    total_n = sum(m.get("n", 0) for m in rows)
+    if total_n < MIN_SAMPLES:
+        return ok(data={"sufficient": False,
+                        "snapshots": len(rows),
+                        "needed": MIN_SNAPSHOTS,
+                        "total_samples": total_n,
+                        "needed_samples": MIN_SAMPLES})
+
+    # distribution aggregates across windows: median of p50/p95 (robust to a
+    # few windows with local excursions) and pooled std via mean of stds
+    def _median(vals: list[float]) -> float:
+        s = sorted(vals)
+        n = len(s)
+        return (s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2)
+
+    p50s = [m["p50"] for m in rows if isinstance(m.get("p50"), (int, float)) and math.isfinite(m["p50"])]
+    p95s = [m["p95"] for m in rows if isinstance(m.get("p95"), (int, float)) and math.isfinite(m["p95"])]
+    stds = [m["std"] for m in rows if isinstance(m.get("std"), (int, float)) and math.isfinite(m["std"]) and m["std"] > 0]
+    mins = [m["min"] for m in rows if isinstance(m.get("min"), (int, float)) and math.isfinite(m["min"])]
+    if not p50s or not p95s:
+        return ok(data={"sufficient": False,
+                        "snapshots": len(rows),
+                        "total_samples": total_n,
+                        "reason": "no percentile stats in snapshots"})
+
+    std = _median(stds) if stds else max(1e-9, (_median(p95s) - _median(p50s)) / 1.645)
+    warn_max = round(_median(p95s) + 0.5 * std, 4)
+    crit_max = round(_median(p95s) + 2.0 * std, 4)
+    # degenerate guard: a near-constant signal could make warn==crit; keep a
+    # visible separation so the chart zones and level logic stay meaningful
+    if crit_max <= warn_max:
+        crit_max = warn_max + max(abs(warn_max) * 0.02, 1e-6)
+
+    suggest = {"warn_max": warn_max, "crit_max": crit_max}
+    low_side: dict[str, float] = {}
+    # low trip only plausible when every observed window keeps clear of zero —
+    # for negative-valued metrics (vacuum kPa) or zero-touched (pressure at
+    # stop) a low band would false-alarm constantly
+    if mins and all(v > 0 for v in mins):
+        observed_min = min(mins)
+        low_warn = round(max(0.0, observed_min - 0.5 * std), 4)
+        low_crit = round(max(0.0, observed_min - 2.0 * std), 4)
+        if low_crit < low_warn:
+            low_side = {"warn_min": low_warn, "crit_min": low_crit}
+
+    return ok(data={
+        "sufficient": True,
+        "snapshots": len(rows),
+        "total_samples": total_n,
+        "basis": {
+            "p50": round(_median(p50s), 4),
+            "p95": round(_median(p95s), 4),
+            "std": round(std, 4),
+            "observed_min": round(min(mins), 4) if mins else None,
+        },
+        "suggest": {**suggest, **low_side},
+    })
+
+
 @router.patch("/assets/{asset_id}/metrics/{key}/thresholds")
 async def patch_thresholds(request: Request, asset_id: str, key: str,
                            body: ThresholdIn) -> Any:
