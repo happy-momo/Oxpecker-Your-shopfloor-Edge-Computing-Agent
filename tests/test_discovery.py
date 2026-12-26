@@ -130,6 +130,24 @@ async def test_rest_scan_uses_production_fetch_and_nested_pull(monkeypatch) -> N
     assert samples == [{"ts": "2026-12-19T02:01:00Z", "temp": 2.546}]
 
 
+@pytest.mark.asyncio
+async def test_rest_scan_preserves_specific_connector_error(monkeypatch) -> None:
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.errors import OxError
+    from oxpecker.ingest.rest import RestSource
+    source = RestSource(SourceSpec(
+        kind=SourceKind.REST, asset_id="pump", url="http://127.0.0.1/data"))
+
+    async def fail(start: datetime, end: datetime):
+        raise OxError("disc_rest_auth", status=401)
+    source.fetch_json = fail  # type: ignore[method-assign]
+    monkeypatch.setattr("oxpecker.ingest.rest.RestSource", lambda _: source)
+    with pytest.raises(OxError) as exc_info:
+        await scan_rest(source.spec)
+    assert exc_info.value.code == "disc_rest_auth"
+    assert exc_info.value.status == 401
+
+
 # --------------------------------------------------------------------------- #
 # suggestion layer (mock gateway)
 # --------------------------------------------------------------------------- #
@@ -668,6 +686,37 @@ async def api():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield app, client
+
+
+@pytest.mark.asyncio
+async def test_scan_failure_publishes_stable_code_and_only_safe_params(monkeypatch) -> None:
+    from oxpecker.errors import OxError
+    from oxpecker.server.router_discovery import ScanInput, _run_scan
+
+    class _State:
+        def __init__(self) -> None:
+            self.bus = _BusStub()
+            self.credential_vault = _VaultStub()
+            self.store = _StoreStub()
+
+    async def fail(*args, **kwargs):
+        raise OxError("disc_rest_auth", status=403)
+    monkeypatch.setattr("oxpecker.server.router_discovery._rest_scan_spec", lambda *args: object())
+    monkeypatch.setattr("oxpecker.server.router_discovery.scan_rest", fail)
+    state = _State()
+    await _run_scan(state, "scan-token", ScanInput(kind="rest", url="http://127.0.0.1/data"))
+    event = state.bus.events[-1][2]
+    assert event["phase"] == "failed"
+    assert event["code"] == "disc_rest_auth"
+    assert event["error_params"] == {"status": 403}
+
+    async def fail_unknown(*args, **kwargs):
+        raise RuntimeError("unexpected internal detail")
+    monkeypatch.setattr("oxpecker.server.router_discovery.scan_rest", fail_unknown)
+    await _run_scan(state, "scan-token-2", ScanInput(kind="rest", url="http://127.0.0.1/data"))
+    unknown = state.bus.events[-1][2]
+    assert unknown["code"] == ""
+    assert unknown["error_params"] == {}
 
 
 @pytest.mark.asyncio

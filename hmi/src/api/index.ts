@@ -111,9 +111,19 @@ export interface AssetBackup {
   credentials_included: false
 }
 
+export interface ConnectorTestRun {
+  run: number
+  ok: boolean
+  sample_count?: number
+  error?: string
+  code?: string
+  error_params?: { status?: number }
+  issues?: string[]
+}
+
 export interface ConnectorTestResult {
   ok: boolean
-  runs: Array<{ run: number; ok: boolean; sample_count?: number; error?: string; issues?: string[] }>
+  runs: ConnectorTestRun[]
   total_samples: number
   issues: string[]
   sample_preview: Array<Record<string, unknown>>

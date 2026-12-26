@@ -26,6 +26,20 @@ from __future__ import annotations
 
 from typing import Any
 
+
+def safe_error_params(exc: BaseException) -> dict[str, int | str]:
+    """Return the small, non-secret value carried by a connector error.
+
+    Formatting data never becomes a general-purpose response field: URLs,
+    response bodies and credentials must not travel back to the HMI by this
+    path. The numeric HTTP status is safe and actionable for REST failures.
+    """
+    if isinstance(exc, OxError) and exc.code in {"disc_rest_auth", "disc_rest_http"}:
+        status = exc.status
+        if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
+            return {"status": status}
+    return {}
+
 _MSG: dict[str, str] = {
     # ---- ingest connectors ------------------------------------------------
     "ingest_poll_interval": "{cls} poll interval must be between 0.1 and 3600 seconds",
@@ -100,11 +114,17 @@ _MSG: dict[str, str] = {
     "disc_modbus_area_incomplete": "Modbus area {area}@{start} response incomplete",
     "disc_mqtt_observe_finite": "MQTT observe duration must be a finite number",
     "disc_mqtt_observe_range": "MQTT observe duration must be between {lo:g} and {hi:g} seconds",
-    "disc_mqtt_connect": "MQTT scan connection failed: {exc_type}",
-    "disc_rest_request": "REST sample request failed: {exc_type}",
+    "disc_mqtt_connect": "MQTT scan connection failed; check the broker address and network",
+    "disc_rest_request": "REST sample request failed; check the connection and response contract",
+    "disc_rest_timeout": "REST sample request timed out; check the endpoint, port and timeout",
+    "disc_rest_connect": "REST endpoint is unreachable; check the address, port and network",
+    "disc_rest_auth": "REST endpoint rejected the credential (HTTP {status}); check the authentication header",
+    "disc_rest_not_found": "REST sample endpoint was not found (HTTP 404); check the URL path",
+    "disc_rest_http": "REST sample endpoint returned HTTP {status}; check the service and try again",
+    "disc_rest_redirect": "REST sample endpoint returned a redirect; configure the final URL because redirects are not followed",
     "disc_rest_json": "REST sample response must be a JSON object or array",
     "disc_rest_no_records": "REST sample contains no non-empty object-array record set; check response_path or the time parameters",
-    "disc_rest_no_numeric": "REST sample contains no finite numeric fields to map",
+    "disc_rest_no_numeric": "REST sample contains no finite numeric fields to map; check the endpoint or response_path",
     "disc_rest_no_timestamp": "REST sample has no parseable timestamp field; configure timestamp_field manually",
     "disc_json_depth": "JSON payload exceeds the discovery nesting or field cap",
 
@@ -280,6 +300,7 @@ class OxError(ValueError):
 
     def __init__(self, code: str, /, **fmt: Any) -> None:
         self.code = code
+        self.status = fmt.get("status")
         try:
             tpl = _MSG[code]
         except KeyError as exc:  # a typo'd code should fail loudly at the raise site

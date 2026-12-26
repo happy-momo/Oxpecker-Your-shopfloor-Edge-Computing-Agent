@@ -37,7 +37,7 @@ from ..ingest.discovery import (
 )
 from ..llm.discovery_suggest import suggest_metric_mappings
 from .schemas import fail, ok
-from ..errors import OxError, _MSG
+from ..errors import OxError, _MSG, safe_error_params
 
 router = APIRouter(prefix="/api", tags=["discovery"])
 
@@ -160,6 +160,8 @@ async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
         await _publish_phase(
             state, token, "failed", "scan",
             error=f"Scan failed: {type(exc).__name__}: {exc}"[:300],
+            code=exc.code if isinstance(exc, OxError) else "",
+            error_params=safe_error_params(exc),
         )
         _audit(state, kind, "failed", started, reason=str(exc)[:200])
 

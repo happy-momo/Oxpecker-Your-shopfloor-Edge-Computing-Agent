@@ -21,9 +21,8 @@ export interface ToastItem {
 }
 
 const AUTO_DISMISS_MS = 4000
-// a burst of failures (e.g. every asset's alerts 401 at once) must not stack
-// a wall of toasts — keep the newest few
-const MAX_VISIBLE = 6
+// A burst must never cover the operator's next action, especially in a dialog.
+const MAX_VISIBLE = 2
 
 let _seq = 0
 
@@ -36,6 +35,8 @@ export const useToastStore = defineStore('toast', () => {
   }
 
   function push(msg: string, tone: ToastTone = 'info'): number {
+    const duplicate = items.value.find((item) => item.msg === msg && item.tone === tone)
+    if (duplicate) return duplicate.id
     const id = ++_seq
     items.value.push({ id, msg, tone, ts: Date.now() })
     if (items.value.length > MAX_VISIBLE) {

@@ -376,6 +376,93 @@ def test_connector_test_checks_samples_and_redacts_unmapped_fields(
     assert any("coverage below threshold" in issue for issue in sparse["issues"])
 
 
+def test_rest_connector_test_returns_specific_safe_error(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    client, headers, _ = _client(tmp_path)
+    from oxpecker.errors import OxError
+    from oxpecker.server import router_configuration
+
+    class FailedSource:
+        async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+            raise OxError("disc_rest_auth", status=401)
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        router_configuration, "create_source", lambda *_args, **_kwargs: FailedSource(),
+    )
+    response = client.post(
+        "/api/connectors/test", json=_rest_asset(credential_id=""), headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert result["ok"] is False
+    assert len(result["runs"]) == 3
+    assert all(run["code"] == "disc_rest_auth" for run in result["runs"])
+    assert all(run["error_params"] == {"status": 401} for run in result["runs"])
+    assert result["issues"][0] == str(OxError("disc_rest_auth", status=401))
+    assert result["issues"].count(result["issues"][0]) == 1
+    assert result["issues"][1:] == ["Metric temp received no valid values"]
+
+
+def test_rest_connector_test_lets_source_deadline_classify_first(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    client, headers, _ = _client(tmp_path)
+    from oxpecker.errors import OxError
+    from oxpecker.server import router_configuration
+
+    class SlowSource:
+        async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+            raise OxError("disc_rest_timeout")
+
+        async def aclose(self) -> None:
+            pass
+
+    timeouts: list[float] = []
+    real_wait_for = router_configuration.asyncio.wait_for
+
+    async def observe_timeout(awaitable, timeout):
+        timeouts.append(timeout)
+        return await real_wait_for(awaitable, timeout=timeout)
+
+    monkeypatch.setattr(router_configuration, "create_source", lambda *_args, **_kwargs: SlowSource())
+    monkeypatch.setattr(router_configuration.asyncio, "wait_for", observe_timeout)
+    response = client.post(
+        "/api/connectors/test", json=_rest_asset(credential_id=""), headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert timeouts == [2.25, 2.25, 2.25]
+    assert all(run["code"] == "disc_rest_timeout" for run in result["runs"])
+
+
+def test_rest_connector_test_classifies_outer_timeout(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    client, headers, _ = _client(tmp_path)
+    from oxpecker.errors import OxError
+    from oxpecker.server import router_configuration
+
+    real_wait_for = router_configuration.asyncio.wait_for
+
+    async def outer_timeout(awaitable, timeout):
+        return await real_wait_for(awaitable, timeout=0)
+
+    monkeypatch.setattr(router_configuration.asyncio, "wait_for", outer_timeout)
+    response = client.post(
+        "/api/connectors/test", json=_rest_asset(credential_id=""), headers=headers)
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert result["ok"] is False
+    assert len(result["runs"]) == 3
+    assert all(run["code"] == "disc_rest_timeout" for run in result["runs"])
+    assert all(run["error"] == str(OxError("disc_rest_timeout")) for run in result["runs"])
+    assert result["issues"] == [
+        str(OxError("disc_rest_timeout")), "Metric temp received no valid values",
+    ]
+
+
 def test_mqtt_configuration_and_backend_credentials(
     tmp_path: Path, monkeypatch,
 ) -> None:

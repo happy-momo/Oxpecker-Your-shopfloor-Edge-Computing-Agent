@@ -24,7 +24,7 @@ from ..core.runlog import log_run_event
 from ..ingest import create_source
 from ..server.deps import AppState
 from .schemas import asset_to_dict, fail, is_secret_name, ok, source_to_dict
-from ..errors import OxError, _MSG
+from ..errors import OxError, _MSG, safe_error_params
 
 router = APIRouter(prefix="/api", tags=["configuration"])
 _ASSET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -563,6 +563,11 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
             SourceKind.MQTT, SourceKind.OPCUA, SourceKind.MODBUS,
         )
         run_count = 1 if realtime_source else 3
+        test_timeout = min(float(spec.params.get("timeout_s", 10)), 30)
+        # Let REST's own deadline classify the request before the outer guard
+        # cancels it; the guard still bounds a stalled connector implementation.
+        if spec.kind == SourceKind.REST:
+            test_timeout += 0.25
         realtime_deadline = asyncio.get_running_loop().time() + min(
             max(asset.sample_freq_s * 2, 3), 30,
         )
@@ -625,17 +630,20 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                 try:
                     samples = await asyncio.wait_for(
                         src.pull(start, end),
-                        timeout=min(float(spec.params.get("timeout_s", 10)), 30),
+                        timeout=test_timeout,
                     )
-                except TimeoutError:
-                    issues.append(f"Run {index + 1} timed out")
-                    checks.append({"run": index + 1, "ok": False, "error": "Request timed out"})
-                    continue
                 except Exception as exc:
-                    issues.append(f"Run {index + 1} failed")
+                    # The outer test deadline can win the race with the REST
+                    # source's own timeout; preserve the same actionable code.
+                    if spec.kind == SourceKind.REST and isinstance(exc, TimeoutError):
+                        exc = OxError("disc_rest_timeout")
+                    code = exc.code if isinstance(exc, OxError) else ""
+                    error = str(exc) if isinstance(exc, OxError) \
+                        else f"Connector raised {type(exc).__name__}"
+                    issues.append(error if code else f"Run {index + 1} failed")
                     checks.append({
-                        "run": index + 1, "ok": False,
-                        "error": f"Connector raised {type(exc).__name__}",
+                        "run": index + 1, "ok": False, "error": error,
+                        "code": code, "error_params": safe_error_params(exc),
                     })
                     continue
             total_samples += len(samples)

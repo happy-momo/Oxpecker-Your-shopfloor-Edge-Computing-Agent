@@ -101,6 +101,7 @@ const sourceScan = ref<InstanceType<typeof SourceScan> | null>(null)
 const sourceScanRevision = ref('')
 const appliedScanSummary = ref('')
 const appliedScanMetricKeys = ref<string[]>([])
+const mappingNoticeState = ref({ text: '', revision: '' })
 const preparingScan = ref(false)
 const deleteTarget = ref<AssetConfiguration | null>(null)
 const deleteStep = ref<'confirm' | 'backup' | 'deleting'>('confirm')
@@ -439,6 +440,7 @@ function resetForm(): void {
   sourceScanRevision.value = ''
   appliedScanSummary.value = ''
   appliedScanMetricKeys.value = []
+  mappingNoticeState.value = { text: '', revision: '' }
   scanScope.value = { observe_s: 10,
     modbus_ranges: [{ area: 'holding_registers', start: 0, count: 125 }] }
 }
@@ -687,6 +689,10 @@ const scanScope = ref<ScanScope>({
 })
 const currentConnection = computed(() => connectionDraft())
 const currentRevision = computed(() => connectionRevision(currentConnection.value, scanScope.value))
+const mappingFeedbackRevision = computed(() => JSON.stringify([currentRevision.value, metrics.value]))
+// An applied-mapping result describes one exact draft, not later manual edits.
+const mappingNotice = computed(() => mappingNoticeState.value.revision === mappingFeedbackRevision.value
+  ? mappingNoticeState.value.text : '')
 watch(() => [
   currentRevision.value, form.sample_freq_s, form.window_s,
   metrics.value.map((metric) => [
@@ -905,15 +911,8 @@ async function runTest(): Promise<void> {
     testResult.value = normalizeConnectorTestResult(result)
     testedRevision.value = requestRevision
     await revealTestResult()
-    if (result.ok) {
-      const liveTests: Partial<Record<EditorForm['connector'], string>> = {
-        mqtt: t('cm.testPassMqtt'),
-        opcua: t('cm.testPassOpcua'),
-        modbus: t('cm.testPassModbus'),
-      }
-      toast(liveTests[form.connector] || t('cm.testPassGeneric'))
-    }
-    else toast(t('cm.testIssues'), 'warn')
+    // The focused inline panel carries the complete test result; a toast here
+    // would repeat the message and cover the mobile dialog's actions.
   } catch (error) {
     if (requestSequence
       && (activeTestSequence !== requestSequence || !testSequence.isCurrent(requestSequence))) return
@@ -983,7 +982,10 @@ function applyScanMappings(mappings: ConfirmedMapping[]): void {
   // 自动填充兜底：扫描/推荐把 node_map 与指标写进来了，但 Asset ID 从不会
   // 被自动填写——留空保存会撞 cfg_asset_id_invalid。这里补一个合法 ID。
   seedAssetIdIfEmpty()
-  toast(t('cm.appliedMappings', { n: mappings.length }))
+  mappingNoticeState.value = {
+    text: t('cm.appliedMappings', { n: mappings.length }),
+    revision: mappingFeedbackRevision.value,
+  }
 }
 
 async function discardEditor(): Promise<void> {
@@ -1320,6 +1322,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 
           <fieldset :disabled="saving || testing">
             <legend>{{ $t('cm.metricsLegend', { n: metrics.length }) }}</legend>
+            <p v-if="mappingNotice" class="cm-note cm-mapping-notice" role="status">{{ mappingNotice }}</p>
             <div v-for="(metric, index) in metricPageRows" :key="metricPageBase + index"
               class="cm-metric" :class="{ 'is-open': expandedMetrics.has(metricPageBase + index) }">
               <div class="cm-metric-head">

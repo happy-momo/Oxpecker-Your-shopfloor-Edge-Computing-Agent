@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConnectorTestResult } from '../api'
+import { i18n } from '../i18n'
+import { safeApiErrorParams } from '../i18n/apiMsg'
 import { createRequestSequence } from '../utils/requestSequence'
 import { failedConnectorTest, normalizeConnectorTestResult } from './connectorTest'
 
@@ -32,6 +34,30 @@ describe('connector test results', () => {
     }))
     expect(normalized.issues).toEqual(['Run 1 timed out', 'No samples', 'Request timed out'])
     expect(normalized.runs[0].issues).toEqual(['No samples', 'Request timed out'])
+  })
+
+  it('localizes a coded run once and interpolates only a safe HTTP status', () => {
+    const locale = i18n.global.locale as unknown as { value: string }
+    const previous = locale.value
+    locale.value = 'zh-CN'
+    try {
+      const english = 'REST endpoint rejected the credential (HTTP 401); check the authentication header'
+      const normalized = normalizeConnectorTestResult(result({
+        runs: [{
+          run: 1, ok: false, error: english, code: 'disc_rest_auth', error_params: { status: 401 },
+        }],
+        issues: [english],
+      }))
+      expect(normalized.issues).toHaveLength(1)
+      expect(normalized.issues[0]).toContain('HTTP 401')
+      expect(normalized.issues[0]).toContain('认证信息')
+      expect(normalized.issues[0]).not.toContain('REST endpoint')
+      expect(safeApiErrorParams({ status: '401' })).toEqual({})
+      expect(safeApiErrorParams({ status: 600 })).toEqual({})
+      expect(safeApiErrorParams({ status: 401, url: 'do-not-reflect' })).toEqual({ status: 401 })
+    } finally {
+      locale.value = previous
+    }
   })
 
   it('fully replaces an old failure with a fresh success', () => {
