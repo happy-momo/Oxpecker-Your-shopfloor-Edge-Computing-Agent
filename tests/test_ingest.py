@@ -832,6 +832,32 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+class _RestResponse:
+    def __init__(self, status: int = 200, payload=None, json_error=None) -> None:
+        self.status = status
+        self.payload = payload
+        self.json_error = json_error
+
+    async def json(self):
+        if self.json_error is not None:
+            raise self.json_error
+        return self.payload
+
+
+class _RestSession:
+    def __init__(self, response: _RestResponse) -> None:
+        self.response = response
+
+    def get(self, url, params=None, **kwargs):
+        response = self.response
+
+        class _Ctx:
+            async def __aenter__(self): return response
+
+            async def __aexit__(self, *args): return False
+        return _Ctx()
+
+
 def test_rest_pull_passes_window_and_returns_samples() -> None:
     """The [start, end) window rides as ISO query params; payload rows pass through."""
     from oxpecker.ingest.rest import RestSource
@@ -839,7 +865,7 @@ def test_rest_pull_passes_window_and_returns_samples() -> None:
     captured: dict = {}
 
     class _Resp:
-        def raise_for_status(self): pass
+        status = 200
 
         async def json(self):
             return [{"ts": "2026-11-23T10:00:01+00:00", "temp": 63.2},
@@ -879,8 +905,7 @@ def test_rest_pull_http_error_raises() -> None:
     spec.url = "http://hist.test/api/samples?token=do-not-log"
 
     class _Resp:
-        def raise_for_status(self):
-            raise RuntimeError(f"500 from {spec.url}")
+        status = 500
 
     class _Session:
         def get(self, url, params=None, **kwargs):
@@ -893,9 +918,81 @@ def test_rest_pull_http_error_raises() -> None:
     src = RestSource(spec)
     src._session = _Session()  # type: ignore[assignment]
     now = datetime.now(UTC)
-    with pytest.raises(RuntimeError) as exc_info:
+    from oxpecker.errors import OxError, safe_error_params
+    with pytest.raises(OxError) as exc_info:
         _run(src.pull(now - timedelta(seconds=60), now))
+    assert exc_info.value.code == "disc_rest_http"
+    assert safe_error_params(exc_info.value) == {"status": 500}
     assert "do-not-log" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("status,expected", [
+    (401, "disc_rest_auth"), (403, "disc_rest_auth"),
+    (404, "disc_rest_not_found"), (302, "disc_rest_redirect"),
+])
+def test_rest_fetch_classifies_http_failures(status: int, expected: str) -> None:
+    from oxpecker.errors import OxError, safe_error_params
+    from oxpecker.ingest.rest import RestSource
+
+    src = RestSource(_spec(credentials={"Authorization": "do-not-log"}))
+    src._session = _RestSession(_RestResponse(status))  # type: ignore[assignment]
+    now = datetime.now(UTC)
+    with pytest.raises(OxError) as exc_info:
+        _run(src.fetch_json(now - timedelta(seconds=60), now))
+    assert exc_info.value.code == expected
+    assert safe_error_params(exc_info.value) == (
+        {"status": status} if status in (401, 403) else {})
+    assert "do-not-log" not in str(exc_info.value)
+
+
+def test_rest_fetch_rejects_invalid_json_without_reflecting_body() -> None:
+    import json
+    from oxpecker.errors import OxError
+    from oxpecker.ingest.rest import RestSource
+
+    for payload, error in (
+        ("not a JSON document", None),
+        (None, json.JSONDecodeError("invalid", "do-not-log", 0)),
+    ):
+        src = RestSource(_spec())
+        src._session = _RestSession(  # type: ignore[assignment]
+            _RestResponse(payload=payload, json_error=error))
+        now = datetime.now(UTC)
+        with pytest.raises(OxError) as exc_info:
+            _run(src.fetch_json(now - timedelta(seconds=60), now))
+        assert exc_info.value.code == "disc_rest_json"
+        assert "do-not-log" not in str(exc_info.value)
+
+
+def test_rest_timeout_covers_session_creation_and_connection_errors_are_classified() -> None:
+    import asyncio
+    import aiohttp
+    from oxpecker.errors import OxError
+    from oxpecker.ingest.rest import RestSource
+
+    async def run() -> None:
+        slow = RestSource(_spec(params={"timeout_s": 0.001}))
+
+        async def slow_session():
+            await asyncio.sleep(1)
+            raise AssertionError("timeout did not bound session creation")
+        slow._session_get = slow_session  # type: ignore[method-assign]
+        now = datetime.now(UTC)
+        with pytest.raises(OxError) as timeout_info:
+            await slow.fetch_json(now - timedelta(seconds=60), now)
+        assert timeout_info.value.code == "disc_rest_timeout"
+
+        unreachable = RestSource(_spec())
+
+        async def failed_session():
+            raise aiohttp.ClientConnectionError("do-not-log")
+        unreachable._session_get = failed_session  # type: ignore[method-assign]
+        with pytest.raises(OxError) as connect_info:
+            await unreachable.fetch_json(now - timedelta(seconds=60), now)
+        assert connect_info.value.code == "disc_rest_connect"
+        assert "do-not-log" not in str(connect_info.value)
+
+    _run(run())
 
 
 def test_rest_pull_non_list_payload_raises() -> None:
@@ -903,7 +1000,7 @@ def test_rest_pull_non_list_payload_raises() -> None:
     from oxpecker.ingest.rest import RestSource
 
     class _Resp:
-        def raise_for_status(self): pass
+        status = 200
 
         async def json(self):
             return {"error": "bad gateway page"}

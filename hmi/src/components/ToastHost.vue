@@ -118,9 +118,9 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
    so the scoped data-v attr never lands on the rendered <li> — every scoped
    .th-root rule silently missed (the toast shipped as unstyled text). Same
    constraint as the QaPanel popper block; th- prefixes keep collisions away. */
-/* z-index: 110 — above the settings dialogs (.cm-overlay z=100): operation
-   feedback ("已应用映射"/"测试未通过") fires while a dialog is open and must
-   stay readable, not hide behind the modal scrim. */
+/* Above settings dialogs (.cm-overlay z=100) for actions without an inline
+   result. Inline editor feedback stays in the dialog instead of duplicating
+   a toast. */
 .th-viewport { position: fixed; bottom: 16px; right: 16px; z-index: 110;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   margin: 0; padding: 0; list-style: none; outline: none;
@@ -157,4 +157,11 @@ const toneVar = (t: ToastTone) => ({ '--tone': TONE_VAR[t] ?? 'var(--cyan)' })
 /* focus ring for the focusable toast root (tokens.css covers button/input but
    not [tabindex] li) */
 .th-root:focus-visible { outline: 2px solid var(--cyan-dim); outline-offset: 1px; }
+
+/* Keep transient notices clear of a mobile dialog's bottom action bar. */
+@media (max-width: 640px) {
+  .th-viewport { top: 12px; right: 12px; bottom: auto; left: 12px;
+    align-items: stretch; max-width: none; }
+  .th-root { width: 100%; min-width: 0; max-width: none; }
+}
 </style>

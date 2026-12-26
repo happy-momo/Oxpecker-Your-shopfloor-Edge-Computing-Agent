@@ -13,12 +13,14 @@ A timeout bounds each request so the scheduler can never block on a dead server.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime
 from typing import Any, Mapping
 
 import aiohttp
 
 from ..config.model import SourceKind, SourceSpec
+from ..errors import OxError
 from .base import DataSource, Sample
 
 
@@ -37,19 +39,21 @@ class RestSource(DataSource):
 
     def __init__(self, spec: SourceSpec):
         super().__init__(spec)
-        self._timeout = aiohttp.ClientTimeout(total=float(spec.params.get("timeout_s", 20)))
         self._session: aiohttp.ClientSession | None = None
 
     async def _session_get(self) -> aiohttp.ClientSession:
         if self._session is None:
             headers = {k: v for k, v in self.spec.credentials.items() if k.lower() in {
                 "authorization", "x-api-key", "accept", "content-type"}}
-            self._session = aiohttp.ClientSession(timeout=self._timeout, headers=headers or None)
+            self._session = aiohttp.ClientSession(headers=headers or None)
         return self._session
 
     async def fetch_json(self, window_start: datetime, window_end: datetime) -> Any:
-        """Fetch a validated JSON document for a pull or a one-off discovery."""
-        session = await self._session_get()
+        """Fetch a JSON document for a pull or a one-off discovery.
+
+        The session must be constructed inside the timeout boundary as well:
+        DNS resolution can start while ``ClientSession`` builds its connector.
+        """
         start_param = str(self.spec.params.get("start_param", "start"))
         end_param = str(self.spec.params.get("end_param", "end"))
         params = {
@@ -57,15 +61,32 @@ class RestSource(DataSource):
             end_param: window_end.isoformat(),
         }
         try:
-            async with session.get(self.spec.url, params=params, allow_redirects=False) as resp:
-                resp.raise_for_status()
-                data = await resp.json()
+            timeout_s = float(self.spec.params.get("timeout_s", 20))
+            async with asyncio.timeout(timeout_s):
+                session = await self._session_get()
+                async with session.get(
+                        self.spec.url, params=params, allow_redirects=False) as resp:
+                    # Never reflect a response body, URL or credential into an error.
+                    if 300 <= resp.status < 400:
+                        raise OxError("disc_rest_redirect")
+                    if resp.status in (401, 403):
+                        raise OxError("disc_rest_auth", status=resp.status)
+                    if resp.status == 404:
+                        raise OxError("disc_rest_not_found")
+                    if resp.status >= 400:
+                        raise OxError("disc_rest_http", status=resp.status)
+                    try:
+                        data = await resp.json()
+                    except (aiohttp.ContentTypeError, json.JSONDecodeError) as exc:
+                        raise OxError("disc_rest_json") from exc
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
-            raise RuntimeError(
-                f"REST request failed ({type(exc).__name__})"
-            ) from exc
+        except TimeoutError as exc:
+            raise OxError("disc_rest_timeout") from exc
+        except (aiohttp.ClientError, OSError) as exc:
+            raise OxError("disc_rest_connect") from exc
+        if not isinstance(data, (dict, list)):
+            raise OxError("disc_rest_json")
         return data
 
     async def pull(self, window_start: datetime, window_end: datetime) -> list[Sample]:

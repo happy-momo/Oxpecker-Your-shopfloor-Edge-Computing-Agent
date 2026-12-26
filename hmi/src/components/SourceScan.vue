@@ -24,7 +24,7 @@ import {
 } from './scanMapping'
 export type { ConfirmedMapping } from './scanMapping'
 import { connectSSE } from '../api/http'
-import { apiMsg } from '../i18n/apiMsg'
+import { apiMsg, safeApiErrorParams } from '../i18n/apiMsg'
 import { lookupPointVocab } from '../utils/pointVocabulary'
 
 const { t } = useI18n()
@@ -449,12 +449,22 @@ async function startScan(): Promise<void> {
     token.value = r.token
     closeStream = connectSSE(`/stream/task/${r.token}`, (kind, data) => {
       if (!current() || kind !== 'task' || !data || typeof data !== 'object') return
-      const payload = data as { phase?: string; error?: string; kind?: string }
+      const payload = data as {
+        phase?: string
+        error?: string
+        code?: string
+        error_params?: unknown
+        kind?: string
+      }
       if (payload.kind !== 'scan') return
       if (payload.phase === 'done') {
         void finishScan(sequence, requestRevision, r.token)
       } else if (payload.phase === 'failed') {
-        scanError.value = payload.error || t('scan.failed')
+        const error = new Error(payload.error || t('scan.failed'))
+        scanError.value = apiMsg(
+          payload.code ? Object.assign(error, { code: payload.code }) : error,
+          safeApiErrorParams(payload.error_params),
+        )
         phase.value = 'failed'
         closeAll()
       }

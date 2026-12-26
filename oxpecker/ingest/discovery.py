@@ -440,8 +440,10 @@ async def scan_rest(spec: SourceSpec, *, max_points: int = DEFAULT_MAX_POINTS,
         document = await source.fetch_json(window_end - timedelta(seconds=60), window_end)
     except asyncio.CancelledError:
         raise
+    except OxError:
+        raise
     except Exception as exc:
-        raise OxError("disc_rest_request", exc_type=type(exc).__name__) from exc
+        raise OxError("disc_rest_request") from exc
     finally:
         await source.aclose()
     points, _ = profile_rest_document(document, max_points=max_points)

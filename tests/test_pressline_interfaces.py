@@ -394,8 +394,12 @@ async def test_rest_api_key_enforced() -> None:
     try:
         await asyncio.sleep(3.0)
         end = datetime.now(UTC)
-        with pytest.raises(RuntimeError):
+        from oxpecker.errors import OxError
+        with pytest.raises(OxError) as exc_info:
             await anon.pull(end - timedelta(seconds=2), end)
+        assert exc_info.value.code == "disc_rest_auth"
+        assert exc_info.value.status == 401
+        assert "sim-secret" not in str(exc_info.value)
         rows = await authed.pull(end - timedelta(seconds=2), end)
         assert rows
     finally:
