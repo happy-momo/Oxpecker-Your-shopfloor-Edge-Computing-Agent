@@ -12,12 +12,11 @@
 //
 // Data: runtime store only — loadOverview/history filled it, SSE mutations
 // keep segments, rows and numbers moving without any local polling here.
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { useRuntime, type AssetCard } from '../stores/runtime'
+import { useRuntime, type AlertRec, type AssetCard } from '../stores/runtime'
 import { stateMeta, levelMeta, stateLabel, levelLabel, type AssetState, type AlertLevel } from '../theme/meta'
 import { localizeConditionText } from '../copy'
-import { toast } from '../stores/toast'
 import ObsPanel from '../components/ObsPanel.vue'
 import FleetSpectrum from '../components/FleetSpectrum.vue'
 import VerdictFrame from '../components/VerdictFrame.vue'
@@ -28,8 +27,8 @@ import EmptyState from '../components/EmptyState.vue'
 import ConnStatus from '../components/ConnStatus.vue'
 import Sparkline from '../components/Sparkline.vue'
 import InfoTip from '../components/InfoTip.vue'
+import AckDialog from '../components/AckDialog.vue'
 import { i18n } from '../i18n'
-import { apiMsg } from '../i18n/apiMsg'
 
 const rt = useRuntime()
 const router = useRouter()
@@ -239,23 +238,16 @@ function openAsset(id: string) { router.push({ path: `/asset/${id}` }) }
 
 function askAi(id: string) { openQa(id) }
 
-const acking = ref<Record<string, boolean>>({})
+const ackTarget = ref<AlertRec | null>(null)
+const ackMounted = ref(false)
+watch(ackTarget, (target) => { if (target) ackMounted.value = true }, { immediate: true })
 
-/** 确认告警 — ack the asset's newest unacked alert via the store action
- * (which POSTs and updates the local record in one step). */
-async function ackAsset(c: AssetCard) {
-  const a = rt.alerts.find((x) => x.asset_id === c.asset_id && !x.acked)
-  if (!a) return
-  acking.value[c.asset_id] = true
-  try {
-    await rt.acknowledge(c.asset_id, a.ts)
-    toast(i18n.global.t('overview.ackOk', { name: c.name }))
-  } catch (e) {
-    toast(i18n.global.t('errors.ackFailed', { msg: apiMsg(e) }), 'crit')
-  } finally {
-    acking.value[c.asset_id] = false
-  }
+/** The shortcut collects the same required signature as the alert center. */
+function ackAsset(c: AssetCard): void {
+  ackTarget.value = rt.alerts.find((x) => x.asset_id === c.asset_id && !x.acked) || null
 }
+
+function closeAck(): void { ackTarget.value = null }
 
 // ------------------------------------------------------------------- mount --
 onMounted(() => {
@@ -376,9 +368,8 @@ onMounted(() => {
                 v-if="unackedOf(c.asset_id) > 0"
                 type="button"
                 class="act"
-                :disabled="!!acking[c.asset_id]"
                 @click.stop="ackAsset(c)"
-              >{{ acking[c.asset_id] ? $t('overview.acking') : $t('overview.ackAlert') }}</button>
+              >{{ $t('overview.ackAlert') }}</button>
             </div>
           </template>
         </template>
@@ -443,6 +434,8 @@ onMounted(() => {
     <ObsPanel v-else-if="rt.ready" :title="$t('overview.ledgerTitle')">
       <EmptyState :label="$t('overview.noAssets')" :hint="$t('overview.noAssetsHint')" />
     </ObsPanel>
+
+    <AckDialog v-if="ackMounted" :alert="ackTarget" @close="closeAck" />
   </div>
 </template>
 

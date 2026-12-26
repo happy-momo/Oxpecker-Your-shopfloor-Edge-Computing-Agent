@@ -14,6 +14,13 @@ import { useRuntime } from '../stores/runtime'
 import { apiMsg } from '../i18n/apiMsg'
 import ObsPanel from './ObsPanel.vue'
 import SourceScan, { type ConfirmedMapping } from './SourceScan.vue'
+import { createRequestSequence } from '../utils/requestSequence'
+import { failedConnectorTest, normalizeConnectorTestResult } from './connectorTest'
+import { isCollectOnly } from '../views/asset/thresholdField'
+import { applyConfirmedMappingSnapshot } from './scanMapping'
+import {
+  connectionRevision, rotationCredentialId, scanPanelMounted, type ConnectorDraft, type ScanScope,
+} from './connectorDraft'
 
 const { t } = useI18n()
 const rt = useRuntime()
@@ -84,7 +91,17 @@ const CM_EXIT_MS = 240 // --dur-2, keep in sync with cm-out/cm-ov-out
 const editingId = ref('')
 const formError = ref('')
 const testResult = ref<ConnectorTestResult | null>(null)
+const testResultPanel = ref<HTMLElement | null>(null)
+const testSequence = createRequestSequence()
+let activeTestSequence = 0
+const preservedScenarioNotes = ref<string[]>([])
+const preservedDowntimeWindows = ref<Array<Record<string, unknown>>>([])
 const pendingCredentialId = ref('')
+const sourceScan = ref<InstanceType<typeof SourceScan> | null>(null)
+const sourceScanRevision = ref('')
+const appliedScanSummary = ref('')
+const appliedScanMetricKeys = ref<string[]>([])
+const preparingScan = ref(false)
 const deleteTarget = ref<AssetConfiguration | null>(null)
 const deleteStep = ref<'confirm' | 'backup' | 'deleting'>('confirm')
 const backupRevision = ref('')
@@ -200,7 +217,9 @@ watch(() => metrics.value.length, () => {
 
 const assets = computed(() => view.value?.assets || [])
 const credentialStoreReady = computed(() => view.value?.credential_store_available ?? false)
-const testPassed = computed(() => testResult.value?.ok === true)
+const testedRevision = ref('')
+const testPassed = computed(() => testResult.value?.ok === true
+  && testedRevision.value === currentRevision.value)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -290,6 +309,8 @@ function onEditorKeydown(event: KeyboardEvent): void {
  *  no-ops; reduced-motion (or a stale timer) unmounts immediately. */
 function closeEditorNow(): void {
   if (!editorOpen.value || editorClosing.value) return
+  testSequence.next()
+  activeTestSequence = 0
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     editorOpen.value = false
     return
@@ -323,6 +344,13 @@ function closeDeleteNow(): void {
 }
 
 onBeforeUnmount(() => {
+  if (pendingCredentialId.value) {
+    void deleteUnusedCredential(pendingCredentialId.value).catch(() => {
+      toast(t('cm.credCleanupFailedPlain'), 'warn')
+    })
+  }
+  testSequence.next()
+  activeTestSequence = 0
   window.clearTimeout(editorCloseTimer)
   window.clearTimeout(deleteCloseTimer)
 })
@@ -379,11 +407,13 @@ function seedAssetIdIfEmpty(): void {
  *  Surfacing this in the editor keeps "no thresholds" visually distinct from
  *  "verified normal" (the collect-only badge). */
 function metricIsCollectOnly(metric: MetricForm): boolean {
-  return !metric.warn_min.trim() && !metric.warn_max.trim()
-    && !metric.crit_min.trim() && !metric.crit_max.trim()
+  return isCollectOnly(metric)
 }
 
 function resetForm(): void {
+  testSequence.next()
+  activeTestSequence = 0
+  testing.value = false
   Object.assign(form, {
     asset_id: '', name: '', kind: 'machine', description: '',
     sample_freq_s: '1', window_s: '60', enabled: true,
@@ -402,7 +432,15 @@ function resetForm(): void {
   metricPage.value = 0
   formError.value = ''
   testResult.value = null
+  testedRevision.value = ''
+  preservedScenarioNotes.value = []
+  preservedDowntimeWindows.value = []
   pendingCredentialId.value = ''
+  sourceScanRevision.value = ''
+  appliedScanSummary.value = ''
+  appliedScanMetricKeys.value = []
+  scanScope.value = { observe_s: 10,
+    modbus_ranges: [{ area: 'holding_registers', start: 0, count: 125 }] }
 }
 
 function openCreate(): void {
@@ -419,6 +457,10 @@ function openEdit(asset: AssetConfiguration): void {
   rememberModalOpener()
   editingId.value = asset.asset_id
   resetForm()
+  // These configured fields have no dedicated editor yet. Preserve them
+  // verbatim instead of letting AssetInput defaults erase them on a full PUT.
+  preservedScenarioNotes.value = [...(asset.scenario_notes || [])]
+  preservedDowntimeWindows.value = (asset.downtime_windows || []).map((w) => ({ ...w }))
   Object.assign(form, {
     asset_id: asset.asset_id,
     name: asset.name,
@@ -602,6 +644,8 @@ function buildConfig(probe = false): AssetConfigurationInput {
     sample_freq_s: sampleFreq,
     window_s: window,
     enabled: form.enabled,
+    scenario_notes: [...preservedScenarioNotes.value],
+    downtime_windows: preservedDowntimeWindows.value.map((w) => ({ ...w })),
     metrics: metrics.value.map((metric) => ({
       key: metric.key.trim(),
       unit: metric.unit.trim(),
@@ -637,11 +681,37 @@ function integerField(value: string | number, label: string, minimum: number): n
   return parsed
 }
 
-watch(() => [form, metrics.value], () => {
+const scanScope = ref<ScanScope>({
+  observe_s: 10,
+  modbus_ranges: [{ area: 'holding_registers', start: 0, count: 125 }],
+})
+const currentConnection = computed(() => connectionDraft())
+const currentRevision = computed(() => connectionRevision(currentConnection.value, scanScope.value))
+watch(() => [
+  currentRevision.value, form.sample_freq_s, form.window_s,
+  metrics.value.map((metric) => [
+    metric.key, metric.persist, metric.min_samples,
+  ]),
+], () => {
   testResult.value = null
+  testSequence.next()
+  if (activeTestSequence) {
+    activeTestSequence = 0
+    testing.value = false
+  }
 }, { deep: true })
+watch(currentRevision, () => {
+  if (sourceScanRevision.value && sourceScanRevision.value !== currentRevision.value) {
+    appliedScanSummary.value = ''
+  }
+})
+watch(() => form.connector, () => {
+  appliedScanSummary.value = ''
+  appliedScanMetricKeys.value = []
+})
 watch(() => form.connector, (connector, previous) => {
   if (connector === previous) return
+  sourceScanRevision.value = ''
   form.auth_value = ''
   form.mqtt_username = ''
   form.mqtt_password = ''
@@ -653,8 +723,9 @@ watch(() => form.connector, (connector, previous) => {
   }
   if (pendingCredentialId.value) {
     const pending = pendingCredentialId.value
-    pendingCredentialId.value = ''
-    deleteUnusedCredential(pending).catch((error: unknown) => {
+    deleteUnusedCredential(pending).then(() => {
+      if (pendingCredentialId.value === pending) pendingCredentialId.value = ''
+    }).catch((error: unknown) => {
       toast(error instanceof Error ? t('cm.credCleanupFailed', { msg: apiMsg(error) }) : t('cm.credCleanupFailedPlain'), 'warn')
     })
   }
@@ -667,6 +738,73 @@ async function buildRequestConfig(probe = false): Promise<AssetConfigurationInpu
     || form.connector === 'mqtt' || form.connector === 'opcua'
     ? form.credential_id : ''
   return config
+}
+
+function draftFieldMap(): Record<string, string> {
+  // Incomplete manual mappings are drafts, not render-time errors. Full asset
+  // validation still belongs to test/save; discovery always sends a probe map.
+  const result: Record<string, string> = {}
+  for (const line of form.field_map.split('\n')) {
+    const text = line.trim()
+    const index = text.indexOf('=')
+    if (index > 0 && index < text.length - 1) {
+      result[text.slice(0, index).trim()] = text.slice(index + 1).trim()
+    }
+  }
+  return result
+}
+
+function connectionDraft(): ConnectorDraft {
+  // This builder owns connection/mapping state, not asset identity or thresholds.
+  const params: Record<string, unknown> = { timeout_s: Number(form.timeout_s) || 10 }
+  if (form.connector === 'rest') {
+    Object.assign(params, {
+      start_param: form.start_param, end_param: form.end_param,
+      timestamp_field: form.timestamp_field, response_path: form.response_path,
+      field_map: draftFieldMap(),
+    })
+  } else if (form.connector === 'mqtt') {
+    Object.assign(params, {
+      qos: Number(form.qos), timestamp_field: form.timestamp_field,
+      response_path: form.response_path, field_map: draftFieldMap(),
+    })
+  } else if (form.connector === 'opcua') {
+    Object.assign(params, { node_map: draftFieldMap(), security_mode: form.opcua_security_mode })
+    if (form.opcua_security_mode !== 'none') Object.assign(params, {
+      client_certificate: form.opcua_client_certificate,
+      client_private_key: form.opcua_client_private_key,
+      server_certificate: form.opcua_server_certificate,
+    })
+  } else {
+    // Modbus scan validates ranges separately; a half-written manual register
+    // line must not make the connection computed property throw.
+    Object.assign(params, { unit_id: Number(form.modbus_unit_id), register_map: form.modbus_register_map })
+  }
+  return { kind: form.connector, url: form.url, topic: form.topic,
+    credential_id: form.credential_id, params }
+}
+
+async function prepareScan(): Promise<boolean> {
+  if (preparingScan.value) return false
+  preparingScan.value = true
+  formError.value = ''
+  try {
+    await saveNewCredential()
+    await nextTick()
+    sourceScanRevision.value = currentRevision.value
+    await nextTick()
+    sourceScan.value?.resetScan()
+    return true
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : t('cm.saveFailed')
+    return false
+  } finally {
+    preparingScan.value = false
+  }
+}
+
+async function discover(): Promise<void> {
+  if (await prepareScan()) await sourceScan.value?.startScan()
 }
 
 async function saveNewCredential(): Promise<void> {
@@ -719,29 +857,55 @@ async function saveNewCredential(): Promise<void> {
   if (!credentialStoreReady.value) {
     throw new Error(t('cm.errVaultMissing'))
   }
-  if (!pendingCredentialId.value) {
-    pendingCredentialId.value = `ea-${crypto.randomUUID().replace(/-/g, '')}`
-  }
-  await putConnectorCredentials(pendingCredentialId.value, credentialPayload)
-  form.credential_id = pendingCredentialId.value
+  // A credential loaded from a saved asset is never a session-owned temporary,
+  // even before this editor saves anything. Rotation must create a fresh ID;
+  // successful asset save retires the old reference.
+  const credentialId = rotationCredentialId(
+    form.credential_id, pendingCredentialId.value,
+    () => `ea-${crypto.randomUUID().replace(/-/g, '')}`,
+  )
+  await putConnectorCredentials(credentialId, credentialPayload)
+  pendingCredentialId.value = credentialId
+  form.credential_id = credentialId
   form.auth_value = ''
   form.mqtt_username = ''
   form.mqtt_password = ''
   form.opcua_private_key_password = ''
 }
 
+async function revealTestResult(): Promise<void> {
+  await nextTick()
+  const panel = testResultPanel.value
+  if (!panel) return
+  panel.scrollTop = 0
+  panel.scrollIntoView({ block: 'nearest' })
+  panel.focus({ preventScroll: true })
+}
+
 async function runTest(): Promise<void> {
+  if (testing.value || saving.value) return
   formError.value = ''
   testResult.value = null
   testing.value = true
+  let requestSequence = 0
   try {
     // probe=true: the connector test only needs a reachable source — the
     // backend re-runs the full asset validator, so an empty display name
     // would otherwise fail the probe with "Asset name is required" before
     // the connection is even attempted. The asset ID stands in for it.
     const config = await buildRequestConfig(true)
-    testResult.value = await testConnector(config)
-    if (testResult.value.ok) {
+    // Saving a new credential intentionally clears its plaintext fields. Let
+    // that watcher flush before capturing the revision this probe belongs to.
+    await nextTick()
+    const requestRevision = currentRevision.value
+    requestSequence = testSequence.next()
+    activeTestSequence = requestSequence
+    const result = await testConnector(config)
+    if (activeTestSequence !== requestSequence || !testSequence.isCurrent(requestSequence)) return
+    testResult.value = normalizeConnectorTestResult(result)
+    testedRevision.value = requestRevision
+    await revealTestResult()
+    if (result.ok) {
       const liveTests: Partial<Record<EditorForm['connector'], string>> = {
         mqtt: t('cm.testPassMqtt'),
         opcua: t('cm.testPassOpcua'),
@@ -751,9 +915,16 @@ async function runTest(): Promise<void> {
     }
     else toast(t('cm.testIssues'), 'warn')
   } catch (error) {
-    formError.value = error instanceof Error ? error.message : t('cm.testFailedPlain')
+    if (requestSequence
+      && (activeTestSequence !== requestSequence || !testSequence.isCurrent(requestSequence))) return
+    const message = error instanceof Error ? apiMsg(error) : t('cm.testFailedPlain')
+    testResult.value = failedConnectorTest(message || t('cm.testFailedPlain'))
+    await revealTestResult()
   } finally {
-    testing.value = false
+    if (!requestSequence || activeTestSequence === requestSequence) {
+      activeTestSequence = 0
+      testing.value = false
+    }
   }
 }
 
@@ -768,6 +939,8 @@ async function save(): Promise<void> {
     const result = editingId.value
       ? await updateAssetConfiguration(editingId.value, config)
       : await createAssetConfiguration(config)
+    // The asset now owns this reference. It must survive editor close/unmount.
+    pendingCredentialId.value = ''
     closeEditorNow()
     restoreModalFocus()
     if (result.warnings.length) toast(result.warnings.join('；'), 'warn')
@@ -785,72 +958,28 @@ async function save(): Promise<void> {
   }
 }
 
-/** Apply scan-confirmed points: metrics rows + protocol mapping lines.
- *  The applied selection is a complete snapshot — mapping text is rebuilt
- *  from scratch instead of appended onto stale lines, so node_map keys
- *  always equal the applied metric set (backend set(node_map) != keys
- *  cannot drift).
- *
- *  Scan convenience: a discovered point that becomes a new metric is seeded
- *  with a conservative norm band (±50% of the observed current_value) and
- *  empty warn/crit bands, so a scan-configured asset can be saved without
- *  hand-filling six threshold fields — the engineer tunes bands later in the
- *  设置 tab. Zero-valued points (e.g. a stopped line) keep an empty norm band
- *  rather than a degenerate [0,0] that would flag any non-zero reading. */
+/** The latest scan application is a replaceable snapshot. Reapplying removes
+ *  its obsolete rows and mapping lines, but never discards operator-added
+ *  metrics or advanced mappings outside that snapshot. A reconfirmed key keeps
+ *  its thresholds; a newly discovered key always remains collect-only. */
 function applyScanMappings(mappings: ConfirmedMapping[]): void {
-  // the seeded blank row (resetForm's `[blankMetric()]`) has no key and is
-  // invisible to the de-dup set — drop it so scan→apply→save works without a
-  // manual delete (an empty key fails buildConfig's errMetrics check).
-  metrics.value = metrics.value.filter((m) => m.key.trim() !== '')
-  const knownKeys = new Set(metrics.value.map((m) => m.key.trim()).filter(Boolean))
-  const fieldMapLines: string[] = []
-  const modbusLines: string[] = []
-  for (const mapping of mappings) {
-    // de-dup metric keys: a PLC often has two sensors with the same browse
-    // name (two `Temp` nodes). Duplicate keys fail cfg_metric_key_dup and the
-    // front-end errMetrics check, so suffix '_2', '_3', … until unique.
-    let key = mapping.metric_key
-    if (knownKeys.has(key)) {
-      const base = key
-      let suffix = 2
-      while (knownKeys.has(key)) key = `${base}_${suffix++}`
-    }
-    knownKeys.add(key)
-
-    if (!metrics.value.some((m) => m.key.trim() === key)) {
-      const metric = blankMetric()
-      metric.key = key
-      metric.unit = mapping.unit
-      metric.description = mapping.description
-      const observed = Number(mapping.current_value)
-      if (Number.isFinite(observed) && observed !== 0) {
-        const span = Math.abs(observed) * 0.5
-        metric.norm_min = String(observed - span)
-        metric.norm_max = String(observed + span)
-      }
-      metrics.value.push(metric)
-    }
-
-    if (form.connector === 'opcua' || form.connector === 'mqtt' || form.connector === 'rest') {
-      fieldMapLines.push(`${key}=${mapping.ref}`)
-    } else if (form.connector === 'modbus') {
-      // ref is "area:address" from the scan; default a conservative type
-      const [area, address] = mapping.ref.split(':')
-      const areaName = area === 'coils' || area === 'discrete_inputs'
-        ? area : (area || 'holding_registers')
-      const type = areaName === 'coils' || areaName === 'discrete_inputs'
-        ? 'bool' : 'uint16'
-      modbusLines.push(`${key}=${areaName},${address},${type}`)
-    }
+  const mappingText = form.connector === 'modbus' ? form.modbus_register_map : form.field_map
+  const snapshot = applyConfirmedMappingSnapshot(
+    form.connector, metrics.value, mappingText, mappings, appliedScanMetricKeys.value, blankMetric)
+  metrics.value = snapshot.metrics
+  appliedScanMetricKeys.value = snapshot.appliedMetricKeys
+  expandedMetrics.value = new Set()
+  if (form.connector === 'modbus') form.modbus_register_map = snapshot.mappingText
+  else form.field_map = snapshot.mappingText
+  if (form.connector === 'rest' || form.connector === 'mqtt') {
+    form.response_path = mappings[0].response_path || ''
+    form.timestamp_field = mappings[0].timestamp_field || form.timestamp_field
+    if (form.connector === 'mqtt' && mappings[0].topic) form.topic = mappings[0].topic
   }
-  // rebuild (not append): the applied selection replaces the mapping text
-  if (form.connector === 'opcua' || form.connector === 'mqtt'
-    || form.connector === 'rest') {
-    form.field_map = fieldMapLines.join('\n')
-  }
-  if (form.connector === 'modbus') {
-    form.modbus_register_map = modbusLines.join('\n')
-  }
+  appliedScanSummary.value = form.connector === 'rest' || form.connector === 'mqtt'
+    ? `response_path=${form.response_path || '(root)'} · timestamp_field=${form.timestamp_field}`
+    : form.connector === 'modbus' ? `${mappings.length} explicitly confirmed register mappings` : ''
+  sourceScan.value?.resetScan()
   // 自动填充兜底：扫描/推荐把 node_map 与指标写进来了，但 Asset ID 从不会
   // 被自动填写——留空保存会撞 cfg_asset_id_invalid。这里补一个合法 ID。
   seedAssetIdIfEmpty()
@@ -862,6 +991,7 @@ async function discardEditor(): Promise<void> {
   if (pendingCredentialId.value) {
     try {
       await deleteUnusedCredential(pendingCredentialId.value)
+      pendingCredentialId.value = ''
     } catch (error) {
       toast(error instanceof Error ? t('cm.credCleanupFailed', { msg: apiMsg(error) }) : t('cm.credCleanupFailedPlain'), 'warn')
     }
@@ -889,6 +1019,7 @@ async function clearCredential(): Promise<void> {
   form.auth_value = ''
   form.mqtt_username = ''
   form.mqtt_password = ''
+  form.opcua_private_key_password = ''
 }
 
 function confirmDelete(asset: AssetConfiguration): void {
@@ -1011,7 +1142,8 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
             @click="discardEditor">{{ $t('common.close') }}</button>
         </header>
 
-        <form class="cm-form" @submit.prevent="save">
+        <form class="cm-form" novalidate @submit.prevent="save">
+          <div class="cm-form-body">
           <fieldset :disabled="saving || testing">
             <legend>{{ $t('cm.basic') }}</legend>
             <div class="cm-fields">
@@ -1044,6 +1176,146 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
                 class="mono">{{ $t('cm.archivedPoll', { n: editedPollInterval }) }} </span>
               {{ cadenceHint.text }}
             </p>
+          </fieldset>
+
+          <fieldset :disabled="saving || testing">
+            <legend>{{ $t('cm.sourceLegend') }}</legend>
+            <p class="cm-workflow">{{ $t('cm.workflow') }}</p>
+            <div class="cm-fields">
+              <label>{{ $t('cm.connector') }}
+                <select v-model="form.connector">
+                  <option value="rest">{{ $t('cm.connRest') }}</option>
+                  <option value="mqtt">{{ $t('cm.connMqtt') }}</option>
+                  <option value="opcua">OPC UA</option>
+                  <option value="modbus">Modbus TCP</option>
+                </select>
+              </label>
+              <label v-if="form.connector === 'rest'" class="cm-wide">{{ $t('cm.restUrl') }}
+                <input v-model="form.url" type="url" required placeholder="https://host/api/telemetry">
+              </label>
+              <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.mqttUrl') }}
+                <input v-model="form.url" type="url" required :placeholder="$t('cm.mqttUrlPh')">
+              </label>
+              <label v-if="form.connector === 'opcua'" class="cm-wide">OPC UA Endpoint
+                <input v-model="form.url" type="url" required placeholder="opc.tcp://192.168.10.20:4840/UA/Server">
+              </label>
+              <label v-if="form.connector === 'modbus'" class="cm-wide">{{ $t('cm.modbusUrl') }}
+                <input v-model="form.url" type="url" required placeholder="modbus://192.168.10.20:502">
+              </label>
+              <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.topic') }}
+                <input v-model="form.topic" required placeholder="factory/line-1/pump-01">
+              </label>
+              <label>{{ $t('cm.timeout') }}
+                <input v-model="form.timeout_s" type="number" min="1" max="30" step="1">
+              </label>
+              <label v-if="form.connector === 'modbus'">Unit ID
+                <input v-model="form.modbus_unit_id" type="number" min="0" max="255" step="1">
+              </label>
+              <label v-if="form.connector === 'opcua'">{{ $t('cm.securityMode') }}
+                <select v-model="form.opcua_security_mode">
+                  <option value="none">{{ $t('cm.secNone') }}</option>
+                  <option value="sign">{{ $t('cm.secSign') }}</option>
+                  <option value="sign_and_encrypt">{{ $t('cm.secSignEncrypt') }}</option>
+                </select>
+              </label>
+              <label v-if="form.connector === 'mqtt'">QoS
+                <select v-model="form.qos">
+                  <option value="0">{{ $t('cm.qos0') }}</option>
+                  <option value="1">{{ $t('cm.qos1') }}</option>
+                  <option value="2">{{ $t('cm.qos2') }}</option>
+                </select>
+              </label>
+              <label v-if="form.connector === 'rest'">{{ $t('cm.authHeader') }}
+                <select v-model="form.auth_header">
+                  <option value="authorization">Authorization</option>
+                  <option value="x-api-key">X-API-Key</option>
+                </select>
+              </label>
+              <label v-if="form.connector === 'rest'" class="cm-wide">{{ $t('cm.authValue') }}
+                <input v-model="form.auth_value" type="password" autocomplete="new-password"
+                  :placeholder="form.credential_id ? $t('cm.authValueSaved') : $t('cm.authValueEmpty')">
+              </label>
+              <button v-if="form.connector === 'rest' && form.credential_id" type="button"
+                class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
+              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">{{ $t('cm.username') }}
+                <input v-model="form.mqtt_username" autocomplete="off"
+                  :placeholder="form.credential_id
+                    ? (form.connector === 'opcua' ? $t('cm.savedRemoveFirst') : $t('cm.savedKeepEmpty'))
+                    : $t('cm.anonymousOk')">
+              </label>
+              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">{{ $t('cm.password') }}
+                <input v-model="form.mqtt_password" type="password" autocomplete="new-password"
+                  :placeholder="form.credential_id
+                    ? (form.connector === 'opcua' ? $t('cm.savedRemoveFirst') : $t('cm.savedKeepEmpty'))
+                    : $t('cm.anonymousOk')">
+              </label>
+              <label v-if="form.connector === 'opcua' && form.opcua_security_mode !== 'none'">
+                {{ $t('cm.keyPassword') }}
+                <input v-model="form.opcua_private_key_password" type="password" autocomplete="new-password"
+                  :placeholder="form.credential_id ? $t('cm.savedRemoveFirst') : $t('cm.keyPasswordEmpty')">
+              </label>
+              <button v-if="(form.connector === 'mqtt' || form.connector === 'opcua') && form.credential_id" type="button"
+                class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
+              <p v-if="form.connector === 'rest'" class="cm-note cm-wide">{{ $t('cm.noteRest') }}</p>
+              <p v-if="form.connector === 'rest' && form.credential_id" class="cm-note cm-wide">{{ $t('cm.noteRestCred') }}</p>
+              <p v-if="form.connector === 'mqtt'" class="cm-note cm-wide">{{ $t('cm.noteMqtt') }}</p>
+              <p v-if="form.connector === 'opcua'" class="cm-note cm-wide">{{ $t('cm.noteOpcua') }}</p>
+              <p v-if="form.connector === 'modbus'" class="cm-note cm-wide">{{ $t('cm.noteModbus') }}</p>
+            </div>
+            <details class="cm-advanced" :open="Boolean(formError)">
+              <summary>{{ $t('cm.advancedConnection') }}</summary>
+              <div class="cm-fields">
+                <template v-if="form.connector === 'opcua' && form.opcua_security_mode !== 'none'">
+                  <label>{{ $t('cm.clientCert') }}
+                    <input v-model="form.opcua_client_certificate" required placeholder="/etc/oxpecker/certs/client-cert.pem">
+                  </label>
+                  <label>{{ $t('cm.clientKey') }}
+                    <input v-model="form.opcua_client_private_key" required placeholder="/etc/oxpecker/certs/client-key.pem">
+                  </label>
+                  <label class="cm-wide">{{ $t('cm.serverCert') }}
+                    <input v-model="form.opcua_server_certificate" required placeholder="/etc/oxpecker/certs/server-cert.pem">
+                  </label>
+                </template>
+                <label v-if="form.connector === 'rest'">{{ $t('cm.startParam') }}
+                  <input v-model="form.start_param" required>
+                </label>
+                <label v-if="form.connector === 'rest'">{{ $t('cm.endParam') }}
+                  <input v-model="form.end_param" required>
+                </label>
+                <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">{{ $t('cm.timestampField') }}
+                  <input v-model="form.timestamp_field" required>
+                </label>
+                <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">{{ $t('cm.responsePath') }}
+                  <input v-model="form.response_path" :placeholder="$t('cm.responsePathPh')">
+                </label>
+                <label v-if="form.connector === 'rest' || form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.fieldMap') }}
+                  <textarea v-model="form.field_map" rows="3" :placeholder="$t('cm.fieldMapPh')" />
+                </label>
+                <label v-if="form.connector === 'opcua'" class="cm-wide">{{ $t('cm.nodeMap') }}
+                  <textarea v-model="form.field_map" rows="4" required
+                    placeholder="temperature=ns=2;s=Pump.Temperature&#10;vibration=ns=2;s=Pump.Vibration"></textarea>
+                </label>
+                <label v-if="form.connector === 'modbus'" class="cm-wide">{{ $t('cm.registerMap') }}
+                  <textarea v-model="form.modbus_register_map" rows="4" required
+                    placeholder="temp=holding_registers,0,float32&#10;rpm=input_registers,2,uint16,0.1&#10;running=coils,0,bool"></textarea>
+                </label>
+              </div>
+            </details>
+            <p v-if="appliedScanSummary" class="cm-note cm-wide"><code>{{ appliedScanSummary }}</code></p>
+            <button type="button" class="cm-secondary" :disabled="preparingScan"
+              @click="discover">
+              {{ preparingScan ? $t('cm.testing') : $t('cm.discoverAction') }}
+            </button>
+            <!-- Keep scope controls mounted while a scope edit invalidates the old result.
+         SourceScan's revision watcher clears stale points and late responses. -->
+            <SourceScan
+              v-if="scanPanelMounted(sourceScanRevision)"
+              ref="sourceScan"
+              :kind="form.connector"
+              :connection="currentConnection"
+              v-model:scope="scanScope"
+              @apply="applyScanMappings"
+            />
           </fieldset>
 
           <fieldset :disabled="saving || testing">
@@ -1086,145 +1358,31 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
             <button type="button" class="cm-secondary" @click="addMetric">{{ $t('cm.addMetric') }}</button>
           </fieldset>
 
-          <fieldset :disabled="saving || testing">
-            <legend>{{ $t('cm.sourceLegend') }}</legend>
-            <div class="cm-fields">
-              <label>{{ $t('cm.connector') }}
-                <select v-model="form.connector">
-                  <option value="rest">{{ $t('cm.connRest') }}</option>
-                  <option value="mqtt">{{ $t('cm.connMqtt') }}</option>
-                  <option value="opcua">OPC UA</option>
-                  <option value="modbus">Modbus TCP</option>
-                </select>
-              </label>
-              <label v-if="form.connector === 'rest'" class="cm-wide">{{ $t('cm.restUrl') }}
-                <input v-model="form.url" type="url" required placeholder="https://host/api/telemetry">
-              </label>
-              <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.mqttUrl') }}
-                <input v-model="form.url" type="url" required :placeholder="$t('cm.mqttUrlPh')">
-              </label>
-              <label v-if="form.connector === 'opcua'" class="cm-wide">OPC UA Endpoint
-                <input v-model="form.url" type="url" required placeholder="opc.tcp://192.168.10.20:4840/UA/Server">
-              </label>
-              <label v-if="form.connector === 'modbus'" class="cm-wide">{{ $t('cm.modbusUrl') }}
-                <input v-model="form.url" type="url" required placeholder="modbus://192.168.10.20:502">
-              </label>
-              <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.topic') }}
-                <input v-model="form.topic" required placeholder="factory/line-1/pump-01">
-              </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus'">{{ $t('cm.timeout') }}
-                <input v-model="form.timeout_s" type="number" min="1" max="30" step="1">
-              </label>
-              <label v-if="form.connector === 'modbus'">Unit ID
-                <input v-model="form.modbus_unit_id" type="number" min="0" max="255" step="1">
-              </label>
-              <label v-if="form.connector === 'modbus'" class="cm-wide">{{ $t('cm.registerMap') }}
-                <textarea v-model="form.modbus_register_map" rows="4" required
-                  placeholder="temp=holding_registers,0,float32&#10;rpm=input_registers,2,uint16,0.1&#10;running=coils,0,bool"></textarea>
-              </label>
-              <label v-if="form.connector === 'opcua'">{{ $t('cm.securityMode') }}
-                <select v-model="form.opcua_security_mode">
-                  <option value="none">{{ $t('cm.secNone') }}</option>
-                  <option value="sign">{{ $t('cm.secSign') }}</option>
-                  <option value="sign_and_encrypt">{{ $t('cm.secSignEncrypt') }}</option>
-                </select>
-              </label>
-              <label v-if="form.connector === 'opcua'" class="cm-wide">{{ $t('cm.nodeMap') }}
-                <textarea v-model="form.field_map" rows="4" required
-                  placeholder="temperature=ns=2;s=Pump.Temperature&#10;vibration=ns=2;s=Pump.Vibration"></textarea>
-              </label>
-              <template v-if="form.connector === 'opcua' && form.opcua_security_mode !== 'none'">
-                <label>{{ $t('cm.clientCert') }}
-                  <input v-model="form.opcua_client_certificate" required placeholder="/etc/oxpecker/certs/client-cert.pem">
-                </label>
-                <label>{{ $t('cm.clientKey') }}
-                  <input v-model="form.opcua_client_private_key" required placeholder="/etc/oxpecker/certs/client-key.pem">
-                </label>
-                <label class="cm-wide">{{ $t('cm.serverCert') }}
-                  <input v-model="form.opcua_server_certificate" required placeholder="/etc/oxpecker/certs/server-cert.pem">
-                </label>
-              </template>
-              <label v-if="form.connector === 'mqtt'">QoS
-                <select v-model="form.qos">
-                  <option value="0">{{ $t('cm.qos0') }}</option>
-                  <option value="1">{{ $t('cm.qos1') }}</option>
-                  <option value="2">{{ $t('cm.qos2') }}</option>
-                </select>
-              </label>
-              <label v-if="form.connector === 'rest'">{{ $t('cm.startParam') }}
-                <input v-model="form.start_param" required>
-              </label>
-              <label v-if="form.connector === 'rest'">{{ $t('cm.endParam') }}
-                <input v-model="form.end_param" required>
-              </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">{{ $t('cm.timestampField') }}
-                <input v-model="form.timestamp_field" required>
-              </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'">{{ $t('cm.responsePath') }}
-                <input v-model="form.response_path" :placeholder="$t('cm.responsePathPh')">
-              </label>
-              <label v-if="form.connector === 'rest' || form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.fieldMap') }}
-                <textarea v-model="form.field_map" rows="3" :placeholder="$t('cm.fieldMapPh')" />
-              </label>
-              <label v-if="form.connector === 'rest'">{{ $t('cm.authHeader') }}
-                <select v-model="form.auth_header">
-                  <option value="authorization">Authorization</option>
-                  <option value="x-api-key">X-API-Key</option>
-                </select>
-              </label>
-              <label v-if="form.connector === 'rest'" class="cm-wide">{{ $t('cm.authValue') }}
-                <input v-model="form.auth_value" type="password" autocomplete="new-password"
-                  :placeholder="form.credential_id ? $t('cm.authValueSaved') : $t('cm.authValueEmpty')">
-              </label>
-              <button v-if="form.connector === 'rest' && form.credential_id" type="button"
-                class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
-              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">{{ $t('cm.username') }}
-                <input v-model="form.mqtt_username" autocomplete="off"
-                  :placeholder="form.credential_id
-                    ? (form.connector === 'opcua' ? $t('cm.savedRemoveFirst') : $t('cm.savedKeepEmpty'))
-                    : $t('cm.anonymousOk')">
-              </label>
-              <label v-if="form.connector === 'mqtt' || form.connector === 'opcua'">{{ $t('cm.password') }}
-                <input v-model="form.mqtt_password" type="password" autocomplete="new-password"
-                  :placeholder="form.credential_id
-                    ? (form.connector === 'opcua' ? $t('cm.savedRemoveFirst') : $t('cm.savedKeepEmpty'))
-                    : $t('cm.anonymousOk')">
-              </label>
-              <label v-if="form.connector === 'opcua' && form.opcua_security_mode !== 'none'">
-                {{ $t('cm.keyPassword') }}
-                <input v-model="form.opcua_private_key_password" type="password" autocomplete="new-password"
-                  :placeholder="form.credential_id ? $t('cm.savedRemoveFirst') : $t('cm.keyPasswordEmpty')">
-              </label>
-              <button v-if="(form.connector === 'mqtt' || form.connector === 'opcua') && form.credential_id" type="button"
-                class="cm-secondary" @click="clearCredential">{{ $t('cm.removeCredential') }}</button>
-              <p v-if="form.connector === 'rest'" class="cm-note cm-wide">{{ $t('cm.noteRest') }}</p>
-              <p v-if="form.connector === 'rest' && form.credential_id" class="cm-note cm-wide">{{ $t('cm.noteRestCred') }}</p>
-              <p v-if="form.connector === 'mqtt'" class="cm-note cm-wide">{{ $t('cm.noteMqtt') }}</p>
-              <p v-if="form.connector === 'opcua'" class="cm-note cm-wide">{{ $t('cm.noteOpcua') }}</p>
-              <p v-if="form.connector === 'modbus'" class="cm-note cm-wide">{{ $t('cm.noteModbus') }}</p>
-            </div>
-            <SourceScan
-              :kind="form.connector"
-              :url="form.url"
-              :topic="form.topic"
-              :credential-id="form.credential_id"
-              :timeout-s="form.timeout_s"
-              :modbus-unit-id="form.modbus_unit_id"
-              @apply="applyScanMappings"
-            />
-          </fieldset>
-
-          <div v-if="testResult" class="cm-test" :class="{ 'is-good': testResult.ok, 'is-bad': !testResult.ok }">
-            <strong>{{ testResult.ok ? (form.connector === 'mqtt' ? $t('cm.testPassMqtt') : form.connector === 'opcua' ? $t('cm.testPassOpcua') : form.connector === 'modbus' ? $t('cm.testPassModbus') : $t('cm.testPassGeneric')) : $t('cm.testFailed') }}</strong>
-            <span>{{ $t('cm.testSamples', { n: testResult.total_samples }) }}{{ form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus' ? $t('cm.testLive') : $t('cm.testRuns', { n: testResult.runs.length }) }}</span>
-            <ul v-if="testResult.issues.length"><li v-for="issue in testResult.issues" :key="issue">{{ issue }}</li></ul>
-            <pre v-if="testResult.sample_preview.length">{{ JSON.stringify(testResult.sample_preview, null, 2) }}</pre>
           </div>
-          <p v-if="formError" class="cm-error">{{ formError }}</p>
+
+          <section
+            v-if="testResult"
+            ref="testResultPanel"
+            class="cm-test"
+            :class="{ 'is-good': testResult.ok, 'is-bad': !testResult.ok }"
+            :role="testResult.ok ? 'status' : 'alert'"
+            aria-labelledby="cm-test-result-title"
+            tabindex="-1"
+          >
+            <strong id="cm-test-result-title">{{ testResult.ok ? (form.connector === 'mqtt' ? $t('cm.testPassMqtt') : form.connector === 'opcua' ? $t('cm.testPassOpcua') : form.connector === 'modbus' ? $t('cm.testPassModbus') : $t('cm.testPassGeneric')) : $t('cm.testFailed') }}</strong>
+            <span class="cm-test-meta">{{ $t('cm.testSamples', { n: testResult.total_samples }) }}{{ form.connector === 'mqtt' || form.connector === 'opcua' || form.connector === 'modbus' ? $t('cm.testLive') : $t('cm.testRuns', { n: testResult.runs.length }) }}</span>
+            <ul v-if="testResult.issues.length"><li v-for="issue in testResult.issues" :key="issue">{{ issue }}</li></ul>
+            <p v-if="!testResult.ok" class="cm-test-recovery">{{ $t('cm.testRecovery') }}</p>
+            <details v-if="testResult.sample_preview.length" class="cm-test-preview">
+              <summary>{{ $t('cm.testPreview') }}</summary>
+              <pre>{{ JSON.stringify(testResult.sample_preview, null, 2) }}</pre>
+            </details>
+          </section>
+          <p v-if="formError" class="cm-error cm-form-error">{{ formError }}</p>
 
           <footer class="cm-dialog-foot">
             <button type="button" class="cm-secondary" :disabled="saving || testing"
-              @click="runTest">{{ testing ? $t('cm.testing') : $t('cm.testBtn') }}</button>
+              @click="runTest">{{ testing ? $t('cm.testing') : testResult ? $t('cm.testAgain') : $t('cm.testBtn') }}</button>
             <span class="cm-spacer" />
             <span v-if="form.enabled && !testPassed && !saving && !testing" class="cm-lock-hint">
               {{ $t('cm.lockHint') }}
@@ -1365,13 +1523,19 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   to { opacity: 0; transform: translateY(8px) scale(0.985); } }
 .cm-delete { width: min(520px, 100%); padding-bottom: 6px; }
 .cm-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+  flex-shrink: 0; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
 .cm-eyebrow { color: var(--tx-dim); font-size: var(--fs-eyebrow); letter-spacing: .12em; }
 .cm-dialog-head h2 { margin: 3px 0 0; color: var(--tx-hi); font-size: 17px; font-weight: 600; }
-.cm-form { overflow: auto; padding: 12px 18px 16px; }
+.cm-form { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.cm-form-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px 18px 16px; scrollbar-gutter: stable; }
 .cm-form fieldset { margin: 0 0 14px; padding: 12px; border: 1px solid var(--line); min-width: 0;
   border-radius: var(--r-m); background: linear-gradient(180deg, rgba(255, 255, 255, 0.015), transparent); }
 .cm-form legend { padding: 0 6px; color: var(--cyan); font-size: var(--fs-body); }
+.cm-workflow { margin: 0 0 12px; color: var(--tx-dim); font-size: var(--fs-body); line-height: 1.55; }
+.cm-advanced { margin: 12px 0; padding: 8px 10px; border: 1px dashed var(--line-2); border-radius: var(--r-m); }
+.cm-advanced > summary { color: var(--tx-dim); font-size: var(--fs-body); cursor: pointer; }
+.cm-advanced > .cm-fields { margin-top: 10px; }
 .cm-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cm-fields label { display: flex; flex-direction: column; gap: 5px; color: var(--tx-dim); font-size: var(--fs-body); min-width: 0; }
 .cm-fields input, .cm-fields textarea, .cm-fields select {
@@ -1406,20 +1570,30 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-metric .cm-fields { margin-top: 8px; }
 .cm-metric-pager { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px;
   font-size: var(--fs-meta); color: var(--tx-dim); }
-.cm-test { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px;
-  margin: 10px 0; border: 1px solid var(--line-2); font-size: var(--fs-body); }
-.cm-test.is-good { border-color: var(--ok); color: var(--ok); }
-.cm-test.is-bad { border-color: var(--warn); color: var(--warn); }
-.cm-test ul { margin: 2px 0; padding-left: 18px; }
-.cm-test pre { max-height: 160px; overflow: auto; margin: 4px 0 0; padding: 8px;
-  background: var(--bg1); color: var(--tx); font: var(--fs-body) var(--font-mono); }
+.cm-test { display: flex; flex: 0 1 auto; flex-direction: column; gap: 6px; min-height: 72px;
+  max-height: min(220px, 32vh); max-height: min(220px, 32dvh); overflow-y: auto;
+  margin: 0 18px 10px; padding: 10px 12px; border: 1px solid var(--line-2);
+  border-radius: var(--r-m); background: var(--bg2); color: var(--tx);
+  font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere;
+  overscroll-behavior: contain; scroll-margin-block: 8px; }
+.cm-test:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.cm-test.is-good { border-color: color-mix(in srgb, var(--ok) 65%, var(--line-2)); }
+.cm-test > strong, .cm-test-meta { flex-shrink: 0; }
+.cm-test.is-good > strong { color: var(--ok); }
+.cm-test.is-bad { border-color: color-mix(in srgb, var(--crit) 65%, var(--line-2)); }
+.cm-test.is-bad > strong { color: var(--crit); }
+.cm-test-meta, .cm-test-recovery { color: var(--tx-dim); }
+.cm-test-recovery { flex-shrink: 0; margin: 0; color: var(--tx); }
+.cm-test ul { flex-shrink: 0; margin: 2px 0; padding-left: 18px; }
+.cm-test li + li { margin-top: 4px; }
+.cm-test-preview summary { color: var(--tx-dim); cursor: pointer; }
+.cm-test pre { max-height: 160px; overflow: auto; margin: 8px 0 0; padding: 8px;
+  border-radius: var(--r-s); background: var(--bg1); color: var(--tx);
+  font: var(--fs-body) var(--font-mono); }
+.cm-form-error { flex-shrink: 0; margin: 0 18px 8px; overflow-wrap: anywhere; }
 .cm-dialog-foot {
-  position: sticky; bottom: 0; display: flex; align-items: center; gap: 8px;
-  padding-top: 12px; border-top: 1px solid var(--line);
-  /* match the dialog surface's bottom stop (--bg1): the old --bg0 strip was
-     tuned for the translucent glass dialog and now reads as a black bar
-     against the opaque --bg2→--bg1 gradient */
-  background: linear-gradient(180deg, rgba(8, 15, 26, 0), var(--bg1) 40%);
+  display: flex; flex-shrink: 0; align-items: center; gap: 8px;
+  padding: 12px 18px 16px; border-top: 1px solid var(--line); background: var(--bg1);
 }
 .cm-spacer { flex: 1; }
 .cm-lock-hint { color: var(--warn); font-size: var(--fs-body); }
@@ -1436,12 +1610,19 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   .cm-actions { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; }
   .cm-overlay { padding: 8px; }
   .cm-dialog { max-height: 94vh; }
-  .cm-dialog-head, .cm-form { padding-left: 12px; padding-right: 12px; }
+  .cm-dialog-head, .cm-form-body { padding-left: 12px; padding-right: 12px; }
+  .cm-form-body { scrollbar-gutter: auto; }
   .cm-form fieldset { padding: 9px; }
   .cm-fields { grid-template-columns: minmax(0, 1fr); }
+  .cm-fields input, .cm-fields textarea, .cm-fields select { font-size: 16px; }
   .cm-fields .cm-wide { grid-column: auto; }
-  .cm-dialog-foot { flex-wrap: wrap; }
-  .cm-lock-hint { flex: 1 0 100%; order: -1; }
-  .cm-spacer { display: none; }
+  .cm-test { max-height: 28dvh; margin-inline: 12px; font-size: 16px; }
+  .cm-test-meta, .cm-test-preview { font-size: 14px; }
+  .cm-form-error { margin-inline: 12px; }
+  .cm-form > .cm-dialog-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 12px 12px; }
+  .cm-form > .cm-dialog-foot > button { min-width: 0; padding-inline: 10px; white-space: normal; }
+  .cm-form > .cm-dialog-foot > button:first-child { grid-column: 1 / -1; }
+  .cm-form > .cm-dialog-foot .cm-lock-hint { grid-column: 1 / -1; }
+  .cm-form > .cm-dialog-foot .cm-spacer { display: none; }
 }
 </style>

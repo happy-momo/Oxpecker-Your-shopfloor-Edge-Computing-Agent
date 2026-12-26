@@ -21,6 +21,8 @@ export interface ThresholdBands {
   warn_max?: number | null
   crit_min?: number | null
   crit_max?: number | null
+  /** Explicit full-snapshot replacement; omitted keeps legacy partial PATCH. */
+  replace?: boolean
 }
 
 /** QA answer provenance — snapshot the answer was actually built from. */
@@ -37,6 +39,7 @@ export interface QaAnswer {
   used_provider: string
   used_role: string | null
   degraded: boolean
+  degraded_reason?: string
   elapsed_s: number
   snapshot: QaSnapshotRef | null
 }
@@ -81,6 +84,8 @@ export interface AssetConfiguration {
   sample_freq_s: number
   window_s: number
   enabled: boolean
+  scenario_notes: string[]
+  downtime_windows: Array<Record<string, unknown>>
   metrics: Array<Record<string, unknown>>
   source: ConnectorSource | null
   credential_configured?: boolean
@@ -220,7 +225,7 @@ export interface DiscoveredPoint {
 }
 
 export interface ScanInput {
-  kind: 'opcua' | 'modbus' | 'mqtt'
+  kind: 'rest' | 'opcua' | 'modbus' | 'mqtt'
   url: string
   topic?: string
   params?: Record<string, unknown>
@@ -321,15 +326,17 @@ export const ask = (id: string, question: string, allowStale = false) =>
 
 /** Acknowledge one alert (epoch-seconds ts); note feeds the learn loop,
  * operator is the shift-crew signature persisted as ack_by + audit actor. */
-export const ackAlert = (id: string, ts: number, note = '', operator = '') =>
+export const ackAlert = (id: string, ts: number, note: string, operator: string) =>
   api.post<any>(`/api/assets/${id}/alerts/${ts}/ack`, { ts, note, operator })
 
 /** Bulk-ack one asset, optionally scoped to an alert subject (warn/critical/offline/stale). */
-export const ackAllAsset = (id: string, subject?: string | null, note = '', operator = '') =>
+export const ackAllAsset = (id: string, subject: string | null | undefined,
+  note: string, operator: string) =>
   api.post<any>(`/api/assets/${id}/alerts/ack-all`, { subject: subject || null, note, operator })
 
 /** Fleet-wide sweep across every asset (post-outage batch). */
-export const ackAllFleet = (note = '', subject?: string | null, operator = '') =>
+export const ackAllFleet = (note: string, subject: string | null | undefined,
+  operator: string) =>
   api.post<any>('/api/alerts/ack-all', { subject: subject || null, note, operator })
 
 /** Update one metric's alarm bands → {changed: {field: [old, new]}, metric}. */
@@ -347,7 +354,7 @@ export interface CalibrationSuggestion {
   needed_samples?: number
   reason?: string
   basis?: { p50: number; p95: number; std: number; observed_min: number | null }
-  suggest?: Partial<ThresholdBands>
+  suggest?: Required<Omit<ThresholdBands, 'replace'>>
 }
 export const suggestCalibration = (id: string, metricKey: string) =>
   api.get<CalibrationSuggestion>(`/api/assets/${id}/metrics/${metricKey}/calibration`)

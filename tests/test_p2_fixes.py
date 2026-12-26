@@ -276,6 +276,49 @@ def test_task_success_reports_done(tmp_path: Path) -> None:
     assert phases == ["start", "done"]
 
 
+def test_task_terminal_result_reaches_sse_and_journal(tmp_path: Path) -> None:
+    from oxpecker.server.router_actions import _task
+    from oxpecker.core.bus import EventBus
+    from oxpecker.core.task_journal import TaskJournal
+
+    bus = EventBus()
+    published: list[dict] = []
+    result = {
+        "model_knowledge_written": False,
+        "feedback_added": 1,
+        "validation_codes": ["untraceable_number"],
+        "outcome": "validation_rejected",
+    }
+
+    async def relay(ev: dict) -> None:
+        published.append(ev)
+
+    class _State:
+        pass
+    _State.bus = bus
+    _State.task_journal = TaskJournal(tmp_path)
+
+    async def scenario():
+        await bus.subscribe({"task"}, None, include_replay=False, on_event=relay)
+        async with _task(_State(), "pump1", "learn") as t:
+            t.mark_failed("model rewrite failed deterministic validation",
+                          code="learn_validation_failed", result=result)
+        await bus.unsubscribe(relay)
+
+    import asyncio
+    import json
+    asyncio.run(scenario())
+    assert [p["payload"]["phase"] for p in published] == ["start", "failed"]
+    assert "result" not in published[0]["payload"]
+    assert published[-1]["payload"]["result"] == result
+    assert published[-1]["payload"]["code"] == "learn_validation_failed"
+    rows = [json.loads(line) for line in
+            (tmp_path / ".tasks.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "result" not in rows[0]
+    assert rows[-1]["result"] == result
+    assert rows[-1]["status"] == "failed"
+
+
 # --------------------------------------------------------------------------- #
 # demo downtime re-injection on same-day restart
 # --------------------------------------------------------------------------- #

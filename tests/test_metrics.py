@@ -18,6 +18,50 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from oxpecker.server.router_metrics import render_metrics  # noqa: E402
+from oxpecker.server.calibration import complete_calibration_candidate  # noqa: E402
+from oxpecker.server.band_check import validate_band_overlap  # noqa: E402
+
+
+def test_calibration_candidate_preserves_original_uat_bounds_and_completes_normal() -> None:
+    candidate, reason = complete_calibration_candidate(
+        p50=0.303, p95=0.343, std=0.028, observed_min=0.25, low_side=True)
+    assert reason == "" and candidate is not None
+    assert candidate["warn_min"] == 0.236
+    assert candidate["warn_max"] == 0.357
+    assert candidate["crit_min"] == 0.194
+    assert candidate["crit_max"] == 0.399
+    assert candidate["norm_min"] is not None
+    assert validate_band_overlap(candidate) is None
+
+
+def test_calibration_candidate_high_side_and_nearly_constant_signal() -> None:
+    candidate, reason = complete_calibration_candidate(
+        p50=10, p95=10.001, std=0, observed_min=10, low_side=True)
+    assert reason == "" and candidate is not None
+    assert candidate["crit_max"] > candidate["warn_max"]
+    assert candidate["norm_max"] > candidate["norm_min"]
+    assert candidate["warn_min"] is None and candidate["crit_min"] is None
+    assert validate_band_overlap(candidate) is None
+    high, _ = complete_calibration_candidate(
+        p50=10, p95=11, std=1, observed_min=0, low_side=True)
+    assert high is not None
+    assert high["warn_min"] is None and high["crit_min"] is None
+    assert validate_band_overlap(high) is None
+
+
+def test_calibration_candidate_negative_values_have_no_low_alarm() -> None:
+    candidate, reason = complete_calibration_candidate(
+        p50=-5, p95=-4, std=1, observed_min=-7, low_side=True)
+    assert reason == "" and candidate is not None
+    assert candidate["crit_min"] is None and candidate["warn_min"] is None
+    assert validate_band_overlap(candidate) is None
+    for kwargs in (
+        {"p50": 0, "p95": 0, "std": -1, "observed_min": 0, "low_side": False},
+        {"p50": 2, "p95": 1, "std": 1, "observed_min": 0, "low_side": False},
+        {"p50": 0, "p95": 0, "std": 0, "observed_min": 0, "low_side": False},
+    ):
+        refused, code = complete_calibration_candidate(**kwargs)
+        assert refused is None and code == "calibration_no_valid_candidate"
 
 
 def test_render_metrics_shape() -> None:

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config.model import AssetSpec
-from ..config.loader import ensure_default_asset_md
+from ..config.loader import asset_to_asset_md
 
 
 def _atomic_write(path: Path, data: str) -> None:
@@ -37,7 +37,11 @@ def _atomic_write(path: Path, data: str) -> None:
     could lose accumulated knowledge. Same pattern as truncate_jsonl below.
     """
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(data, encoding="utf-8")
+    # Keep serialized bytes stable on Windows: Path.write_text translates LF
+    # to CRLF, which otherwise makes no-op profile checks and byte-for-byte
+    # configuration rollbacks needlessly diverge.
+    with open(tmp, "w", encoding="utf-8", newline="") as stream:
+        stream.write(data)
     _replace_retry(tmp, path)
 
 
@@ -99,7 +103,7 @@ def persist_config_json(path: Path, payload: str) -> str:
                 errno.EACCES, errno.EPERM, errno.EROFS, errno.EBUSY, errno.EXDEV):
             raise
     try:
-        with open(path, "w", encoding="utf-8") as stream:
+        with open(path, "w", encoding="utf-8", newline="") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
@@ -226,8 +230,77 @@ class AssetStore:
     # asset metadata
     # ------------------------------------------------------------------ #
     def ensure_asset(self, asset: AssetSpec) -> Path:
-        """Ensure ASSET.md exists and return its path."""
-        return ensure_default_asset_md(asset, self.assets_root)
+        """Synchronize the generated profile with the current configuration.
+
+        ASSET.md is a rebuildable view, not an independently edited fact source.
+        A changed legacy/manual profile is backed up before it is replaced;
+        MEMORY.md and the operational ledgers are deliberately untouched.
+        """
+        path = self.asset_md(asset.asset_id)
+        rendered = asset_to_asset_md(asset)
+        with self._lock:
+            previous = path.read_bytes() if path.exists() else None
+            if previous is not None and previous == rendered.encode("utf-8"):
+                return path
+            if previous is not None:
+                self._backup_asset_profile(path)
+            try:
+                _atomic_write(path, rendered)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"cannot synchronize ASSET.md for {asset.asset_id}: {exc}") from exc
+        return path
+
+    @staticmethod
+    def _backup_asset_profile(path: Path, keep: int = 5) -> Path:
+        from uuid import uuid4
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = path.with_name(
+            f"{path.name}.bak-{stamp}-{uuid4().hex[:6]}")
+        shutil.copy2(path, backup)
+        backups = sorted(path.parent.glob(f"{path.name}.bak-*"))
+        for old in backups[:-keep]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return backup
+
+    def persist_configuration(self, config_path: Path, payload: str,
+                              asset: AssetSpec | None = None) -> None:
+        """Commit configuration and its generated profile, or restore both.
+
+        Callers hold ``configuration_lock``. The old bytes are captured before
+        either write, so a profile failure cannot leave a newer config.json
+        beside an older ASSET.md. Backup copies remain available for recovery
+        even if the best-effort rollback itself encounters an I/O error.
+        """
+        old_config = config_path.read_bytes()
+        profile = self.asset_md(asset.asset_id) if asset is not None else None
+        old_profile = profile.read_bytes() if profile is not None and profile.exists() else None
+        from ..server.router_assets import _backup_config
+        _backup_config(config_path)
+        try:
+            persist_config_json(config_path, payload)
+            if asset is not None:
+                self.ensure_asset(asset)
+        except (OSError, RuntimeError) as exc:
+            rollback_errors: list[str] = []
+            try:
+                config_path.write_bytes(old_config)
+            except OSError as restore_exc:
+                rollback_errors.append(f"config: {restore_exc}")
+            if profile is not None:
+                try:
+                    if old_profile is None:
+                        profile.unlink(missing_ok=True)
+                    else:
+                        _atomic_write(profile, old_profile.decode("utf-8"))
+                except (OSError, UnicodeDecodeError) as restore_exc:
+                    rollback_errors.append(f"ASSET.md: {restore_exc}")
+            suffix = ("; rollback also failed (" + "; ".join(rollback_errors) + ")"
+                      if rollback_errors else "; previous files restored")
+            raise RuntimeError(f"configuration update failed: {exc}{suffix}") from exc
 
     def read_asset_md(self, asset_id: str) -> str:
         p = self.asset_md(asset_id)

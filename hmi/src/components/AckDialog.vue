@@ -18,6 +18,7 @@ import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
 import { i18n } from '../i18n'
 import { apiMsg } from '../i18n/apiMsg'
 import { localizeConditionText } from '../copy'
+import { ackDialogTargetKey } from './ackDraft'
 
 const props = defineProps<{
   alert: AlertRec | null
@@ -51,7 +52,7 @@ const NOTE_MAX = 2000
 
 // operator signature — REQUIRED on the HMI (shift-crew attribution: whose
 // ack is this?). Prefilled from localStorage so one entry lasts a shift;
-// a handover edits it once. The API keeps it optional for scripts/CLI.
+// a handover edits it once. The API enforces the same acknowledgement contract.
 const operator = ref(loadOperator())
 const operatorClean = computed(() => cleanOperator(operator.value))
 const operatorError = computed(() =>
@@ -64,11 +65,18 @@ const noteError = computed(() => {
   return ''
 })
 
-// reset the note each time the target changes (dialog reopen semantics) —
-// but not when the target clears on close: the exit phase must keep showing
-// the alert details while the dialog fades out
-watch(() => props.alert, (a) => { if (a) { note.value = ''; operator.value = loadOperator() } })
-watch(() => [props.assets, props.fleet], () => { note.value = ''; operator.value = loadOperator() })
+// Reset only when the dialog opens or its actual target changes. In particular,
+// an equivalent [assetId] prop recreated by a parent telemetry render must not
+// erase a note while the operator is typing it.
+const targetKey = computed(() => ackDialogTargetKey(
+  props.alert, props.assets, !!props.fleet, props.subject,
+))
+watch([open, targetKey], ([isOpen, target], [wasOpen, previousTarget]) => {
+  if (isOpen && (!wasOpen || target !== previousTarget)) {
+    note.value = ''
+    operator.value = loadOperator()
+  }
+}, { immediate: true })
 
 // ------------------------------------------------------------- exit phase --
 // The parent clears the target props on close; without a hold the portal

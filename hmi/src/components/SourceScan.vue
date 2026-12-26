@@ -17,24 +17,18 @@ import {
   fetchScanResult, scanConnector, suggestMetricMappings,
   type DiscoveredPoint, type MappingSuggestion, type ScanInput, type ScanResult,
 } from '../api'
+import { connectionRevision, scanInput, type ConnectorDraft, type ScanScope } from './connectorDraft'
+import {
+  buildConfirmedMappings, defaultModbusDecode, modbusWordOrderEnabled, validModbusDecode,
+  type ConfirmedMapping, type ModbusDecode,
+} from './scanMapping'
+export type { ConfirmedMapping } from './scanMapping'
 import { connectSSE } from '../api/http'
 import { apiMsg } from '../i18n/apiMsg'
 import { lookupPointVocab } from '../utils/pointVocabulary'
 
 const { t } = useI18n()
 
-// a confirmed mapping row: one discovered point + operator-set identity.
-// `current_value` is carried through so the parent editor can seed a
-// reasonable norm band from the scan's observed value (no free text needed
-// to save a scan-configured asset).
-export interface ConfirmedMapping {
-  ref: string
-  path: string
-  metric_key: string
-  unit: string
-  description: string
-  current_value: unknown
-}
 
 /** Last path segment → a legal metric_key (backend regex: [A-Za-z][A-Za-z0-9_.-]{0,63}).
  *  "Objects/IndustrialData/Temperature/Temp_Sensor_01" → "Temp_Sensor_01";
@@ -58,25 +52,120 @@ function matchesQuery(p: DiscoveredPoint, query: string): boolean {
 }
 
 const props = defineProps<{
-  /** connector kind chosen in the parent editor (drives the scan form) */
   kind: 'rest' | 'mqtt' | 'opcua' | 'modbus'
-  url: string
-  topic: string
-  credentialId: string
-  timeoutS: string
-  modbusUnitId: string
+  connection: ConnectorDraft
+  scope: ScanScope
 }>()
 
 const emit = defineEmits<{
   /** operator pressed 应用：selected mappings go to the parent metrics form */
   apply: [mappings: ConfirmedMapping[]]
+  'update:scope': [scope: ScanScope]
 }>()
 
 const SCAN_WATCHDOG_MS = 120_000
 const PAGE_SIZE = 50
+const PATH_UNCHOSEN = '__unchosen__'
 
-const supported = computed(() =>
-  props.kind === 'opcua' || props.kind === 'modbus' || props.kind === 'mqtt')
+const supported = computed(() => true)
+const scanScope = computed(() => props.scope)
+const revision = computed(() => connectionRevision(props.connection, props.scope))
+const selectedTopic = ref('')
+const responsePath = ref('')
+const responsePathSelection = ref(PATH_UNCHOSEN)
+const timestampField = ref('')
+const decodes = ref<Record<string, ModbusDecode>>({})
+const decodeDraft = ref<ModbusDecode>({ data_type: 'uint16', scale: '1', offset: '0', word_order: 'big', confirmed: false })
+const recordPaths = computed(() => {
+  const first = points.value.find((point) => Array.isArray(point.evidence?.record_path_candidates))
+  return (first?.evidence?.record_path_candidates as string[] | undefined) || []
+})
+const topicOptions = computed(() => [...new Set(points.value
+  .filter((point) => point.evidence?.mappable === true)
+  .map((point) => String(point.evidence?.topic || '')))])
+const timestampOptions = computed(() => {
+  const point = points.value.find((item) => props.kind === 'mqtt'
+    ? item.evidence?.topic === selectedTopic.value
+    : item.evidence?.response_path === responsePath.value)
+  return (point?.evidence?.timestamp_fields as string[] | undefined) || []
+})
+const observations = computed(() => points.value.filter((point) =>
+  point.evidence?.mappable === false))
+const observationGroups = computed(() => {
+  const groups = new Map<string, { topic: string; count: number; lastSeen: string; reason: string; preview: string }>()
+  for (const point of observations.value) {
+    const key = String(point.evidence?.topic || point.evidence?.response_path || point.path)
+    const current = groups.get(key)
+    groups.set(key, {
+      topic: key,
+      count: Math.max(current?.count || 0, Number(point.evidence?.msg_count || 1)),
+      lastSeen: String(point.evidence?.last_seen || current?.lastSeen || ''),
+      reason: String(point.evidence?.observation_reason || 'no_timestamp'),
+      preview: String(point.evidence?.payload_preview || point.current_value || current?.preview || ''),
+    })
+  }
+  return [...groups.values()]
+})
+const applyReady = computed(() => {
+  if (!selectedCount.value) return false
+  if (props.kind === 'rest' && (responsePathSelection.value === PATH_UNCHOSEN || !timestampField.value.trim())) return false
+  if (props.kind === 'mqtt' && (!selectedTopic.value || !timestampField.value.trim())) return false
+  if (props.kind === 'modbus' && [...selected.value].some((ref) => {
+    const point = points.value.find((item) => item.ref === ref)
+    return !point || !decodes.value[ref]?.confirmed
+      || !validModbusDecode(point, decodes.value[ref])
+  })) return false
+  return props.kind === 'opcua' || [...selected.value].every((ref) =>
+    filtered.value.some((point) => point.ref === ref))
+})
+const protocolSummary = computed(() => props.kind === 'rest'
+  ? `response_path=${responsePath.value || '(root)'} · timestamp_field=${timestampField.value || '—'}`
+  : props.kind === 'mqtt' ? `topic=${selectedTopic.value || '—'} · timestamp_field=${timestampField.value || '—'}` : '')
+
+function topicChanged(): void {
+  selectTopic(selectedTopic.value)
+  prefillTimestamp()
+}
+
+function updateScope(observe_s = scanScope.value.observe_s,
+                      modbus_ranges = scanScope.value.modbus_ranges): void {
+  emit('update:scope', { observe_s, modbus_ranges: modbus_ranges.map((range) => ({ ...range })) })
+}
+
+function updateRange(index: number, field: 'area' | 'start' | 'count', event: Event): void {
+  const ranges = scanScope.value.modbus_ranges.map((range) => ({ ...range }))
+  const value = (event.target as HTMLInputElement | HTMLSelectElement).value
+  ranges[index] = { ...ranges[index], [field]: field === 'area' ? value : Number(value) }
+  updateScope(scanScope.value.observe_s, ranges)
+}
+
+function addRange(): void {
+  updateScope(scanScope.value.observe_s, [...scanScope.value.modbus_ranges,
+    { area: 'holding_registers', start: 0, count: 125 }])
+}
+
+function removeRange(index: number): void {
+  if (scanScope.value.modbus_ranges.length > 1) {
+    updateScope(scanScope.value.observe_s,
+      scanScope.value.modbus_ranges.filter((_, position) => position !== index))
+  }
+}
+
+function decodeChanged(point: DiscoveredPoint): void {
+  decodeFor(point).confirmed = false
+}
+
+function decodeTypes(point: DiscoveredPoint): ModbusDecode['data_type'][] {
+  return point.ref.startsWith('coils:') || point.ref.startsWith('discrete_inputs:')
+    ? ['bool'] : ['uint16', 'int16', 'uint32', 'int32', 'float32']
+}
+
+function applyDecode(point: DiscoveredPoint): void {
+  const decode = decodeFor(point)
+  if (validModbusDecode(point, decode)) decodes.value[point.ref] = { ...decode, confirmed: true }
+  else scanError.value = t('scan.invalidDecode')
+}
+
 
 const phase = ref<'idle' | 'scanning' | 'done' | 'failed'>('idle')
 const scanError = ref('')
@@ -92,10 +181,23 @@ const page = ref(0)
 const query = ref('')
 let closeStream: (() => void) | null = null
 let watchdog: number | null = null
+let scanSequence = 0
 
 const points = computed(() => result.value?.points || [])
-const filtered = computed(() =>
-  query.value.trim() ? points.value.filter((p) => matchesQuery(p, query.value)) : points.value)
+function pointMappable(point: DiscoveredPoint): boolean {
+  if (point.evidence?.mappable !== undefined) return point.evidence.mappable === true
+  // Older OPC UA scans predate the explicit REST/MQTT mappable flag.
+  return props.kind === 'opcua'
+}
+
+const filtered = computed(() => points.value.filter((point) =>
+  pointMappable(point)
+  && (props.kind !== 'rest'
+    || (responsePathSelection.value !== PATH_UNCHOSEN
+      && point.evidence?.response_path === responsePath.value))
+  && (props.kind !== 'mqtt'
+    || (Boolean(selectedTopic.value) && point.evidence?.topic === selectedTopic.value))
+  && matchesQuery(point, query.value)))
 const filterCount = computed(() => filtered.value.length)
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)))
 const pageRows = computed(() =>
@@ -111,7 +213,10 @@ const allVisibleSelected = computed(() =>
 const someVisibleSelected = computed(() =>
   pageRows.value.some((p) => selected.value.has(p.ref)))
 
+watch(revision, () => { resetScan() })
+
 function resetScan(): void {
+  scanSequence += 1
   closeAll()
   phase.value = 'idle'
   scanError.value = ''
@@ -122,6 +227,61 @@ function resetScan(): void {
   rowDraft.value = {}
   page.value = 0
   query.value = ''
+  selectedTopic.value = ''
+  responsePath.value = ''
+  responsePathSelection.value = PATH_UNCHOSEN
+  timestampField.value = ''
+  decodes.value = {}
+  decodeDraft.value = { data_type: 'uint16', scale: '1', offset: '0', word_order: 'big', confirmed: false }
+}
+
+function decodeFor(point: DiscoveredPoint): ModbusDecode {
+  return decodes.value[point.ref] || (decodes.value[point.ref] = defaultModbusDecode(point))
+}
+
+function applyDecodeToSelected(): void {
+  const chosen = points.value.filter((point) => selected.value.has(point.ref))
+  if (!chosen.length || chosen.some((point) => !validModbusDecode(point, decodeDraft.value))) {
+    scanError.value = t('scan.invalidDecode')
+    return
+  }
+  for (const point of chosen) {
+    decodes.value[point.ref] = { ...decodeDraft.value, confirmed: true }
+  }
+  scanError.value = ''
+}
+
+function canToggle(point: DiscoveredPoint): boolean {
+  return pointMappable(point)
+    && (props.kind !== 'modbus' || validModbusDecode(point, decodeFor(point)))
+}
+
+function selectTopic(topic: string): void {
+  if (selectedTopic.value && selectedTopic.value !== topic) {
+    selected.value = new Set()
+    rowDraft.value = {}
+  }
+  selectedTopic.value = topic
+}
+
+function prefillTimestamp(): void {
+  timestampField.value = timestampOptions.value.length === 1 ? timestampOptions.value[0] : ''
+}
+
+function chooseResponsePath(path: string): void {
+  responsePathSelection.value = path
+  if (path === PATH_UNCHOSEN) {
+    responsePath.value = ''
+    timestampField.value = ''
+    selected.value = new Set()
+    rowDraft.value = {}
+    return
+  }
+  responsePath.value = path
+  selected.value = new Set()
+  rowDraft.value = {}
+  page.value = 0
+  prefillTimestamp()
 }
 
 function closeAll(): void {
@@ -182,6 +342,9 @@ function prefillRow(ref: string): void {
 
 function toggleRow(ref: string): void {
   const next = new Set(selected.value)
+  const point = points.value.find((item) => item.ref === ref)
+  if (!point || !filtered.value.some((item) => item.ref === ref) || !canToggle(point)) return
+  if (props.kind === 'mqtt' && !selectedTopic.value) selectTopic(String(point.evidence?.topic || ''))
   if (next.has(ref)) next.delete(ref)
   else {
     next.add(ref)
@@ -196,6 +359,7 @@ function bulkToggleVisible(): void {
     for (const p of pageRows.value) next.delete(p.ref)
   } else {
     for (const p of pageRows.value) {
+      if (!canToggle(p)) continue
       next.add(p.ref)
       prefillRow(p.ref)
     }
@@ -206,6 +370,7 @@ function bulkToggleVisible(): void {
 function selectAllFiltered(): void {
   const next = new Set(selected.value)
   for (const p of filtered.value) {
+    if (!canToggle(p)) continue
     next.add(p.ref)
     prefillRow(p.ref)
   }
@@ -249,68 +414,45 @@ function bulkPrefill(): void {
 watch([filterCount, query], () => { page.value = 0 })
 
 function apply(): void {
-  const mappings: ConfirmedMapping[] = []
-  for (const ref of selected.value) {
-    const point = points.value.find((p) => p.ref === ref)
-    if (!point) continue
-    const draft = rowDraft.value[ref]
-    if (!draft?.metric_key.trim()) continue
-    mappings.push({
-      ref,
-      path: point.path,
-      metric_key: draft.metric_key.trim(),
-      unit: draft.unit.trim(),
-      description: draft.description.trim(),
-      current_value: point.current_value,
-    })
-  }
-  if (!mappings.length) return
+  const chosen = points.value.filter((point) => selected.value.has(point.ref))
+  const mappings = buildConfirmedMappings(chosen, rowDraft.value, {
+    kind: props.kind, responsePath: responsePath.value,
+    timestampField: timestampField.value, topic: selectedTopic.value,
+    decodes: decodes.value,
+  })
+  if (mappings.length !== chosen.length || !mappings.length) return
   emit('apply', mappings)
   resetScan()
 }
 
 function buildScanInput(): ScanInput {
-  const base: ScanInput = {
-    kind: props.kind as ScanInput['kind'],
-    url: props.url.trim(),
-    credential_id: props.credentialId.trim(),
-    params: { timeout_s: Number(props.timeoutS) || 10 },
-    max_points: 500,
-  }
-  if (props.kind === 'mqtt') {
-    base.topic = props.topic.trim()
-    base.observe_s = 10
-  }
-  if (props.kind === 'modbus') {
-    base.params = {
-      timeout_s: Number(props.timeoutS) || 10,
-      unit_id: Number(props.modbusUnitId) || 1,
-    }
-    base.modbus_ranges = [{ area: 'holding_registers', start: 0, count: 125 }]
-  }
-  return base
+  return scanInput(props.connection, scanScope.value)
 }
 
 async function startScan(): Promise<void> {
   if (phase.value === 'scanning') return
   resetScan()
+  const sequence = scanSequence
+  const requestRevision = revision.value
   phase.value = 'scanning'
   watchdog = window.setTimeout(() => {
-    if (phase.value === 'scanning') {
+    if (sequence === scanSequence && phase.value === 'scanning') {
       scanError.value = t('scan.timeout')
       phase.value = 'failed'
       closeAll()
     }
   }, SCAN_WATCHDOG_MS)
+  const current = () => sequence === scanSequence && requestRevision === revision.value
   try {
     const r = await scanConnector(buildScanInput())
+    if (!current()) return
     token.value = r.token
-    closeStream = connectSSE(`/stream/task/${token.value}`, (kind, data) => {
-      if (kind !== 'task' || !data || typeof data !== 'object') return
+    closeStream = connectSSE(`/stream/task/${r.token}`, (kind, data) => {
+      if (!current() || kind !== 'task' || !data || typeof data !== 'object') return
       const payload = data as { phase?: string; error?: string; kind?: string }
       if (payload.kind !== 'scan') return
       if (payload.phase === 'done') {
-        finishScan()
+        void finishScan(sequence, requestRevision, r.token)
       } else if (payload.phase === 'failed') {
         scanError.value = payload.error || t('scan.failed')
         phase.value = 'failed'
@@ -318,18 +460,28 @@ async function startScan(): Promise<void> {
       }
     }, () => { /* SSE health bump — the watchdog is the honest bound */ })
   } catch (e) {
+    if (!current()) return
     scanError.value = apiMsg(e)
     phase.value = 'failed'
     closeAll()
   }
 }
 
-async function finishScan(): Promise<void> {
+async function finishScan(sequence: number, requestRevision: string, requestToken: string): Promise<void> {
+  if (sequence !== scanSequence || requestRevision !== revision.value) return
   closeAll()
   try {
-    result.value = await fetchScanResult(token.value)
+    const scan = await fetchScanResult(requestToken)
+    if (sequence !== scanSequence || requestRevision !== revision.value) return
+    result.value = scan
+    if (props.kind === 'rest') {
+      const first = scan.points.find((point) => point.evidence?.mappable !== false)
+      const candidates = first?.evidence?.record_path_candidates
+      if (Array.isArray(candidates) && candidates.length === 1) chooseResponsePath(String(candidates[0]))
+    }
     phase.value = 'done'
   } catch (e) {
+    if (sequence !== scanSequence || requestRevision !== revision.value) return
     scanError.value = apiMsg(e)
     phase.value = 'failed'
   }
@@ -351,9 +503,10 @@ async function requestSuggestions(): Promise<void> {
       }
       // pre-select confident suggestions for the operator to review; drafts
       // reset so AI-provided key/unit/description land in the row inputs
+      const selectable = new Set(filtered.value.map((point) => point.ref))
       const next = new Set<string>()
       for (const s of set.suggestions) {
-        if (s.confidence >= 0.6) next.add(s.ref)
+        if (s.confidence >= 0.6 && selectable.has(s.ref)) next.add(s.ref)
       }
       selected.value = next
       rowDraft.value = {}
@@ -368,7 +521,7 @@ async function requestSuggestions(): Promise<void> {
 
 onBeforeUnmount(closeAll)
 
-defineExpose({ resetScan })
+defineExpose({ resetScan, startScan })
 </script>
 
 <template>
@@ -393,8 +546,69 @@ defineExpose({ resetScan })
       </span>
     </div>
 
+    <details v-if="kind === 'mqtt' || kind === 'modbus'" class="scan-assist">
+      <summary>{{ $t('scan.scanOptions') }}</summary>
+      <label v-if="kind === 'mqtt'" class="scan-option">{{ $t('scan.observeSeconds') }}
+        <input :value="scanScope.observe_s" class="input" type="number" min="3" max="60"
+          @change="updateScope(Number(($event.target as HTMLInputElement).value))">
+      </label>
+      <div v-else class="scan-ranges">
+        <div v-for="(range, index) in scanScope.modbus_ranges" :key="index" class="scan-range">
+          <select :value="range.area" class="input" @change="updateRange(index, 'area', $event)">
+            <option value="holding_registers">holding_registers</option><option value="input_registers">input_registers</option>
+            <option value="coils">coils</option><option value="discrete_inputs">discrete_inputs</option>
+          </select>
+          <input :value="range.start" class="input" type="number" min="0" max="65535" aria-label="start" @change="updateRange(index, 'start', $event)">
+          <input :value="range.count" class="input" type="number" min="1" max="2000" aria-label="count" @change="updateRange(index, 'count', $event)">
+          <button type="button" class="btn btn-sm" :disabled="scanScope.modbus_ranges.length === 1" @click="removeRange(index)">{{ $t('common.delete') }}</button>
+        </div>
+        <button type="button" class="btn btn-sm" @click="addRange">{{ $t('scan.addRange') }}</button>
+      </div>
+    </details>
+
     <!-- phase 2: point table + suggestion -->
     <template v-if="result">
+      <div v-if="kind === 'rest' || kind === 'mqtt'" class="scan-mapping">
+        <label v-if="kind === 'rest'">response_path
+          <select class="input" :value="responsePathSelection" @change="chooseResponsePath(($event.target as HTMLSelectElement).value)">
+            <option :value="PATH_UNCHOSEN" disabled>{{ $t('scan.chooseRecordPath') }}</option>
+            <option v-for="path in recordPaths" :key="path" :value="path">{{ path || '(root)' }}</option>
+          </select>
+        </label>
+        <label v-else>topic
+          <select v-model="selectedTopic" class="input" @change="topicChanged">
+            <option value="" disabled>{{ $t('scan.chooseTopic') }}</option>
+            <option v-for="topic in topicOptions" :key="topic" :value="topic">{{ topic }}</option>
+          </select>
+        </label>
+        <label>timestamp_field
+          <select v-if="timestampOptions.length" v-model="timestampField" class="input">
+            <option value="" disabled>{{ $t('scan.chooseTimestamp') }}</option>
+            <option v-for="path in timestampOptions" :key="path" :value="path">{{ path }}</option>
+          </select>
+          <input v-else v-model="timestampField" class="input" placeholder="payload.ts">
+        </label>
+        <code class="scan-summary">{{ protocolSummary }}</code>
+      </div>
+      <section v-if="observationGroups.length" class="scan-observations" aria-label="Observed topics">
+        <p class="scan-note">{{ $t('scan.observedOnly', { n: observationGroups.length }) }}</p>
+        <div v-for="observation in observationGroups" :key="observation.topic" class="scan-observation">
+          <code>{{ observation.topic }}</code>
+          <span>{{ $t(`scan.${observation.reason}`) }} · {{ $t('scan.msgCount', { n: observation.count }) }}</span>
+          <small>{{ observation.lastSeen }} · {{ observation.preview }}</small>
+        </div>
+      </section>
+      <div v-if="kind === 'modbus'" class="scan-decode">
+        <select v-model="decodeDraft.data_type" class="input">
+          <option value="uint16">uint16</option><option value="int16">int16</option><option value="uint32">uint32</option>
+          <option value="int32">int32</option><option value="float32">float32</option><option value="bool">bool</option>
+        </select>
+        <input v-model="decodeDraft.scale" class="input" type="number" step="any" aria-label="scale">
+        <input v-model="decodeDraft.offset" class="input" type="number" step="any" aria-label="offset">
+        <select v-model="decodeDraft.word_order" class="input"><option value="big">big</option><option value="little">little</option></select>
+        <button type="button" class="btn btn-sm" :disabled="!selectedCount" @click="applyDecodeToSelected">{{ $t('scan.confirmSelectedDecode') }}</button>
+      </div>
+
       <!-- filter + bulk toolbar -->
       <div class="scan-toolbar">
         <input v-model="query" class="input filter" type="text"
@@ -442,6 +656,7 @@ defineExpose({ resetScan })
               <th>{{ $t('scan.colPath') }}</th>
               <th class="col-type">{{ $t('scan.colType') }}</th>
               <th class="col-value">{{ $t('scan.colValue') }}</th>
+              <th v-if="kind === 'modbus'">scale / offset / word_order</th>
               <th>{{ $t('scan.colKey') }}</th>
               <th class="col-unit">{{ $t('scan.colUnit') }}</th>
               <th>{{ $t('scan.colDesc') }}</th>
@@ -451,7 +666,7 @@ defineExpose({ resetScan })
             <tr v-for="point in pageRows" :key="point.ref"
               :class="{ row: true, 'row-on': selected.has(point.ref) }">
               <td class="col-check">
-                <input type="checkbox" :checked="selected.has(point.ref)" @change="toggleRow(point.ref)">
+                <input type="checkbox" :checked="selected.has(point.ref)" :disabled="!canToggle(point)" @change="toggleRow(point.ref)">
               </td>
               <td class="mono path" :title="point.ref">
                 {{ point.path }}
@@ -460,8 +675,20 @@ defineExpose({ resetScan })
                   AI {{ Math.round(suggestionByRef[point.ref].confidence * 100) }}%
                 </span>
               </td>
-              <td class="mono col-type">{{ point.value_type }}</td>
-              <td class="mono col-value">{{ point.current_value }}</td>
+              <td class="mono col-type">{{ point.value_type }}
+                <small v-if="point.evidence?.constant" class="scan-observed">{{ $t('scan.constantRaw') }}</small>
+                <small v-if="kind === 'modbus'" class="scan-observed">{{ decodes[point.ref]?.confirmed ? $t('scan.decodeConfirmed') : $t('scan.decodePending') }}</small>
+              </td>
+              <td class="mono col-value" :title="String(point.current_value)">{{ point.current_value }}</td>
+              <td v-if="kind === 'modbus'" class="decode-cell">
+                <select v-model="decodeFor(point).data_type" class="input" :disabled="!selected.has(point.ref)" @change="decodeChanged(point)">
+                  <option v-for="type in decodeTypes(point)" :key="type" :value="type">{{ type }}</option>
+                </select>
+                <input v-model="decodeFor(point).scale" class="input" type="text" inputmode="decimal" aria-label="scale" :disabled="!selected.has(point.ref)" @input="decodeChanged(point)">
+                <input v-model="decodeFor(point).offset" class="input" type="text" inputmode="decimal" aria-label="offset" :disabled="!selected.has(point.ref)" @input="decodeChanged(point)">
+                <select v-model="decodeFor(point).word_order" class="input" :disabled="!selected.has(point.ref) || !modbusWordOrderEnabled(decodeFor(point))" @change="decodeChanged(point)"><option value="big">big</option><option value="little">little</option></select>
+                <button v-if="selected.has(point.ref)" type="button" class="btn btn-sm" @click="applyDecode(point)">{{ $t('scan.confirmDecode') }}</button>
+              </td>
               <td>
                 <input v-model="draftFor(point).metric_key" class="input" type="text"
                   placeholder="metric_key" maxlength="64">
@@ -485,7 +712,8 @@ defineExpose({ resetScan })
           <span class="mono page-ind">{{ page + 1 }} / {{ pageCount }}</span>
           <button type="button" class="btn btn-sm" :disabled="page >= pageCount - 1" @click="page++">{{ $t('asset.nextPage') }}</button>
         </div>
-        <button type="button" class="btn btn-apply" :disabled="selectedCount === 0" @click="apply">
+        <span v-if="selectedCount && !applyReady" class="scan-err">{{ $t('scan.applyPrerequisites') }}</span>
+        <button type="button" class="btn btn-apply" :disabled="!applyReady" @click="apply">
           <Check :size="13" :stroke-width="1.5" aria-hidden="true" />
           <span>{{ $t('scan.apply', { n: selectedCount }) }}</span>
         </button>
@@ -560,6 +788,20 @@ defineExpose({ resetScan })
 .col-unit { width: 90px; }
 .path { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.scan-mapping, .scan-decode, .scan-range { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.scan-mapping label { flex: 1; min-width: 180px; color: var(--tx-dim); font-size: var(--fs-body); }
+.scan-summary { overflow-wrap: anywhere; color: var(--tx-dim); font-size: var(--fs-meta); }
+.scan-option { display: grid; gap: 5px; margin-top: 8px; }
+.scan-ranges { display: grid; gap: 8px; margin-top: 8px; }
+.scan-range .input { width: 150px; }
+.scan-decode .input { width: 130px; }
+.decode-cell { min-width: 320px; }
+.decode-cell .input { width: 80px; margin: 2px; }
+.scan-observed { display: block; color: var(--tx-dim); font-size: var(--fs-meta); white-space: normal; }
+.scan-note { margin: 0; color: var(--tx-dim); font-size: var(--fs-body); }
+.scan-observations { display: grid; gap: 6px; padding: 8px 10px; border: 1px dashed var(--line-2); border-radius: var(--r-m); }
+.scan-observation { display: grid; gap: 3px; color: var(--tx-dim); font-size: var(--fs-body); }
+.scan-observation code, .scan-observation small { overflow-wrap: anywhere; }
 .scan-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .pager { display: flex; align-items: center; gap: 8px; }
 .page-ind { font-size: var(--fs-meta); color: var(--tx-dim); }

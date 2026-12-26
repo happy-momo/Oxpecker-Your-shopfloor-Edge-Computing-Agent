@@ -230,6 +230,9 @@ class LLMResult:
     # (the nanobot SDK takes no per-call max_tokens). NOT an error — the
     # content is still usable, but downstream audit/UI must show the cut.
     truncated: bool = False
+    # Optional, call-local task facts (currently learning). This is deliberately
+    # not a shared "last result": concurrent runs keep their own metadata.
+    result: dict[str, Any] | None = None
 
 
 class LLMGateway:

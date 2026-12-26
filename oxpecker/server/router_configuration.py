@@ -20,7 +20,6 @@ from pydantic import BaseModel, Field
 
 from ..config.loader import asset_from_dict
 from ..config.model import AssetSpec, SourceKind, SourceSpec
-from ..core.asset_store import persist_config_json
 from ..core.runlog import log_run_event
 from ..ingest import create_source
 from ..server.deps import AppState
@@ -122,11 +121,11 @@ def _read_raw(state: AppState) -> dict[str, Any]:
     return raw
 
 
-def _write_raw(state: AppState, raw: dict[str, Any]) -> None:
+def _write_raw(state: AppState, raw: dict[str, Any],
+               asset: AssetSpec | None = None) -> None:
     path = _config_path(state)
     payload = json.dumps(raw, ensure_ascii=False, indent=2)
-    # bind-mount-safe persist: single-file mounts fall back to inplace write
-    persist_config_json(path, payload)
+    state.store.persist_configuration(path, payload, asset)
 
 
 def _source_record(source: SourceSpec) -> dict[str, Any]:
@@ -247,6 +246,15 @@ def _validate_asset(body: AssetInput) -> tuple[AssetSpec, SourceSpec]:
             raise OxError("cfg_field_map_unknown_metrics", kind="REST", params=', '.join(sorted(unknown_metrics)))
         if any(not isinstance(value, str) or not value.strip() for value in field_map.values()):
             raise OxError("cfg_field_map_empty_field", kind="REST")
+        timestamp_field = source.params.get("timestamp_field", "ts")
+        response_path = source.params.get("response_path", "")
+        if not isinstance(timestamp_field, str) or not timestamp_field.strip() \
+                or not isinstance(response_path, str):
+            raise OxError("cfg_rest_paths_invalid")
+        if any(any(not part for part in value.split("."))
+               for value in (timestamp_field, *field_map.values())) \
+                or response_path and any(not part for part in response_path.split(".")):
+            raise OxError("cfg_rest_paths_empty_segment")
         if source.credential_id and not _ASSET_ID.fullmatch(source.credential_id):
             raise OxError("cfg_credential_id_format")
         timeout_s = source.params.get("timeout_s", 10)
@@ -734,15 +742,13 @@ async def create_asset(request: Request, body: AssetInput) -> Any:
                     code="cfg_asset_exists")
         try:
             prepared = state.supervisor.prepare_source(source)
-            if asset.enabled:
-                state.store.ensure_asset(asset)
-            else:
+            if not asset.enabled:
                 await prepared.aclose()
             raw = _read_raw(state)
             raw["assets"].append(_asset_record(body))
             raw["sources"] = [s for s in raw["sources"] if s.get("asset_id") != asset.asset_id]
             raw["sources"].append(_source_record(source))
-            _write_raw(state, raw)
+            _write_raw(state, raw, asset)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, NotImplementedError) as exc:
             return fail(str(exc), status=400, code=getattr(exc, "code", None))
         state.config.assets.append(asset)
@@ -776,9 +782,7 @@ async def update_asset(request: Request, asset_id: str, body: AssetInput) -> Any
                     code="cfg_unknown_asset")
         try:
             prepared = state.supervisor.prepare_source(source)
-            if asset.enabled:
-                state.store.ensure_asset(asset)
-            else:
+            if not asset.enabled:
                 await prepared.aclose()
             raw = _read_raw(state)
             raw["assets"] = [
@@ -787,7 +791,7 @@ async def update_asset(request: Request, asset_id: str, body: AssetInput) -> Any
             ]
             raw["sources"] = [s for s in raw["sources"] if s.get("asset_id") != asset_id]
             raw["sources"].append(_source_record(source))
-            _write_raw(state, raw)
+            _write_raw(state, raw, asset)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, NotImplementedError) as exc:
             return fail(str(exc), status=400, code=getattr(exc, "code", None))
         index = state.config.assets.index(old_asset)

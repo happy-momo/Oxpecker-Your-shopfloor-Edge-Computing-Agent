@@ -33,6 +33,7 @@ from ..ingest.discovery import (
     scan_modbus,
     scan_mqtt,
     scan_opcua,
+    scan_rest,
 )
 from ..llm.discovery_suggest import suggest_metric_mappings
 from .schemas import fail, ok
@@ -136,7 +137,11 @@ async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
             points = await scan_mqtt(
                 body.url, body.topic, body.observe_s, credentials,
                 timeout_s=_scan_timeout(body), max_points=body.max_points,
+                qos=_mqtt_qos(body),
             )
+        elif kind == "rest":
+            spec = _rest_scan_spec(body, credentials)
+            points = await scan_rest(spec, max_points=body.max_points)
         else:
             raise OxError("disc_protocol_unsupported")
         payload = {
@@ -160,7 +165,38 @@ async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
 
 
 def _scan_timeout(body: ScanInput) -> float:
-    return float(body.params.get("timeout_s", 10))
+    value = body.params.get("timeout_s", 10)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise OxError("disc_scan_timeout_range")
+    return float(value)
+
+
+def _rest_scan_spec(body: ScanInput, credentials: dict[str, str]) -> Any:
+    """Validate a discovery target with the same asset validator as test/save."""
+    from ..config.model import SourceKind
+    from .router_configuration import AssetInput, MetricInput, SourceInput, _validate_asset
+    # Discovery profiles the response before a runnable mapping exists. Keep
+    # validating every connection parameter, but never let an old or unfinished
+    # manual mapping prevent the operator from replacing it with a fresh scan.
+    params = dict(body.params)
+    params.update({"response_path": "", "timestamp_field": "ts",
+                   "field_map": {"probe": "value"}})
+    source = SourceInput(kind=SourceKind.REST, url=body.url, credential_id=body.credential_id,
+                         params=params)
+    _, spec = _validate_asset(AssetInput(
+        asset_id="scan-probe", name="REST discovery probe", sample_freq_s=1,
+        window_s=60, enabled=False, metrics=[MetricInput(key="probe", min_samples=0)],
+        source=source,
+    ))
+    from dataclasses import replace
+    return replace(spec, credentials=credentials)
+
+
+def _mqtt_qos(body: ScanInput) -> int:
+    value = body.params.get("qos", 0)
+    if isinstance(value, bool) or not isinstance(value, int) or value not in (0, 1, 2):
+        raise OxError("cfg_source_qos")
+    return value
 
 
 def _modbus_unit_id(body: ScanInput) -> int:
@@ -197,7 +233,7 @@ def _audit(state: Any, kind: str, outcome: str, started: float,
 async def start_scan(request: Request, body: ScanInput,
                      background: BackgroundTasks) -> Any:
     state = await _state(request)
-    if body.kind not in ("opcua", "modbus", "mqtt"):
+    if body.kind not in ("opcua", "modbus", "mqtt", "rest"):
         return fail(f"Protocol {body.kind} does not support scanning", status=400,
                 code="disc_protocol_unsupported")
     if isinstance(body.max_points, bool) or body.max_points < 1 \

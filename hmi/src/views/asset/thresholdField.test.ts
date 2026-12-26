@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findThresholdBandInversion, parseThresholdField } from './thresholdField'
+import { calibrationForm, findThresholdBandInversion, isCollectOnly, parseThresholdField } from './thresholdField'
 
 describe('threshold band escalation validation', () => {
   it('allows a critical band that contains the warning band', () => {
@@ -25,6 +25,34 @@ describe('threshold band escalation validation', () => {
     expect(findThresholdBandInversion({
       norm_min: 40, norm_max: 65, crit_min: 45, crit_max: 70,
     })).toBe('normal')
+  })
+})
+
+describe('complete calibration candidates', () => {
+  it('overwrites every editor field and clears explicitly absent bounds', () => {
+    expect(calibrationForm({
+      norm_min: 0.2965, norm_max: 0.3105,
+      warn_min: 0.2354, warn_max: 0.3576,
+      crit_min: null, crit_max: 0.4013,
+    })).toEqual({
+      norm_min: '0.2965', norm_max: '0.3105',
+      warn_min: '0.2354', warn_max: '0.3576',
+      crit_min: '', crit_max: '0.4013',
+    })
+  })
+
+  it('does not invent a normal bound missing from the candidate', () => {
+    expect(calibrationForm({ warn_max: 70, crit_max: 75 })).toEqual({
+      norm_min: '', norm_max: '', warn_min: '', warn_max: '70', crit_min: '', crit_max: '75',
+    })
+    expect(calibrationForm({ norm_max: Number.NaN })).toBeNull()
+  })
+})
+
+describe('collect-only metric state', () => {
+  it('accepts numbers supplied by Vue number inputs without throwing', () => {
+    expect(isCollectOnly({ warn_min: '', warn_max: 1000.1, crit_min: '', crit_max: 1000.2 })).toBe(false)
+    expect(isCollectOnly({ warn_min: '', warn_max: '', crit_min: '', crit_max: '' })).toBe(true)
   })
 })
 

@@ -235,6 +235,10 @@ function kindOf(m: QaMsg): string {
           <!-- answer: violet bar + eyebrow + markdown + mono provenance -->
           <template v-if="kindOf(m) === 'answer'">
             <div class="qp-eyebrow">{{ $t('qa.modelAnswer') }}</div>
+            <div v-if="m.degraded" class="qp-degraded-note">
+              <span class="qp-degraded-badge">{{ $t('qa.degradedBadge') }}</span>
+              <span v-if="m.degradedReason === 'numeric_contradiction'">{{ $t('qa.numericContradiction') }}</span>
+            </div>
             <div class="qp-answer-body">
               <MarkdownView :source="m.text" />
             </div>
@@ -368,6 +372,10 @@ function kindOf(m: QaMsg): string {
   color: var(--violet); font-weight: 600; margin-bottom: 6px;
   font-family: var(--font-mono); }
 .qp-answer-body { min-width: 0; }
+.qp-degraded-note { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 10px;
+  margin: 0 0 8px; color: var(--warn); font-size: var(--fs-meta); line-height: 1.55; }
+.qp-degraded-badge { flex-shrink: 0; border: 1px solid currentColor; border-radius: var(--r-m);
+  padding: 1px 7px; font-weight: 600; }
 .qp-prov { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;
   padding-top: 6px; border-top: 1px solid var(--line); font-size: var(--fs-meta);
   color: var(--tx-dim); font-variant-numeric: tabular-nums; }

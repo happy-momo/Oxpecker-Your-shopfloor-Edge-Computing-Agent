@@ -338,18 +338,28 @@ def asset_to_asset_md(asset: AssetSpec) -> str:
         f"kind: {asset.kind}",
         f"description: {asset.description}",
         "",
+        f"sample_freq_s: {asset.sample_freq_s}",
+        f"window_s: {asset.window_s}",
         "## Parameters",
     ]
+
+    def _bound(value: float | None, absent: str) -> str:
+        return str(value) if value is not None else absent
+
     for m in asset.metrics:
         band = ""
         if m.norm_min is not None or m.norm_max is not None:
-            band += f"normal=[{m.norm_min or '-inf'},{m.norm_max or 'inf'}]"
+            band += f"normal=[{_bound(m.norm_min, '-inf')},{_bound(m.norm_max, 'inf')}]"
         if m.warn_max is not None or m.warn_min is not None:
-            band += f" warn=[{m.warn_min or '-inf'},{m.warn_max or 'inf'}]"
+            band += f" warn=[{_bound(m.warn_min, '-inf')},{_bound(m.warn_max, 'inf')}]"
         if m.crit_max is not None or m.crit_min is not None:
-            band += f" critical=[{m.crit_min or '-inf'},{m.crit_max or 'inf'}]"
+            band += f" critical=[{_bound(m.crit_min, '-inf')},{_bound(m.crit_max, 'inf')}]"
         lines.append(f"- `{m.key} [{m.unit}]` {m.description} {band}".rstrip())
 
+    if asset.downtime_windows:
+        lines += ["", "## Planned Downtime"]
+        lines += [f"- {json.dumps(w, ensure_ascii=False, sort_keys=True)}"
+                  for w in asset.downtime_windows]
     if asset.scenario_notes:
         lines += ["", "## Scenario Background", *[f"- {n}" for n in asset.scenario_notes]]
     return "\n".join(lines)

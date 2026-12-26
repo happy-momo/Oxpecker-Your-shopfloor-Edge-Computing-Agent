@@ -116,8 +116,7 @@ def build_state(config_path: str | Path, gateway: Any | None = None,
         cfg.workspace = Path(env_ws)
     store = AssetStore(cfg.workspace)
     for asset in cfg.assets:
-        if asset.enabled:
-            store.ensure_asset(asset)
+        store.ensure_asset(asset)
     return AppState(cfg, store, gateway=gateway)
 
 

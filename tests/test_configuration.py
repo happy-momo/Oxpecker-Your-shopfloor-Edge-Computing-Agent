@@ -149,6 +149,8 @@ def test_configuration_crud_backup_revision_and_secret_redaction(
         "/api/assets/pump-1/configuration", json=updated, headers=headers,
     )
     assert response.status_code == 200, response.text
+    profile = client.app.state.edge.store.asset_md("pump-1")
+    assert "Updated Pump" in profile.read_text(encoding="utf-8")
     stale_delete = client.request(
         "DELETE", "/api/assets/pump-1/configuration",
         json={"expected_revision": backup["config_revision"]}, headers=headers,
@@ -173,6 +175,89 @@ def test_configuration_crud_backup_revision_and_secret_redaction(
         app_state.credential_vault.get("cred-1")
     disk_config = json.loads(config_path.read_text(encoding="utf-8"))
     assert disk_config["assets"] == []
+
+
+def test_credential_rotation_keeps_old_secret_until_successful_save(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setenv("OXPECKER_CREDENTIAL_KEY", Fernet.generate_key().decode("ascii"))
+    client, headers, _ = _client(tmp_path)
+    assert client.put(
+        "/api/connector-credentials/cred-old",
+        json={"headers": {"Authorization": "Bearer old"}}, headers=headers,
+    ).status_code == 200
+    assert client.put(
+        "/api/connector-credentials/cred-new",
+        json={"headers": {"Authorization": "Bearer new"}}, headers=headers,
+    ).status_code == 200
+    state = client.app.state.edge
+    assert client.post(
+        "/api/assets", json=_rest_asset(credential_id="cred-old"), headers=headers,
+    ).status_code == 200
+
+    # Discovery/test may stage a replacement, but it must not retire a secret
+    # still used by the saved source. The saved asset remains fully runnable.
+    assert state.credential_vault.get("cred-old") == {"authorization": "Bearer old"}
+    assert state.credential_vault.get("cred-new") == {"authorization": "Bearer new"}
+    assert client.put(
+        "/api/connector-credentials/cred-old",
+        json={"headers": {"Authorization": "Bearer forbidden"}}, headers=headers,
+    ).status_code == 409
+
+    response = client.put(
+        "/api/assets/pump-1/configuration",
+        json=_rest_asset(credential_id="cred-new"), headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert state.credential_vault.get("cred-new") == {"authorization": "Bearer new"}
+    with pytest.raises(KeyError):
+        state.credential_vault.get("cred-old")
+
+
+def test_profile_write_failure_rolls_back_config_and_live_asset(
+        tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setenv("OXPECKER_CREDENTIAL_KEY", Fernet.generate_key().decode("ascii"))
+    client, headers, config_path = _client(tmp_path)
+    assert client.put("/api/connector-credentials/cred-1",
+                      json={"headers": {"Authorization": "Bearer test"}},
+                      headers=headers).status_code == 200
+    assert client.post("/api/assets", json=_rest_asset(), headers=headers).status_code == 200
+    state = client.app.state.edge
+    old_config = config_path.read_bytes()
+    old_profile = state.store.asset_md("pump-1").read_bytes()
+
+    def fail_profile(asset):
+        raise RuntimeError("injected profile write failure")
+
+    monkeypatch.setattr(state.store, "ensure_asset", fail_profile)
+    response = client.put("/api/assets/pump-1/configuration",
+                          json=_rest_asset(name="Must not commit"), headers=headers)
+    assert response.json()["ok"] is False
+    assert "injected profile write failure" in response.json()["error"]
+    assert config_path.read_bytes() == old_config
+    assert state.store.asset_md("pump-1").read_bytes() == old_profile
+    assert state.config.asset("pump-1").name == "Pump"
+
+
+def test_startup_migrates_stale_profile_from_current_config(tmp_path: Path) -> None:
+    client, _, _ = _client(tmp_path, pin="none")
+    # A direct disabled asset avoids the configuration CRUD PIN restriction;
+    # startup still synchronizes its generated profile.
+    config_path = tmp_path / "config.json"
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    raw["assets"] = [{"asset_id": "pump1", "name": "Configured Pump",
+                      "description": "current description", "enabled": False,
+                      "metrics": [{"key": "temp", "norm_min": 0, "norm_max": 10}]}]
+    config_path.write_text(json.dumps(raw), encoding="utf-8")
+    from oxpecker.server.deps import build_state
+    state = build_state(config_path, gateway=StubGateway())
+    profile = state.store.asset_md("pump1")
+    profile.write_text("# stale profile", encoding="utf-8")
+
+    restarted = build_state(config_path, gateway=StubGateway())
+    assert "current description" in restarted.store.asset_md("pump1").read_text(encoding="utf-8")
+    assert list(profile.parent.glob("ASSET.md.bak-*"))
 
 
 def test_configuration_endpoints_require_pin_when_hmi_is_open(tmp_path: Path) -> None:

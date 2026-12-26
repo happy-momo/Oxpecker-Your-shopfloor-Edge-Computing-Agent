@@ -64,8 +64,7 @@ def build_service_graph(
     if store is None:
         store = AssetStore(config.workspace)
         for asset in config.assets:
-            if asset.enabled:
-                store.ensure_asset(asset)
+            store.ensure_asset(asset)
     # M-2: the store owns the runlog on/off switch so the config flag is
     # honored at the single write path (append_runlog).
     store.runlog_enabled = bool(config.runlog_enabled)

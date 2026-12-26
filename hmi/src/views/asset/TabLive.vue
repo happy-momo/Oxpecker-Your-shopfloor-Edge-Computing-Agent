@@ -18,7 +18,7 @@
          replacing it — replacing it would erase the chart point -->
 <script setup lang="ts">
 import { computed, inject, onMounted, ref, watch } from 'vue'
-import { useRuntime, type SnapshotPayload } from '../../stores/runtime'
+import { useRuntime, type AlertRec, type SnapshotPayload } from '../../stores/runtime'
 import { localizeConditionText } from '../../copy'
 import { fetchAlerts, fetchReport, fetchSnapshots } from '../../api'
 import { levelMeta, stateMeta, stateLabel, levelLabel, type AlertLevel, type AssetState } from '../../theme/meta'
@@ -28,9 +28,12 @@ import ObsPanel from '../../components/ObsPanel.vue'
 import MetricChart from '../../components/MetricChart.vue'
 import MetricSpark from '../../components/MetricSpark.vue'
 import EmptyState from '../../components/EmptyState.vue'
+import AckDialog from '../../components/AckDialog.vue'
 import type { MetricSpecMeta } from '../../theme/meta'
 import { createRequestSequence } from '../../utils/requestSequence'
-import { apiMsg } from '../../i18n/apiMsg'
+import {
+  canAcknowledgeAll, canFoldAlerts, shouldRefreshAlertsForSnapshot, visibleAlerts,
+} from './liveAlerts'
 
 const props = defineProps<{ assetId: string; refreshTick?: number }>()
 
@@ -181,6 +184,9 @@ function seriesOf(key: string): Array<{ ts: number; v: number }> {
 // live SSE points already merged into history (refresh-tick + asset-switch
 // both call loadHistory while the previous request may still be in flight)
 const loadSequence = createRequestSequence()
+const alertLoadSequence = createRequestSequence()
+const lastAlertWindowEnd = ref('')
+
 async function loadHistory() {
   const mySeq = loadSequence.next()
   const asset = props.assetId
@@ -207,6 +213,15 @@ async function loadHistory() {
 // chart point for the window it covers.
 watch(live, (v) => {
   if (!v?.window_end || v.asset_id !== props.assetId) return
+  // Alert creation is committed with the snapshot. A metrics-less backfill for
+  // the same window must not refetch, but a new sample window must refresh the
+  // actionable rows instead of leaving "no active alerts" beside a warn chart.
+  if (shouldRefreshAlertsForSnapshot(
+    v.asset_id, props.assetId, v.window_end, lastAlertWindowEnd.value,
+  )) {
+    lastAlertWindowEnd.value = v.window_end
+    void loadAlerts()
+  }
   const i = history.value.findIndex((r) => r.window_end === v.window_end)
   const incoming = { ...v }
   if (i >= 0) {
@@ -230,10 +245,10 @@ watch(live, (v) => {
 })
 
 // 立即采集 without SSE (SSE down → no snapshot tick): the parent bumps
-// refresh-tick after the run completes, so reload history directly here.
+// refresh-tick after the run completes, so reload both views of the same run.
 watch(() => props.refreshTick, (tick, prev) => {
   if (tick === undefined || prev === undefined) return
-  loadHistory()
+  void Promise.all([loadHistory(), loadAlerts()])
 })
 
 // ------------------------------------------------------------------- report --
@@ -368,16 +383,19 @@ interface AlertRow {
 const alerts = ref<AlertRow[]>([])
 
 async function loadAlerts() {
-  const mySeq = loadSequence.current()
+  // History and alerts have different response times; sharing the history
+  // sequence would discard a valid alert response whenever a run refetches both.
+  const mySeq = alertLoadSequence.next()
   const asset = props.assetId
   try {
     const rows = await fetchAlerts(asset, false)
-    if (!loadSequence.isCurrent(mySeq) || asset !== props.assetId) return
+    if (!alertLoadSequence.isCurrent(mySeq) || asset !== props.assetId) return
     alerts.value = (Array.isArray(rows) ? rows : []).sort((a, b) => (b.ts || 0) - (a.ts || 0))
+    alertsFailed.value = false
   } catch {
     // failed read must not render as "无活跃告警": keep prior rows on asset
     // switch, or surface an empty-but-failed state via toast on cold load
-    if (!loadSequence.isCurrent(mySeq) || asset !== props.assetId) return
+    if (!alertLoadSequence.isCurrent(mySeq) || asset !== props.assetId) return
     if (alerts.value.length) {
       toast(i18n.global.t('asset.alertsRefreshFailed'), 'warn')
     } else {
@@ -407,23 +425,34 @@ function alertLabel(a: AlertRow): string {
   return m ? stateLabel(m as AssetState) : i18n.global.t('alerts.fallbackSubject')
 }
 
-const acking = ref<Record<number, boolean>>({})
+const ackTarget = ref<AlertRec | null>(null)
+const ackBulk = ref(false)
+const ackMounted = ref(false)
+watch([ackTarget, ackBulk], ([target, bulk]) => {
+  if (target || bulk) ackMounted.value = true
+}, { immediate: true })
 
-/** 确认 — routes through rt.acknowledge so the fleet-wide store (chips,
- * badges, other views) stays in sync with the acked row, not just this tab's
- * local list. */
-async function ackOne(a: AlertRow) {
-  if (acking.value[a.ts]) return
-  acking.value[a.ts] = true
-  try {
-    await rt.acknowledge(props.assetId, a.ts)
-    alerts.value = alerts.value.filter((x) => x.ts !== a.ts)
-    toast(i18n.global.t('alerts.ackOneOk'))
-  } catch (e) {
-    toast(i18n.global.t('errors.ackFailed', { msg: apiMsg(e) }), 'crit')
-  } finally {
-    acking.value[a.ts] = false
-  }
+function ackOne(a: AlertRow): void {
+  ackBulk.value = false
+  ackTarget.value = { ...a, state: a.state || '', asset_id: props.assetId, acked: false,
+    headline: a.headline || '', reason: a.reason || '', window_end: a.window_end || '',
+    dedup_key: `${props.assetId}:${a.subject || a.state || ''}:${a.ts}` }
+}
+
+function ackAll(): void {
+  ackTarget.value = null
+  ackBulk.value = true
+}
+
+function closeAck(): void {
+  ackTarget.value = null
+  ackBulk.value = false
+}
+
+async function onAcknowledged(): Promise<void> {
+  // Re-read both paths: alerts can arrive between confirmation and this event.
+  // Optimistically clearing the local array would hide those new active rows.
+  await loadAlerts()
 }
 
 // ── alert card enhancements: duration / trigger metrics / fold / ack-all ──
@@ -450,27 +479,10 @@ const triggerMetrics = computed(() =>
 
 /** >3 alerts collapse: the side column must stay scannable and never bury the
  * AI card below a 20-row alert pile (the plant-wide-outage shape). */
-const ALERT_FOLD_AT = 3
 const alertsExpanded = ref(false)
-const alertRows = computed(() =>
-  alertsExpanded.value ? alerts.value : alerts.value.slice(0, ALERT_FOLD_AT))
-
-async function ackAll(): Promise<void> {
-  if (ackAllBusy.value) return
-  ackAllBusy.value = true
-  try {
-    // store action mirrors the acked rows locally (fleet chips + badges),
-    // same contract as AckDialog's bulk paths
-    await rt.acknowledgeMany([props.assetId], null, '')
-    alerts.value = []
-    toast(i18n.global.t('alerts.ackAllOk'))
-  } catch (e) {
-    toast(i18n.global.t('errors.ackAllFailed', { msg: apiMsg(e) }), 'crit')
-  } finally {
-    ackAllBusy.value = false
-  }
-}
-const ackAllBusy = ref(false)
+const showAckAll = computed(() => canAcknowledgeAll(alerts.value.length))
+const showAlertFold = computed(() => canFoldAlerts(alerts.value.length))
+const alertRows = computed(() => visibleAlerts(alerts.value, alertsExpanded.value))
 
 // ---------------------------------------------------------------- lifecycle --
 async function loadAll() {
@@ -489,7 +501,9 @@ onMounted(() => { loadAll() })
 watch(() => props.assetId, (v, o) => {
   if (!v || v === o) return
   report.value = null
+  closeAck()
   alerts.value = []
+  lastAlertWindowEnd.value = ''
   alertsFailed.value = false
   expandedKeys.value = new Set()
   overviewPage.value = 0
@@ -718,6 +732,11 @@ watch(() => props.assetId, (v, o) => {
               :title="$t('common.metricNow', { key: tm.key, val: `${fmtVal(tm.v)}${unitOf(tm.key) ? ' ' + unitOf(tm.key) : ''}` })"
             >{{ tm.key }} · {{ fmtVal(tm.v) }}</span>
           </div>
+          <div v-if="showAckAll" class="al-bulk">
+            <button type="button" class="al-bulk-btn" @click="ackAll()">
+              {{ $t('asset.ackDeviceAlerts', { n: alerts.length }) }}
+            </button>
+          </div>
           <div
             v-for="a in alertRows"
             :key="a.ts"
@@ -732,26 +751,16 @@ watch(() => props.assetId, (v, o) => {
               <button
                 type="button"
                 class="al-ack"
-                :disabled="!!acking[a.ts]"
                 @click="ackOne(a)"
-              >{{ acking[a.ts] ? $t('overview.acking') : $t('common.confirm') }}</button>
+              >{{ $t('common.confirm') }}</button>
             </div>
             <div class="al-body">{{ localizeConditionText(a.headline || a.reason) }}</div>
           </div>
-          <!-- fold + ack-all footer: >3 rows collapse so the AI card never gets
-               buried under a 20-row alert pile; 全部确认 clears the backlog in
-               one call (backend ack-all endpoint) -->
-          <div v-if="alerts.length > ALERT_FOLD_AT" class="al-fold mono">
+          <!-- Folding is independent of the device-wide acknowledgement action. -->
+          <div v-if="showAlertFold" class="al-fold mono">
             <button type="button" class="al-fold-btn" @click="alertsExpanded = !alertsExpanded">
               {{ alertsExpanded ? $t('asset.collapseAll') : $t('asset.expandAll', { n: alerts.length }) }}
             </button>
-            <span class="tl-spacer" />
-            <button
-              type="button"
-              class="al-fold-btn"
-              :disabled="ackAllBusy"
-              @click="ackAll()"
-            >{{ ackAllBusy ? $t('overview.acking') : $t('alerts.bulkFleet') }}</button>
           </div>
         </template>
         <EmptyState
@@ -762,6 +771,13 @@ watch(() => props.assetId, (v, o) => {
         <EmptyState v-else :label="$t('asset.noActiveAlerts')" :hint="$t('asset.noActiveAlertsHint', { name: displayName })" />
       </ObsPanel>
     </div>
+    <AckDialog
+      v-if="ackMounted"
+      :alert="ackTarget"
+      :assets="ackBulk ? [props.assetId] : undefined"
+      @close="closeAck"
+      @confirmed="onAcknowledged"
+    />
   </div>
 </template>
 
@@ -910,12 +926,16 @@ watch(() => props.assetId, (v, o) => {
   border-bottom: 1px solid var(--line); font-size: var(--fs-meta); }
 .al-trigger { letter-spacing: .04em; white-space: nowrap; cursor: default; }
 
-/* fold / ack-all footer — visible only when >3 rows (ALERT_FOLD_AT).
-   No border-top of its own: the last .al keeps its border-bottom as the
-   seam (:last-of-type misses it — the fold div is the last sibling), so a
-   self-drawn top line would double it. */
+/* Folding is a list-display concern, separate from bulk acknowledgement. */
 .al-fold { display: flex; align-items: center; gap: 10px; padding: 4px 4px 0;
   font-size: var(--fs-meta); color: var(--tx-dim); }
+.al-bulk { display: flex; justify-content: flex-end; padding: 0 0 4px; }
+.al-bulk-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
+  font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; white-space: nowrap; transition: var(--motion); }
+.al-bulk-btn:hover { background: var(--bg3); border-color: var(--cyan-dim); color: var(--tx-hi); }
+.al-bulk-btn:active { transform: scale(0.96); }
+.al-bulk-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .al-fold-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 4px 12px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; white-space: nowrap; transition: var(--motion); }
@@ -933,7 +953,7 @@ watch(() => props.assetId, (v, o) => {
   .tl-spark { grid-column: 2; grid-row: 2; min-height: 20px; }
   .tl-val { grid-column: 3; grid-row: 1; }
   .tl-level { grid-column: 3; grid-row: 2; }
-  .tl-mode-btn, .al-fold-btn { min-height: 40px; }
+  .tl-mode-btn, .al-fold-btn, .al-bulk-btn { min-height: 40px; }
   .ai-act { min-height: 40px; }
   .ai-prov { flex-wrap: wrap; }
 }
