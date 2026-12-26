@@ -176,26 +176,26 @@ class Learner:
         if not snapshots:
             # no data to learn from — but operator records must still land:
             # the ledger is deterministic and needs no snapshot evidence
-            if ledger_rows:
-                self._persist_ledger_only(asset, mem_svc, ledger_rows)
+            added = self._persist_ledger_only(asset, mem_svc, ledger_rows)
             logger.info("learn: no snapshots for {asset}; skipping", asset=asset_id)
             log_run_event(self.store, asset_id, "learn", "no_data", reason="no_snapshots")
-            return LLMResult(content="", error="no snapshots to learn from")
+            return LLMResult(content="", error="no snapshots to learn from",
+                             result=_learn_result(False, added, outcome="failed"))
 
         # ---- N7 input gate ---- #
         gate_state, confidence_note = self._learn_gate(asset, snapshots[-1])
         if gate_state == "skip":
-            if ledger_rows:
-                self._persist_ledger_only(asset, mem_svc, ledger_rows)
+            added = self._persist_ledger_only(asset, mem_svc, ledger_rows)
             log_run_event(self.store, asset_id, "learn", "gated",
                           reason=f"untrustworthy input: {confidence_note}", state=confidence_note)
-            return LLMResult(content="", error=f"insufficient_data: {confidence_note}")
+            return LLMResult(content="", error=f"insufficient_data: {confidence_note}",
+                             result=_learn_result(False, added, outcome="failed"))
         if gate_state == "strict":
-            if ledger_rows:
-                self._persist_ledger_only(asset, mem_svc, ledger_rows)
+            added = self._persist_ledger_only(asset, mem_svc, ledger_rows)
             log_run_event(self.store, asset_id, "learn", "gated",
                           reason=confidence_note, state=confidence_note)
-            return LLMResult(content="", error=f"insufficient_data: {confidence_note}")
+            return LLMResult(content="", error=f"insufficient_data: {confidence_note}",
+                             result=_learn_result(False, added, outcome="failed"))
 
         # ---- v0.8 evidence pack: same numbers prompt + validator share ---- #
         pack = build_evidence_pack(
@@ -227,11 +227,11 @@ class Learner:
             reason = f"learn {too_large}"
             logger.warning("learn: prompt over context budget for {asset}: {r}",
                            asset=asset_id, r=reason)
-            if ledger_rows:
-                self._persist_ledger_only(asset, mem_svc, ledger_rows)
+            added = self._persist_ledger_only(asset, mem_svc, ledger_rows)
             log_run_event(self.store, asset_id, "learn", "prompt_too_large",
                           reason=reason[:200])
-            return LLMResult(content="", error=f"prompt_too_large: {reason}")
+            return LLMResult(content="", error=f"prompt_too_large: {reason}",
+                             result=_learn_result(False, added, outcome="failed"))
         res = await self.gateway.run(
             prompt,
             role=role,
@@ -239,10 +239,10 @@ class Learner:
         )
         if res.error or not res.content.strip():
             logger.warning("learn: provider failed for {asset}: {err}", asset=asset_id, err=res.error)
-            if ledger_rows:
-                self._persist_ledger_only(asset, mem_svc, ledger_rows)
+            added = self._persist_ledger_only(asset, mem_svc, ledger_rows)
             log_run_event(self.store, asset_id, "learn", "provider_failed",
                           reason=(res.error or "empty output")[:200])
+            res.result = _learn_result(False, added, outcome="failed")
             return res
 
         # every pass re-injects the ledger rows deterministically: the model
@@ -270,18 +270,21 @@ class Learner:
                 feedback_ledger=ledger_added > 0,
             )
             if not result.ok:
-                codes = "; ".join(dict.fromkeys(i.code for i in result.issues))
+                codes = list(dict.fromkeys(i.code for i in result.issues))
                 detail = result.issues[0].detail[:200] if result.issues else ""
                 logger.warning("learn: validation failed for {asset}: {codes}",
-                               asset=asset_id, codes=codes)
+                               asset=asset_id, codes="; ".join(codes))
                 # the model's rewrite is rejected — operator records are not:
                 # they land on the UNCHANGED memory so the feedback loop can
                 # never be starved by a hallucinating model
-                if ledger_rows:
-                    self._persist_ledger_only(asset, mem_svc, ledger_rows)
+                added = self._persist_ledger_only(asset, mem_svc, ledger_rows)
                 log_run_event(self.store, asset_id, "learn", "validation_failed",
-                              reason=codes, detail=detail)
-                return LLMResult(content="", error=f"learn_validation_failed: {codes}")
+                              reason="; ".join(codes), detail=detail)
+                return LLMResult(
+                    content="",
+                    error="learn_validation_failed: Model knowledge was rejected by deterministic validation",
+                    result=_learn_result(False, added, codes,
+                                         outcome="validation_rejected"))
 
         # persist validated knowledge. Oxpecker stamps the low-confidence
         # prefix itself — the soft gate's instruction is never trusted to the
@@ -312,6 +315,7 @@ class Learner:
             self.store.write_learn_state(asset_id, {"last_feedback_ts": cursor_ts})
         log_run_event(self.store, asset_id, "learn", "ok", reason="", usage=res.usage)
         logger.info("learn: updated MEMORY.md for {asset}", asset=asset_id)
+        res.result = _learn_result(True, ledger_added, outcome="succeeded")
         return res
 
     # ------------------------------------------------------------------ #
@@ -336,7 +340,7 @@ class Learner:
                 and " ".join(str(r.get("note", "")).split()) not in present]
 
     def _persist_ledger_only(self, asset: AssetSpec, mem_svc: Any,
-                             rows: list[dict[str, Any]]) -> None:
+                             rows: list[dict[str, Any]]) -> int:
         """Land operator records even when the LLM pass cannot contribute.
 
         Merges ONLY the ledger section into the unchanged knowledge text and
@@ -348,7 +352,7 @@ class Learner:
         raw = mem_svc.read() if mem_svc else self.store.read_memory_md(asset_id)
         merged, added = merge_feedback_ledger(raw, rows)
         if not added:
-            return
+            return 0
         if mem_svc:
             mem_svc.write(merged, ledger_text=_strip_confidence_marks(merged))
         else:
@@ -357,6 +361,7 @@ class Learner:
                       reason=f"recorded {added} operator note(s) deterministically")
         logger.info("learn: feedback ledger updated for {asset} (+{n})",
                     asset=asset_id, n=added)
+        return added
 
     def _pending_feedback(self, asset_id: str) -> tuple[list[dict[str, Any]], str]:
         """Feedback rows past the consumption cursor + the new cursor value.
@@ -468,6 +473,18 @@ class Learner:
             except Exception:
                 pass
         return ""
+
+
+def _learn_result(model_written: bool, feedback_added: int,
+                  validation_codes: list[str] | None = None, *,
+                  outcome: str) -> dict[str, Any]:
+    """Facts from this invocation only; never reconstructed from UI strings."""
+    return {
+        "model_knowledge_written": model_written,
+        "feedback_added": feedback_added,
+        "validation_codes": validation_codes or [],
+        "outcome": outcome,
+    }
 
 
 def _parse_iso(s: str) -> datetime | None:

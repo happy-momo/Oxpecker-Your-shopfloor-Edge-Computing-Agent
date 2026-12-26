@@ -10,11 +10,12 @@
 // (the old page's danger tag carried the same rule). Content is AI-derived →
 // the MEMORY body frame is violet; the ledger and gate panel stay factual.
 import { computed, onMounted, ref, watch } from 'vue'
+import { i18n } from '../../i18n'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw } from '@lucide/vue'
+import { CircleAlert, CircleCheck, RefreshCw } from '@lucide/vue'
 import { fetchKnowledge, triggerLearn } from '../../api'
 import { apiMsg } from '../../i18n/apiMsg'
-import { toast } from '../../stores/toast'
+import type { TaskTerminal } from '../../components/taskTerminal'
 import { useRuntime } from '../../stores/runtime'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
@@ -58,6 +59,7 @@ const data = ref<KnowledgeDoc | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const activeChapter = ref(0)
+const learnResult = ref<TaskTerminal | null>(null)
 let seq = 0   // stale-response guard: A→B switch must not paint A's memory
 
 // ------------------------------------------------------------- chapter split --
@@ -142,11 +144,30 @@ async function load(): Promise<void> {
   }
 }
 
-/** TaskProgress done (done/failed/timeout all land here) → re-read the memory:
- * a successful learn pass rewrote MEMORY.md; a failed one left it alone, and
- * the reload is cheap + honest either way. */
-function onLearnDone(): void {
+/** Start clears only the previous run's result; failed starts also settle. */
+function onLearnStart(): void {
+  learnResult.value = null
+}
+
+/** Terminal facts stay visible until the next run or an asset switch. */
+function onLearnDone(terminal: TaskTerminal): void {
+  learnResult.value = terminal
   load()
+}
+
+const learnFeedback = computed(() => learnResult.value?.result?.feedback_added ?? 0)
+const validationCodes = computed(() => learnResult.value?.result?.validation_codes || [])
+const validationTitle = computed(() =>
+  learnResult.value?.result?.outcome === 'validation_rejected'
+    ? t('knowledge.resultRejected') : '')
+
+function validationText(code: string): string {
+  const key = `knowledge.validation.${code}`
+  return i18nTe(key) ? t(key) : t('knowledge.validation.unknown', { code })
+}
+
+function i18nTe(key: string): boolean {
+  return i18n.global.te(key)
 }
 
 onMounted(() => { load() })
@@ -154,6 +175,7 @@ watch(() => props.assetId, (v, o) => {
   if (!v || v === o) return
   data.value = null
   loadError.value = ''
+  learnResult.value = null
   load()
 })
 // mid-session re-PIN: retry a read that failed on the expired token
@@ -179,7 +201,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
           :hint="$t('knowledge.emptyHint')"
         />
         <div class="tk-learn-row">
-          <TaskProgress :label="$t('knowledge.runLearn')" :run="() => triggerLearn(props.assetId)" @done="onLearnDone" />
+          <TaskProgress :label="$t('knowledge.runLearn')" :run="() => triggerLearn(props.assetId)" @start="onLearnStart" @done="onLearnDone" />
         </div>
       </ObsPanel>
 
@@ -230,9 +252,48 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
         <!-- learn action under the memory panel -->
         <div class="tk-learn-bar">
-          <TaskProgress :label="$t('knowledge.runLearn')" :run="() => triggerLearn(props.assetId)" @done="onLearnDone" />
+          <TaskProgress :label="$t('knowledge.runLearn')" :run="() => triggerLearn(props.assetId)" @start="onLearnStart" @done="onLearnDone" />
         </div>
       </template>
+
+      <section
+        v-if="learnResult"
+        class="tk-result"
+        :class="{ 'tk-result-ok': learnResult.result?.outcome === 'succeeded' }"
+        :role="learnResult.phase === 'done' ? 'status' : 'alert'"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        <div class="tk-result-head">
+          <CircleCheck v-if="learnResult.result?.outcome === 'succeeded'" :size="17" aria-hidden="true" />
+          <CircleAlert v-else :size="17" aria-hidden="true" />
+          <strong>{{ validationTitle || (learnResult.phase === 'done' ? $t('knowledge.resultSuccess') : $t('knowledge.resultFailed')) }}</strong>
+        </div>
+        <template v-if="learnResult.result">
+          <p v-if="learnResult.result.outcome === 'succeeded'">
+            {{ $t('knowledge.resultModelWritten') }}
+            {{ learnFeedback > 0 ? $t('knowledge.resultFeedbackAdded', { n: learnFeedback }) : $t('knowledge.resultNoNewFeedback') }}
+          </p>
+          <template v-else-if="learnResult.result.outcome === 'validation_rejected'">
+            <p>{{ $t('knowledge.resultModelRejected') }}</p>
+            <p>{{ learnFeedback > 0 ? $t('knowledge.resultFeedbackAdded', { n: learnFeedback }) : $t('knowledge.resultNoNewFeedback') }}</p>
+          </template>
+          <p v-else>
+            {{ $t('knowledge.resultModelNotWritten') }}
+            {{ learnFeedback > 0 ? $t('knowledge.resultFeedbackAdded', { n: learnFeedback }) : $t('knowledge.resultNoNewFeedback') }}
+          </p>
+          <ul v-if="validationCodes.length" class="tk-validation">
+            <li v-for="code in validationCodes" :key="code">
+              <code>{{ code }}</code><span>{{ validationText(code) }}</span>
+            </li>
+          </ul>
+        </template>
+        <p v-else>{{ $t('knowledge.resultUnknown') }}</p>
+        <p v-if="learnResult.phase !== 'done'" class="tk-result-reason">
+          {{ learnResult.error || $t('knowledge.resultRetry') }}
+        </p>
+        <p class="tk-result-next">{{ $t('knowledge.resultNext') }}</p>
+      </section>
     </div>
 
     <!-- ─── right: ledger + gate ─────────────────────────────────────────── -->
@@ -334,12 +395,25 @@ watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 .tk-mem { padding: 12px 16px 16px; max-height: 58vh; overflow-y: auto; }
 .tk-skeleton { height: 320px; }
 
-/* learn bar */
+/* learn bar and durable per-run outcome */
 .tk-learn-bar { border: 1px solid var(--line); background: var(--bg1);
   border-radius: var(--r-lg); padding: 10px 14px;
   display: flex; align-items: center; justify-content: flex-end; box-shadow: var(--shadow-sm); }
 .tk-learn-row { display: flex; justify-content: center; padding-bottom: 16px; }
 .tk-retry-row { display: flex; justify-content: center; padding-bottom: 16px; }
+.tk-result { padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: var(--r-lg); background: color-mix(in srgb, var(--warn) 5%, var(--bg1));
+  color: var(--tx); font-size: var(--fs-body); line-height: 1.6; overflow-wrap: anywhere; }
+.tk-result-ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+  background: color-mix(in srgb, var(--ok) 5%, var(--bg1)); }
+.tk-result-head { display: flex; align-items: center; gap: 8px; color: var(--warn); }
+.tk-result-ok .tk-result-head { color: var(--ok); }
+.tk-result p { margin: 7px 0 0; }
+.tk-result-next, .tk-result-reason { color: var(--tx-dim); }
+.tk-result-reason { font-size: var(--fs-meta); }
+.tk-validation { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.tk-validation li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; }
+.tk-validation code { color: var(--tx-hi); font-size: var(--fs-meta); }
 .tk-btn { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }

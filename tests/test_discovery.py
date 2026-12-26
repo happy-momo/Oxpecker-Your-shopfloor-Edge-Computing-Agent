@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from datetime import datetime, timedelta, UTC
 from typing import Any
 
 import pytest
@@ -13,8 +15,11 @@ from oxpecker.ingest.discovery import (
     _mqtt_payload_profile,
     _topic_prefix_to_filter,
     _validate_timeout_s,
+    profile_rest_document,
     scan_modbus,
+    scan_mqtt,
     scan_opcua,
+    scan_rest,
 )
 from oxpecker.llm.discovery_suggest import (
     score_point,
@@ -58,6 +63,71 @@ def test_mqtt_payload_profile_types() -> None:
     assert _mqtt_payload_profile(b"42")[0] == "int"
     assert _mqtt_payload_profile(b"true") == ("bool", True)
     assert _mqtt_payload_profile(b"hello")[0] == "text"
+
+
+# --------------------------------------------------------------------------- #
+# REST sample profiling and production-source decoding
+# --------------------------------------------------------------------------- #
+
+def test_profile_rest_nested_records_and_timestamp_paths() -> None:
+    points, paths = profile_rest_document({"result": {"samples": [{
+        "meta": {"ts": "2026-12-19T02:01:00Z"},
+        "payload": {"temp": 2.546, "enabled": True},
+        "ignored": [1, 2],
+    }]}})
+    assert paths == ["result.samples"]
+    assert [point.evidence["field_path"] for point in points] == ["payload.temp"]
+    assert points[0].ref == "rest:result.samples:payload.temp"
+    assert points[0].evidence["timestamp_fields"] == ["meta.ts"]
+    assert points[0].evidence["mappable"] is True
+
+
+def test_profile_rest_multiple_paths_requires_choice() -> None:
+    points, paths = profile_rest_document({
+        "first": [{"ts": "2026-12-19T02:01:00Z", "value": 1}],
+        "second": [{"ts": "2026-12-19T02:01:00Z", "value": 2}],
+    })
+    assert paths == ["first", "second"]
+    assert {point.evidence["response_path"] for point in points} == {"first", "second"}
+
+
+def test_profile_rest_empty_non_numeric_and_no_timestamp_fail_honestly() -> None:
+    from oxpecker.errors import OxError
+    for document, code in (
+        ({"records": []}, "disc_rest_no_records"),
+        ({"records": [{"ts": "not-a-time", "text": "stopped"}]}, "disc_rest_no_numeric"),
+    ):
+        with pytest.raises(OxError) as exc:
+            profile_rest_document(document)
+        assert exc.value.code == code
+    points, _ = profile_rest_document({"records": [{"temp": 2.546}]})
+    assert points[0].evidence["mappable"] is False
+    # A sensor value must not become an apparent 1970 timestamp candidate.
+    assert points[0].evidence["timestamp_fields"] == []
+
+
+@pytest.mark.asyncio
+async def test_rest_scan_uses_production_fetch_and_nested_pull(monkeypatch) -> None:
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.ingest.rest import RestSource
+    spec = SourceSpec(kind=SourceKind.REST, asset_id="pump", url="http://127.0.0.1:8080/data")
+    source = RestSource(spec)
+    calls = []
+
+    async def fetch(start: datetime, end: datetime):
+        calls.append((start, end))
+        return {"records": [{"meta": {"ts": "2026-12-19T02:01:00Z"},
+                             "payload": {"temp": 2.546}}]}
+
+    source.fetch_json = fetch  # type: ignore[method-assign]
+    monkeypatch.setattr("oxpecker.ingest.rest.RestSource", lambda _: source)
+    points = await scan_rest(spec, now=datetime(2026, 12, 19, 2, 1, tzinfo=UTC))
+    assert calls[0][1] - calls[0][0] == timedelta(seconds=60)
+    assert points[0].evidence["response_path"] == "records"
+    spec.params.update({"response_path": "records", "timestamp_field": "meta.ts",
+                        "field_map": {"temp": "payload.temp"}})
+    samples = await source.pull(calls[0][0], calls[0][1])
+    assert samples == [{"ts": "2026-12-19T02:01:00Z", "temp": 2.546}]
 
 
 # --------------------------------------------------------------------------- #
@@ -305,6 +375,16 @@ async def test_scan_opcua_browses_numeric_variables(opcua_server) -> None:
 
 
 @pytest.mark.asyncio
+async def test_scan_opcua_allows_empty_pre_mapping(opcua_server) -> None:
+    """Browsing creates the first mapping; an empty editor draft is valid."""
+    points = await scan_opcua(
+        opcua_server, {"node_map": {}, "timeout_s": 5}, {},
+        max_points=100, timeout_s=5)
+    assert {point.evidence["display_name"] for point in points} >= {
+        "Temperature", "Vibration"}
+
+
+@pytest.mark.asyncio
 async def test_scan_opcua_reads_engineering_unit(opcua_server) -> None:
     """Units attached as EngineeringUnit reach the scan evidence (both the
     EUInformation and plain-string shapes); a node without one stays ""."""
@@ -382,7 +462,7 @@ def _fake_client_factory(registers: list[int]):
 
 
 @pytest.mark.asyncio
-async def test_scan_modbus_filters_constant_range(monkeypatch) -> None:
+async def test_scan_modbus_returns_raw_range_candidates(monkeypatch) -> None:
     registers = [0] * 125
     registers[10] = 42
     registers[11] = 43
@@ -400,11 +480,12 @@ async def test_scan_modbus_filters_constant_range(monkeypatch) -> None:
     assert points[10].ref == "holding_registers:10"
     assert points[10].current_value == 42
     assert points[0].evidence["heuristic"] is True
-    assert points[0].value_type == "uint"
+    assert points[0].value_type == "uint16"
+    assert points[0].evidence["decode_confirmed"] is False
 
 
 @pytest.mark.asyncio
-async def test_scan_modbus_constant_range_yields_nothing(monkeypatch) -> None:
+async def test_scan_modbus_constant_range_remains_candidate(monkeypatch) -> None:
     import oxpecker.ingest.discovery as discovery
 
     monkeypatch.setattr(discovery, "AsyncModbusTcpClient",
@@ -413,7 +494,9 @@ async def test_scan_modbus_constant_range_yields_nothing(monkeypatch) -> None:
         "modbus://127.0.0.1", 1,
         [{"area": "holding_registers", "start": 0, "count": 125}],
         timeout_s=5)
-    assert points == []
+    assert len(points) == 125
+    assert all(point.current_value == 0 and point.evidence["constant"] for point in points)
+    assert all(point.evidence["mappable"] for point in points)
 
 
 @pytest.mark.asyncio
@@ -432,6 +515,105 @@ async def test_scan_modbus_rejects_bad_url() -> None:
             "tcp://bad", 1,
             [{"area": "holding_registers", "start": 0, "count": 10}],
             timeout_s=5)
+
+
+@pytest.mark.asyncio
+async def test_scan_modbus_multiple_ranges_and_confirmed_decode(monkeypatch) -> None:
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.ingest.modbus import ModbusSource, _Register
+    client = _FakeModbusClient("127.0.0.1", registers=[0, 0x41C8, 0, 0, 0])
+    import oxpecker.ingest.discovery as discovery
+    monkeypatch.setattr(discovery, "AsyncModbusTcpClient", lambda *args, **kwargs: client)
+    points = await scan_modbus("modbus://127.0.0.1", 1, [
+        {"area": "holding_registers", "start": 1, "count": 2},
+        {"area": "holding_registers", "start": 0, "count": 1},
+    ], timeout_s=5)
+    assert [point.ref for point in points] == [
+        "holding_registers:1", "holding_registers:2", "holding_registers:0"]
+    source = ModbusSource(SourceSpec(
+        kind=SourceKind.MODBUS, asset_id="pump", url="modbus://127.0.0.1",
+        params={"unit_id": 1, "register_map": {"temp": {
+            "area": "holding_registers", "address": 1, "type": "float32",
+            "scale": 1, "offset": 0, "word_order": "big",
+        }}},
+    ))
+    value = await source._read_value(client, "temp", _Register(
+        "holding_registers", 1, "float32", 1, 0, "big"))
+    assert value == pytest.approx(25.0)
+
+
+@pytest.mark.asyncio
+async def test_scan_mqtt_nested_fields_and_observation_only(monkeypatch) -> None:
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.ingest.mqtt import MqttSource
+
+    class _Message:
+        def __init__(self, topic: str, document: Any):
+            self.topic = topic
+            self.payload = (json.dumps(document).encode()
+                            if not isinstance(document, str) else document.encode())
+
+    class _Messages:
+        def __init__(self):
+            self.items = iter([
+                _Message("line/a", {"meta": {"ts": "2026-12-19T02:01:00Z"},
+                                    "payload": {"temp": 2.546}}),
+                _Message("line/b", {"temp": 8}),
+                _Message("line/text", "not-json"),
+            ])
+
+        async def __anext__(self):
+            try:
+                return next(self.items)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    class _Client:
+        def __init__(self, **kwargs):
+            self.messages = _Messages()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def subscribe(self, topic: str, qos: int = 0):
+            assert (topic, qos) == ("line/#", 1)
+
+    monkeypatch.setattr("aiomqtt.Client", _Client)
+    points = await scan_mqtt("mqtt://127.0.0.1", "line", 3, {}, qos=1)
+    assert any(point.evidence.get("mappable") for point in points), \
+        json.dumps([point.to_dict() for point in points], ensure_ascii=False)
+    mapped = next(point for point in points if point.evidence.get("mappable"))
+    assert mapped.ref == "mqtt:line/a:payload.temp"
+    assert mapped.evidence["timestamp_fields"] == ["meta.ts"]
+    assert mapped.evidence["msg_count"] == 1
+    assert {point.evidence["observation_reason"] for point in points
+            if not point.evidence["mappable"]} == {"no_timestamp", "non_json_or_no_numeric"}
+    source = MqttSource(SourceSpec(
+        kind=SourceKind.MQTT, asset_id="pump", url="mqtt://127.0.0.1", topic="line/a",
+        params={"timestamp_field": "meta.ts", "response_path": "",
+                "field_map": {"temp": "payload.temp"}},
+    ))
+    assert source._decode(json.dumps({"meta": {"ts": "2026-12-19T02:01:00Z"},
+                                     "payload": {"temp": 2.546}}).encode()) == {
+        "ts": "2026-12-19T02:01:00+00:00", "temp": 2.546,
+    }
+
+
+def test_rest_scan_probe_ignores_old_mapping_but_preserves_connection_params() -> None:
+    from oxpecker.server.router_discovery import ScanInput, _rest_scan_spec
+    body = ScanInput(kind="rest", url="https://127.0.0.1/data", params={
+        "timeout_s": 5, "start_param": "from", "end_param": "to",
+        "field_map": {"obsolete": "missing..path"},
+        "timestamp_field": "old..time", "response_path": "old.records",
+    })
+    spec = _rest_scan_spec(body, {"headers": {"Authorization": "secret"}})
+    assert spec.params == {"timeout_s": 5, "start_param": "from", "end_param": "to",
+                           "response_path": "", "timestamp_field": "ts",
+                           "field_map": {"probe": "value"}}
+    assert spec.credentials["headers"]["Authorization"] == "secret"
 
 
 # --------------------------------------------------------------------------- #
@@ -492,7 +674,7 @@ async def api():
 async def test_api_scan_rejects_unsupported_kind(api) -> None:
     _, client = api
     response = await client.post(
-        "/api/connectors/scan", json={"kind": "rest", "url": "http://x"})
+        "/api/connectors/scan", json={"kind": "ftp", "url": "http://x"})
     assert response.status_code == 400
     assert response.json()["ok"] is False
 

@@ -101,6 +101,15 @@ _MSG: dict[str, str] = {
     "disc_mqtt_observe_finite": "MQTT observe duration must be a finite number",
     "disc_mqtt_observe_range": "MQTT observe duration must be between {lo:g} and {hi:g} seconds",
     "disc_mqtt_connect": "MQTT scan connection failed: {exc_type}",
+    "disc_rest_request": "REST sample request failed: {exc_type}",
+    "disc_rest_json": "REST sample response must be a JSON object or array",
+    "disc_rest_no_records": "REST sample contains no non-empty object-array record set; check response_path or the time parameters",
+    "disc_rest_no_numeric": "REST sample contains no finite numeric fields to map",
+    "disc_rest_no_timestamp": "REST sample has no parseable timestamp field; configure timestamp_field manually",
+    "disc_json_depth": "JSON payload exceeds the discovery nesting or field cap",
+
+    # ---- alert acknowledgement --------------------------------------------
+    "ack_operator_required": "Operator signature is required to acknowledge alerts",
 
     # ---- configuration API ------------------------------------------------
     "cfg_asset_id_invalid": "Asset ID may only contain letters, digits, underscores and hyphens, and must start with a letter or digit",
@@ -147,6 +156,8 @@ _MSG: dict[str, str] = {
     "cfg_source_poll_interval_dead": "poll_interval_s is stored as-is but unused by this connector kind",
     "cfg_rest_url_invalid": "REST URL must be a valid HTTP or HTTPS URL",
     "cfg_rest_url_parts": "REST URL must not contain username, password or fragment",
+    "cfg_rest_paths_invalid": "REST timestamp_field and response_path must be strings",
+    "cfg_rest_paths_empty_segment": "REST configured object paths must not contain empty segments",
     "cfg_rest_url_credentials": "REST URL must not carry credentials in query parameters; use backend credential configuration instead",
     "cfg_rest_start_end": "REST start and end time parameters must be non-empty and different",
     "cfg_field_map_object": "{kind} metric field map must be an object",

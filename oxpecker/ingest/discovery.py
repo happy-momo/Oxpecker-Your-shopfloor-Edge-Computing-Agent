@@ -4,9 +4,10 @@ Deterministic, protocol-native point scans used by the configuration UI:
 
 - OPC UA: browse the server address space from ``Objects`` and record the
   numeric variable nodes actually readable at scan time.
-- Modbus TCP: bulk-read requested register/coil ranges and keep addresses
-  that look live (heuristic, honestly flagged as such).
-- MQTT: subscribe to a wildcard topic and observe traffic for a short window.
+- Modbus TCP: bulk-read requested ranges and retain readable raw addresses,
+  including constants, with heuristic-only evidence and unconfirmed decoding.
+- MQTT: subscribe to a wildcard topic and profile nested JSON object fields.
+- REST: fetch one real time-window sample through the production connector.
 
 The output is a plain list of :class:`DiscoveredPoint`; nothing here writes
 configuration, credentials are passed in memory and never logged.
@@ -23,7 +24,7 @@ import json
 import math
 import ssl as _ssl
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 from typing import Any
 from urllib.parse import urlparse
 
@@ -64,7 +65,7 @@ _OPCUA_NUMERIC_TYPES = {
 class DiscoveredPoint:
     """One discovered point in a protocol-native form."""
 
-    ref: str                 # OPC UA NodeId; Modbus "area:address"; MQTT topic
+    ref: str                 # protocol-native id, incl. REST/MQTT field paths
     path: str                # human-readable browse path / topic
     value_type: str          # "float" | "int" | "uint" | "bool" | "json" | ...
     current_value: Any = None
@@ -94,10 +95,12 @@ def _validate_scan_target(kind: str, url: str, topic: str = "",
     """
     from . import create_source
     probe_params = dict(params or {})
-    # constructors validate protocol-specific maps; the scan carries no map
-    # yet, so inject a minimal valid probe map purely for validation.
+    # Constructors validate protocol-specific maps. A new OPC UA editor sends
+    # an explicit empty map before browsing, so replace only that empty draft;
+    # malformed mappings must still fail the production constructor checks.
     if kind == "opcua":
-        probe_params.setdefault("node_map", {"probe": "i=2258"})
+        if not probe_params.get("node_map"):
+            probe_params["node_map"] = {"probe": "i=2258"}
     elif kind == "modbus":
         probe_params.setdefault("register_map", {"probe": {
             "area": "holding_registers", "address": 0, "type": "uint16"}})
@@ -310,6 +313,142 @@ async def scan_opcua(url: str, params: dict[str, Any],
 
 
 # --------------------------------------------------------------------------- #
+# Shared JSON profiling + REST discovery
+# --------------------------------------------------------------------------- #
+
+_JSON_MAX_DEPTH = 8
+_JSON_MAX_FIELDS = 256
+_REST_RECORD_SAMPLE_CAP = 8
+_REST_PATH_CAP = 16
+
+
+def _json_scalars(value: Any, prefix: str = "", depth: int = 0):
+    """Yield dotted scalar paths without guessing array indexes."""
+    budget = [_JSON_MAX_FIELDS]
+
+    def walk(current: Any, base: str, level: int):
+        if not isinstance(current, dict) or level >= _JSON_MAX_DEPTH or budget[0] <= 0:
+            return
+        for key, item in current.items():
+            if budget[0] <= 0:
+                return
+            if not isinstance(key, str) or not key or "." in key:
+                continue
+            path = f"{base}.{key}" if base else key
+            if isinstance(item, dict):
+                yield from walk(item, path, level + 1)
+            elif not isinstance(item, list):
+                budget[0] -= 1
+                yield path, item
+    yield from walk(value, prefix, depth)
+
+
+def _timestamp_candidate(value: Any) -> bool:
+    from .mqtt import _timestamp
+    try:
+        _timestamp(value)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+    return True
+
+
+def _timestamp_paths(records: list[dict[str, Any]]) -> list[str]:
+    candidates: dict[str, bool] = {}
+    for record in records[:_REST_RECORD_SAMPLE_CAP]:
+        # REST records are nested; MQTT observation stores the same bounded
+        # scalar paths in a flat ``{"meta.ts": value}`` dictionary.
+        scalars = dict(_json_scalars(record))
+        scalars.update({
+            path: value for path, value in record.items()
+            if isinstance(path, str) and path and path not in scalars
+        })
+        for path, value in scalars.items():
+            # Every finite number can technically become a 1970-era datetime;
+            # do not advertise ordinary sensor readings as timestamp choices.
+            plausible_epoch = isinstance(value, (int, float)) and not isinstance(value, bool) \
+                and 946_684_800 <= value <= 4_102_444_800
+            if isinstance(value, str) or plausible_epoch:
+                if _timestamp_candidate(value):
+                    candidates[path] = True
+    return sorted(candidates)
+
+
+def _record_paths(document: Any) -> list[tuple[str, list[dict[str, Any]]]]:
+    candidates: list[tuple[str, list[dict[str, Any]]]] = []
+    queue: list[tuple[str, Any]] = [("", document)]
+    visited = 0
+    while queue and len(candidates) < _REST_PATH_CAP and visited < _JSON_MAX_FIELDS:
+        path, value = queue.pop(0)
+        visited += 1
+        if isinstance(value, list):
+            records = [item for item in value[:_REST_RECORD_SAMPLE_CAP]
+                       if isinstance(item, dict)]
+            if records:
+                candidates.append((path, records))
+        elif isinstance(value, dict):
+            queue.extend(
+                (f"{path}.{key}" if path else key, item)
+                for key, item in value.items()
+                if isinstance(key, str) and key and "." not in key
+                and isinstance(item, (dict, list))
+            )
+    return candidates
+
+
+def profile_rest_document(document: Any, *, max_points: int = DEFAULT_MAX_POINTS
+                          ) -> tuple[list[DiscoveredPoint], list[str]]:
+    """Return finite numeric fields from bounded object-array record sets."""
+    candidates = _record_paths(document)
+    if not candidates:
+        raise OxError("disc_rest_no_records")
+    points: list[DiscoveredPoint] = []
+    record_paths = [path for path, _ in candidates]
+    for record_path, records in candidates:
+        timestamps = _timestamp_paths(records)
+        for path, value in _json_scalars(records[0]):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value):
+                continue
+            field_path = f"{record_path}.{path}" if record_path else path
+            points.append(DiscoveredPoint(
+                ref=f"rest:{record_path or '$'}:{path}",
+                path=field_path,
+                value_type="float" if isinstance(value, float) else "int",
+                current_value=value,
+                evidence={
+                    "protocol": "rest", "response_path": record_path,
+                    "field_path": path, "timestamp_fields": timestamps,
+                    "record_path_candidates": record_paths, "mappable": bool(timestamps),
+                },
+            ))
+            if len(points) >= max_points:
+                return points, record_paths
+    if not points:
+        raise OxError("disc_rest_no_numeric")
+    return points, record_paths
+
+
+async def scan_rest(spec: SourceSpec, *, max_points: int = DEFAULT_MAX_POINTS,
+                    now: datetime | None = None) -> list[DiscoveredPoint]:
+    """Read one real 60-second REST sample through the production connector."""
+    from .rest import RestSource
+    max_points = _guard_max_points(max_points)
+    source = RestSource(spec)
+    try:
+        end = now or datetime.now(UTC)
+        window_end = end.replace(microsecond=0)
+        document = await source.fetch_json(window_end - timedelta(seconds=60), window_end)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        raise OxError("disc_rest_request", exc_type=type(exc).__name__) from exc
+    finally:
+        await source.aclose()
+    points, _ = profile_rest_document(document, max_points=max_points)
+    return points
+
+
+# --------------------------------------------------------------------------- #
 # Modbus discovery
 # --------------------------------------------------------------------------- #
 
@@ -325,12 +464,10 @@ async def scan_modbus(url: str, unit_id: int,
                       ranges: list[dict[str, Any]],
                       *, timeout_s: float = 10.0,
                       max_points: int = DEFAULT_MAX_POINTS) -> list[DiscoveredPoint]:
-    """Bulk-read requested ranges; keep addresses that look live (heuristic).
+    """Read requested ranges and retain every readable raw address.
 
-    The addresses returned are *candidates*: a constant-zero or all-same range
-    is filtered, but a silent device still yields constant values. The result
-    is honestly flagged ``heuristic: true`` — the HMI shows a hint badge and
-    the operator confirms mapping manually.
+    Constants are candidates, not faults. Decoding remains an explicit operator
+    decision; the single sample never establishes engineering semantics.
     """
     max_points = _guard_max_points(max_points)
     _validate_scan_target("modbus", url, params={"unit_id": unit_id})
@@ -406,13 +543,8 @@ async def scan_modbus(url: str, unit_id: int,
                 if not isinstance(values, list) or len(values) < count:
                     raise OxError("disc_modbus_area_incomplete", area=area, start=start)
             is_coil_area = area in ("coils", "discrete_inputs")
-            if is_coil_area:
-                distinct = set(bool(b) for b in bits[:count])
-            else:
-                distinct = set(values[:count])  # type: ignore[arg-type]
-            if len(distinct) <= 1:
-                # constant range: dead band — no live signal evidence
-                continue
+            raw_range: list[Any] = list(bits[:count] if is_coil_area else values[:count])
+            constant = len(set(raw_range)) <= 1
             for offset in range(count):
                 if len(points) >= max_points:
                     break
@@ -421,7 +553,7 @@ async def scan_modbus(url: str, unit_id: int,
                     value_type = "bool"
                 else:
                     value = values[offset]
-                    value_type = "uint"
+                    value_type = "uint16"
                 prefix = _MODBUS_AREAS[area]
                 address = start + offset
                 points.append(DiscoveredPoint(
@@ -430,8 +562,12 @@ async def scan_modbus(url: str, unit_id: int,
                     value_type=value_type,
                     current_value=value,
                     evidence={
-                        "heuristic": True,
-                        "raw": value,
+                        "protocol": "modbus", "heuristic": True,
+                        "raw": value, "area": area, "address": address,
+                        "constant": constant, "mappable": True,
+                        "data_type": "bool" if is_coil_area else "uint16",
+                        "scale": 1, "offset": 0, "word_order": "big",
+                        "decode_confirmed": False,
                     },
                 ))
             if len(points) >= max_points:
@@ -486,11 +622,15 @@ def _mqtt_payload_profile(payload: bytes) -> tuple[str, Any]:
 async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
                     credentials: dict[str, str],
                     *, timeout_s: float = 10.0,
-                    max_points: int = DEFAULT_MAX_POINTS) -> list[DiscoveredPoint]:
+                    max_points: int = DEFAULT_MAX_POINTS,
+                    qos: int = 0) -> list[DiscoveredPoint]:
     """Subscribe to a wildcard and observe topics for a short window."""
     max_points = _guard_max_points(max_points)
+    if isinstance(qos, bool) or not isinstance(qos, int) or qos not in (0, 1, 2):
+        raise OxError("cfg_source_qos")
     _validate_scan_target("mqtt", url, topic=_topic_prefix_to_filter(topic_prefix),
-                          params={"timeout_s": timeout_s}, credentials=credentials)
+                          params={"timeout_s": timeout_s, "qos": qos},
+                          credentials=credentials)
     if not isinstance(observe_s, (int, float)) or isinstance(observe_s, bool) \
             or not math.isfinite(observe_s):
         raise OxError("disc_mqtt_observe_finite")
@@ -515,23 +655,29 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
         payload = bytes(message.payload or b"")
         if len(payload) > 1_048_576:
             return
+        value_type, preview = _mqtt_payload_profile(payload)
+        document: Any = None
+        if value_type == "json":
+            try:
+                document = json.loads(payload)
+            except (UnicodeDecodeError, ValueError):
+                document = None
         entry = topics.get(topic)
         if entry is None:
             if len(topics) >= max_points:
                 return
-            value_type, preview = _mqtt_payload_profile(payload)
-            topics[topic] = {
-                "msg_count": 1,
-                "value_type": value_type,
-                "value": preview,
-                "last_ts": datetime.now(UTC).isoformat(),
-            }
-        else:
-            entry["msg_count"] += 1
-            value_type, preview = _mqtt_payload_profile(payload)
-            entry["value"] = preview
-            entry["value_type"] = value_type
-            entry["last_ts"] = datetime.now(UTC).isoformat()
+            entry = topics[topic] = {"msg_count": 0, "documents": {}}
+        entry["msg_count"] += 1
+        entry["value_type"] = value_type
+        entry["value"] = preview
+        entry["last_ts"] = datetime.now(UTC).isoformat()
+        entry["payload_preview"] = payload[:_MQTT_PAYLOAD_PREVIEW].decode(
+            "utf-8", errors="replace")
+        if isinstance(document, dict) and len(entry["documents"]) < 16:
+            for path, value in _json_scalars(document):
+                if len(entry["documents"]) >= 16:
+                    break
+                entry["documents"][path] = value
 
     try:
         async with aiomqtt.Client(
@@ -539,7 +685,7 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
             timeout=max(timeout_s, _MQTT_CONNECT_TIMEOUT_S),
             tls_context=tls_context,
         ) as client:
-            await client.subscribe(topic_filter)
+            await client.subscribe(topic_filter, qos=qos)
             async for _ in _mqtt_observe(client, _on_message, observe_s):
                 pass
     except asyncio.CancelledError:
@@ -547,20 +693,43 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
     except Exception as exc:
         raise OxError("disc_mqtt_connect", exc_type=type(exc).__name__) from exc
 
-    points = [
-        DiscoveredPoint(
-            ref=topic,
-            path=topic,
-            value_type=info["value_type"],
-            current_value=info["value"],
-            evidence={
-                "msg_count": info["msg_count"],
-                "last_seen": info["last_ts"],
-            },
-        )
-        for topic, info in sorted(topics.items())
-    ]
-    return points
+    points: list[DiscoveredPoint] = []
+    for topic, info in sorted(topics.items()):
+        documents = info["documents"]
+        timestamps = _timestamp_paths([documents])
+        for field_path, value in sorted(documents.items()):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value):
+                continue
+            if len(points) >= max_points:
+                return points
+            points.append(DiscoveredPoint(
+                ref=f"mqtt:{topic}:{field_path}", path=f"{topic} · {field_path}",
+                value_type="float" if isinstance(value, float) else "int",
+                current_value=value,
+                evidence={
+                    "protocol": "mqtt", "topic": topic, "response_path": "",
+                    "field_path": field_path, "timestamp_fields": timestamps,
+                    "msg_count": info["msg_count"], "last_seen": info["last_ts"],
+                    "payload_preview": info.get("payload_preview", ""),
+                    "mappable": bool(timestamps),
+                    **({} if timestamps else {"observation_reason": "no_timestamp"}),
+                },
+            ))
+        if not any(point.evidence.get("topic") == topic for point in points):
+            points.append(DiscoveredPoint(
+                ref=f"mqtt:{topic}:$payload", path=topic,
+                value_type=info["value_type"], current_value=info["value"],
+                evidence={
+                    "protocol": "mqtt", "topic": topic, "mappable": False,
+                    "msg_count": info["msg_count"], "last_seen": info["last_ts"],
+                    "timestamp_fields": timestamps,
+                    "observation_reason": "no_timestamp" if documents and timestamps == []
+                    else "non_json_or_no_numeric",
+                    "payload_preview": info.get("payload_preview", ""),
+                },
+            ))
+    return points[:max_points]
 
 
 async def _mqtt_observe(client: Any, on_message: Any, observe_s: float):

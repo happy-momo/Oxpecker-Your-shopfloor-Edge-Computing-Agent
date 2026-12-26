@@ -91,7 +91,7 @@ def test_ack_with_note_persists_and_feeds_feedback(tmp_path: Path) -> None:
     assert len(alerts) == 1
     ts_val = alerts[0]["ts"]
     # ack through the HTTP endpoint with a handling note
-    r = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack", json={"ts": ts_val,
+    r = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack", json={"ts": ts_val, "operator": "operator",
                                                                "note": "replaced coupling"})
     assert r.json()["ok"] is True and r.json()["data"]["acked"] is True
     # note persisted on the alert
@@ -109,7 +109,8 @@ def test_ack_writes_runlog(tmp_path: Path) -> None:
     c = _client(tmp_path)
     alerts = c.get("/api/assets/pump1/alerts").json()["data"]
     ts_val = alerts[0]["ts"]
-    c.post(f"/api/assets/pump1/alerts/{ts_val}/ack", json={"ts": ts_val, "note": "ok"})
+    c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
+               json={"ts": ts_val, "note": "ok", "operator": "operator"})
     rl = c.get("/api/assets/pump1/runlog", params={"limit": 10}).json()["data"]["rows"]
     assert any(e.get("kind") == "ack" for e in rl)
     ack_rows = [e for e in rl if e.get("kind") == "ack"]
@@ -119,7 +120,8 @@ def test_ack_writes_runlog(tmp_path: Path) -> None:
 def test_ack_all_fleet_endpoint(tmp_path: Path) -> None:
     _seed_alerts(tmp_path, n=3, subject="warn")
     c = _client(tmp_path)
-    r = c.post("/api/alerts/ack-all", json={"subject": "warn", "note": "storm passed"})
+    r = c.post("/api/alerts/ack-all", json={"subject": "warn", "note": "storm passed",
+                                                "operator": "operator"})
     assert r.json()["ok"] is True
     assert r.json()["data"]["acked"] == 3
     alerts = c.get("/api/assets/pump1/alerts").json()["data"]
@@ -279,6 +281,16 @@ def test_threshold_patch_validates_and_persists(tmp_path: Path) -> None:
     assert any(x.get("kind") == "threshold_edit" for x in rl.json()["data"]["rows"])
 
 
+def test_threshold_patch_synchronizes_generated_asset_profile(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                json={"norm_min": 10, "norm_max": 65, "warn_max": 70, "crit_max": 75})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    profile = c.app.state.edge.store.read_asset_md("pump1")
+    assert "normal=[10.0,65.0]" in profile
+    assert "warn=[-inf,70]" in profile
+
+
 def test_threshold_patch_updates_normal_bounds(tmp_path: Path) -> None:
     c = _client(tmp_path)
     r = c.patch("/api/assets/pump1/metrics/temp/thresholds",
@@ -292,6 +304,134 @@ def test_threshold_patch_updates_normal_bounds(tmp_path: Path) -> None:
     raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     metric = raw["assets"][0]["metrics"][0]
     assert metric["norm_min"] == 40 and metric["norm_max"] == 70
+
+
+def test_calibration_returns_complete_uat_candidate_and_replaces_old_bounds(
+        tmp_path: Path) -> None:
+    """The original two-sided suggestion conflict must be resolved by the
+    same response, not by asking the engineer to derive a missing normal band."""
+    c = _client(tmp_path)
+    snapshots = c.app.state.edge.store.snapshots_dir("pump1")
+    for i in range(10):
+        snapshots.joinpath(f"calibration-{i:02}.json").write_text(json.dumps({
+            "status": "healthy",
+            "metrics": [{"key": "temp", "n": 30, "p50": 0.303,
+                         "p95": 0.343, "std": 0.028, "min": 0.25}],
+        }), encoding="utf-8")
+    r = c.get("/api/assets/pump1/metrics/temp/calibration")
+    assert r.status_code == 200 and r.json()["ok"] is True
+    data = r.json()["data"]
+    assert data["sufficient"] is True and data["total_samples"] == 300
+    suggest = data["suggest"]
+    assert set(suggest) == {"norm_min", "norm_max", "warn_min", "warn_max",
+                            "crit_min", "crit_max"}
+    assert suggest["norm_min"] is not None
+    from oxpecker.server.band_check import validate_band_overlap
+    assert validate_band_overlap(suggest) is None
+    # Reproduce the old normal band without the old alarm bounds (the latter
+    # would conflict with it even at config-load time). Merging only warn/crit
+    # from the response then retains the conflict and must remain rejected.
+    raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    raw["assets"][0]["metrics"][0].update({
+        "norm_min": 0.1385, "norm_max": 0.4155,
+        "warn_min": None, "warn_max": None,
+        "crit_min": None, "crit_max": None,
+    })
+    (tmp_path / "config.json").write_text(json.dumps(raw), encoding="utf-8")
+    from oxpecker.server.app import create_app
+    c = TestClient(create_app(tmp_path / "config.json", gateway=_Stub2()))
+    legacy = c.patch("/api/assets/pump1/metrics/temp/thresholds", json={
+        name: suggest[name] for name in ("warn_min", "warn_max", "crit_min", "crit_max")})
+    assert legacy.json()["ok"] is False
+    saved = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                    json={**suggest, "replace": True})
+    assert saved.json()["ok"] is True, saved.text
+    assert saved.json()["data"]["metric"]["norm_min"] == suggest["norm_min"]
+    profile = c.app.state.edge.store.read_asset_md("pump1")
+    assert f"normal=[{suggest['norm_min']},{suggest['norm_max']}]" in profile
+
+
+def test_threshold_replacement_clears_bounds_without_changing_legacy_nulls(
+        tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    keep = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                   json={"warn_max": None})
+    assert keep.json()["ok"] is True
+    assert keep.json()["data"]["changed"] == {}
+    assert keep.json()["data"]["metric"]["warn_max"] == 68
+    replaced = c.patch("/api/assets/pump1/metrics/temp/thresholds", json={
+        "replace": True, "norm_min": 1, "norm_max": 2,
+        "warn_max": 3, "crit_max": 4,
+    })
+    assert replaced.json()["ok"] is True, replaced.text
+    metric = replaced.json()["data"]["metric"]
+    assert metric["warn_min"] is None and metric["crit_min"] is None
+    raw = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert raw["assets"][0]["metrics"][0].get("warn_min") is None
+    assert raw["assets"][0]["metrics"][0].get("crit_min") is None
+
+
+def test_threshold_replacement_rejects_bad_snapshot_without_side_effects(
+        tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    cfg_path = tmp_path / "config.json"
+    old_config = cfg_path.read_bytes()
+    old_profile = c.app.state.edge.store.asset_md("pump1").read_bytes()
+    old_audit = c.app.state.edge.store.runlog_path("pump1").read_bytes() \
+        if c.app.state.edge.store.runlog_path("pump1").exists() else b""
+    rejected = c.patch("/api/assets/pump1/metrics/temp/thresholds", json={
+        "replace": True, "norm_min": 0, "norm_max": 10, "crit_max": 5,
+    })
+    assert rejected.json()["ok"] is False
+    assert cfg_path.read_bytes() == old_config
+    assert c.app.state.edge.store.asset_md("pump1").read_bytes() == old_profile
+    assert c.app.state.edge.config.asset("pump1").metric("temp").crit_max == 73
+    current_audit = c.app.state.edge.store.runlog_path("pump1").read_bytes() \
+        if c.app.state.edge.store.runlog_path("pump1").exists() else b""
+    assert current_audit == old_audit
+
+
+def test_threshold_replacement_persist_failure_has_no_side_effects(
+        tmp_path: Path, monkeypatch) -> None:
+    c = _client(tmp_path)
+    cfg_path = tmp_path / "config.json"
+    old_config = cfg_path.read_bytes()
+    old_profile = c.app.state.edge.store.asset_md("pump1").read_bytes()
+
+    def fail_commit(*args, **kwargs):
+        raise RuntimeError("injected configuration commit failure")
+
+    monkeypatch.setattr("oxpecker.core.asset_store.persist_config_json", fail_commit)
+    response = c.patch("/api/assets/pump1/metrics/temp/thresholds",
+                       json={"replace": True, "warn_max": 70, "crit_max": 75})
+    assert response.json()["ok"] is False
+    assert response.json()["code"] == "cfg_persist_failed"
+    assert cfg_path.read_bytes() == old_config
+    assert c.app.state.edge.store.asset_md("pump1").read_bytes() == old_profile
+    assert c.app.state.edge.config.asset("pump1").metric("temp").warn_max == 68
+    backups = list(tmp_path.glob("config.json.bak-*"))
+    assert backups and all(p.read_bytes() == old_config for p in backups)
+
+
+def test_calibration_insufficient_and_invalid_snapshot_stats(tmp_path: Path) -> None:
+    c = _client(tmp_path)
+    r = c.get("/api/assets/pump1/metrics/temp/calibration").json()["data"]
+    assert r["sufficient"] is False and r["needed"] == 10
+    snapshots = c.app.state.edge.store.snapshots_dir("pump1")
+    for i in range(10):
+        snapshots.joinpath(f"calibration-{i:02}.json").write_text(json.dumps({
+            "status": "offline" if i == 0 else "healthy",
+            "metrics": [{"key": "temp", "n": 5, "p50": 1,
+                         "p95": 1, "std": 0, "min": 0}],
+        }), encoding="utf-8")
+    r = c.get("/api/assets/pump1/metrics/temp/calibration").json()["data"]
+    assert r["sufficient"] is False and r["snapshots"] == 9
+    for i in range(10):
+        snapshots.joinpath(f"calibration-{i:02}.json").write_text(json.dumps({
+            "status": "healthy", "metrics": [{"key": "temp", "n": 30}],
+        }), encoding="utf-8")
+    r = c.get("/api/assets/pump1/metrics/temp/calibration").json()["data"]
+    assert r["sufficient"] is False and "percentile" in r["reason"]
 
 
 def test_threshold_patch_rejects_normal_bounds_that_conflict_with_critical(

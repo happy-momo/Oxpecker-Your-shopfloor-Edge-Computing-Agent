@@ -37,8 +37,11 @@ import MetricBand from '../../components/MetricBand.vue'
 import type { ThresholdBands } from '../../api'
 import type { MetricSpecMeta } from '../../theme/meta'
 import {
+  calibrationForm,
   findThresholdBandInversion,
   parseThresholdField as parseField,
+  THRESHOLD_FIELDS,
+  type ThresholdForm,
 } from './thresholdField'
 
 const props = defineProps<{ assetId: string }>()
@@ -171,17 +174,8 @@ watch(() => props.assetId, (v, o) => {
 watch(() => rt.authEpoch, () => { if (loadError.value) load() })
 
 // ------------------------------------------------- inline threshold editing --
-interface EditForm {
-  norm_min: string
-  norm_max: string
-  warn_min: string
-  warn_max: string
-  crit_min: string
-  crit_max: string
-}
-const FIELDS: Array<keyof EditForm> = [
-  'norm_min', 'norm_max', 'warn_min', 'warn_max', 'crit_min', 'crit_max',
-]
+type EditForm = ThresholdForm
+const FIELDS = THRESHOLD_FIELDS
 const FIELD_LABEL_KEY: Record<keyof EditForm, string> = {
   norm_min: 'asset.normMin', norm_max: 'asset.normMax',
   warn_min: 'asset.warnMin', warn_max: 'asset.warnMax',
@@ -196,6 +190,8 @@ const saving = ref(false)
 
 function openEdit(m: MetricSpecMeta): void {
   editKey.value = m.key
+  calibrationMode.value = false
+  calibrationNote.value = ''
   for (const f of FIELDS) {
     const v = m[f]
     editForm[f] = typeof v === 'number' && Number.isFinite(v) ? String(v) : ''
@@ -204,6 +200,9 @@ function openEdit(m: MetricSpecMeta): void {
 
 function resetEdit(): void {
   editKey.value = ''
+  calibrationMode.value = false
+  calibrationNote.value = ''
+  calibrationNotice.value = ''
   for (const f of FIELDS) editForm[f] = ''
 }
 
@@ -230,6 +229,7 @@ const formError = computed<string>(() => {
   const get = (f: keyof EditForm): number | null | 'bad' => {
     const p = parseField(editForm[f])
     if (p.kind === 'empty') {
+      if (calibrationMode.value) return null
       const cur = spec[f]
       return typeof cur === 'number' && Number.isFinite(cur) ? cur : null
     }
@@ -265,12 +265,13 @@ async function saveEdit(): Promise<void> {
   if (!editKey.value || !props.assetId || saving.value) return
   // payload: only the touched fields (empty = keep current), mirroring the
   // old Assets.vue behavior and the server's partial-patch contract
-  const body: ThresholdBands = {}
+  const body: ThresholdBands = calibrationMode.value ? { replace: true } : {}
   for (const f of FIELDS) {
     const p = parseField(editForm[f])
     if (p.kind === 'ok') body[f] = p.v
+    else if (p.kind === 'empty' && calibrationMode.value) body[f] = null
   }
-  if (!Object.keys(body).length) {
+  if (!calibrationMode.value && !Object.keys(body).length) {
     toast(t('asset.noChangedValues'), 'warn')
     resetEdit()
     return
@@ -289,6 +290,7 @@ async function saveEdit(): Promise<void> {
       specs.value = specs.value.map((m) =>
         m.key === editKey.value && merged ? { ...m, ...merged } : { ...m })
       syncStoreSpecs()
+      await load()
       resetEdit()
     } else {
       toast(t('asset.noActualChange'), 'warn')
@@ -323,29 +325,40 @@ function syncStoreSpecs(): void {
 // shown next to the fields for review.
 const calibrating = ref('')          // metric key currently fetching a suggestion
 const calibrationNote = ref('')      // basis line rendered inside the editor
+const calibrationMode = ref(false)
+const calibrationNotice = ref('')
 
 async function applySuggestion(m: MetricSpecMeta): Promise<void> {
   if (calibrating.value || !props.assetId) return
   calibrating.value = m.key
+  calibrationNotice.value = ''
+  if (editKey.value !== m.key) {
+    editKey.value = m.key
+    calibrationMode.value = false
+    calibrationNote.value = ''
+  }
   try {
     const s = await suggestCalibration(props.assetId, m.key)
     const d = (s as any)?.data ?? s
-    if (!d?.sufficient || !d?.suggest) {
-      calibrationNote.value = t('asset.calibInsufficient', {
-        n: d?.snapshots ?? 0, need: d?.needed ?? '—',
-      })
+    if (!d?.sufficient) {
+      calibrationNote.value = ''
+      calibrationNotice.value = d?.reason
+        ? t('asset.calibInsufficientSamples', { n: d.total_samples ?? 0, need: d.needed_samples ?? '—' })
+        : t('asset.calibInsufficient', { n: d?.snapshots ?? 0, need: d?.needed ?? '—' })
       return
     }
-    if (editKey.value !== m.key) openEdit(m)
-    const sg = d.suggest as Record<string, number | undefined>
-    for (const f of FIELDS) {
-      const v = sg[f]
-      if (typeof v === 'number' && Number.isFinite(v)) editForm[f] = String(v)
+    const form = d.suggest ? calibrationForm(d.suggest) : null
+    if (!form) {
+      calibrationNote.value = ''
+      calibrationNotice.value = t('asset.calibNoValidCandidate')
+      return
     }
+    Object.assign(editForm, form)
+    calibrationMode.value = true
     const b = d.basis
     calibrationNote.value = b
       ? t('asset.calibBasis', {
-          n: d.total_samples ?? '—', p95: fmtNum(b.p95), std: fmtNum(b.std),
+          n: d.total_samples ?? '—', p50: fmtNum(b.p50), p95: fmtNum(b.p95), std: fmtNum(b.std),
         })
       : ''
   } catch (e) {
@@ -560,8 +573,12 @@ async function submitFeedback(): Promise<void> {
                     <span v-if="fieldError(f)" class="ts-err">{{ fieldError(f) }}</span>
                   </label>
                 </div>
-                <p v-if="calibrationNote" class="ts-rule ts-calib-note mono">{{ calibrationNote }}</p>
-                <p class="ts-rule">{{ $t('asset.ruleNote') }}</p>
+                <p v-if="calibrationNotice" class="ts-rule" role="status">{{ calibrationNotice }}</p>
+                <template v-if="calibrationMode">
+                  <p class="ts-rule ts-calib-note">{{ $t('asset.calibReplaceNote') }}</p>
+                  <p v-if="calibrationNote" class="ts-rule ts-calib-note mono">{{ calibrationNote }}</p>
+                </template>
+                <p class="ts-rule">{{ $t(calibrationMode ? 'asset.calibRuleNote' : 'asset.ruleNote') }}</p>
                 <p v-if="formError" class="ts-err ts-err-form" role="alert">{{ formError }}</p>
                 <div class="ts-editor-foot">
                   <button type="button" class="ts-btn" @click="resetEdit">{{ $t('common.cancel') }}</button>

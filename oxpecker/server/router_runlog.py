@@ -31,7 +31,8 @@ def _actor(operator: str) -> str:
 
     The shared-PIN terminal cannot authenticate individuals; the signature is
     the shift-crew attribution layer (WHO handled the 03:00 critical) — an
-    audit enrichment, not an identity claim. Empty keeps legacy "hmi".
+    audit attribution, not an identity claim. Other write actions may still
+    omit a signature; acknowledgement validates it before calling this helper.
     """
     from .alerts import clean_operator
     name = clean_operator(operator)
@@ -59,7 +60,7 @@ class FeedbackIn(BaseModel):
     # surface) and onto every SSE subscriber; an unbounded 10MB note is a
     # memory/disk/bandwidth lever. 2000 chars covers any real operator note.
     note: str = Field(..., min_length=1, max_length=2000)
-    # optional operator signature (HMI enforces it; API stays compatible)
+    # optional on the standalone feedback API (ack requires a signature)
     operator: str = Field(default="", max_length=64)
 
 
@@ -151,12 +152,24 @@ async def list_alerts(request: Request, asset_id: str, include_acked: bool = Fal
     return ok(data=_list(state, asset_id, include_acked=include_acked))
 
 
+def _ack_operator(body: AckIn | AckAllIn | None) -> str:
+    """Return the sanitized, required acknowledgement signature."""
+    from .alerts import clean_operator
+    return clean_operator(body.operator if body else "")
+
+
+def _operator_required() -> Any:
+    return fail(_MSG["ack_operator_required"], status=400,
+                code="ack_operator_required")
+
+
 class AckIn(BaseModel):
     ts: float
     # how the alert was handled — persisted on the alert AND fed to the learn
     # loop via the feedback ledger, closing the alert→action→knowledge chain
     note: str = Field(default="", max_length=2000)
-    # WHO handled it — persisted as ack_by + runlog actor (shift-crew audit)
+    # WHO handled it — persisted as ack_by + runlog actor (shift-crew audit).
+    # Empty is rejected after sanitation, including a missing request body.
     operator: str = Field(default="", max_length=64)
 
 
@@ -167,7 +180,9 @@ async def ack_alert(request: Request, asset_id: str, ts: float, body: AckIn | No
         return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
     started = time.time()
     note = (body.note.strip() if body and body.note else "")
-    operator = (body.operator if body else "")
+    operator = _ack_operator(body)
+    if not operator:
+        return _operator_required()
     from .alerts import acknowledge
     ok_res = await acknowledge(state, asset_id, ts, note=note, operator=operator)
     # audit: who acknowledged what, when, and (optionally) how it was handled.
@@ -200,7 +215,9 @@ async def ack_all(request: Request, asset_id: str, body: AckAllIn | None = None)
     started = time.time()
     subject = body.subject if body and body.subject else None
     note = (body.note.strip() if body and body.note else "")
-    operator = (body.operator if body else "")
+    operator = _ack_operator(body)
+    if not operator:
+        return _operator_required()
     from .alerts import acknowledge_many
     n = await acknowledge_many(state, asset_id, subject=subject, note=note, operator=operator)
     from ..core.runlog import log_run_event
@@ -223,7 +240,9 @@ async def ack_all_fleet(request: Request, body: AckAllIn | None = None) -> Any:
     started = time.time()
     subject = body.subject if body and body.subject else None
     note = (body.note.strip() if body and body.note else "")
-    operator = (body.operator if body else "")
+    operator = _ack_operator(body)
+    if not operator:
+        return _operator_required()
     from .alerts import acknowledge_many
     total = 0
     from ..core.runlog import log_run_event

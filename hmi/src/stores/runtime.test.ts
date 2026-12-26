@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { api } from '../api/http'
 import { useRuntime, type AlertRec, type AssetCard } from './runtime'
+import { ackDialogTargetKey } from '../components/ackDraft'
 
 vi.mock('../api/http', () => ({
   api: { get: vi.fn(), post: vi.fn() },
@@ -89,6 +90,25 @@ describe('runtime alert loading', () => {
   })
 })
 
+describe('acknowledgement draft identity', () => {
+  const target = { asset_id: 'pump1', ts: 1 }
+
+  it('does not treat an equivalent recreated asset array as a new target', () => {
+    expect(ackDialogTargetKey(null, ['pump1'], false, undefined)).toBe(
+      ackDialogTargetKey(null, ['pump1'], false, undefined))
+  })
+
+  it('changes identity when the operator switches alert or bulk scope', () => {
+    const initial = ackDialogTargetKey(target, undefined, false, undefined)
+    expect(ackDialogTargetKey({ ...target, ts: 2 }, undefined, false, undefined))
+      .not.toBe(initial)
+    expect(ackDialogTargetKey(null, ['fan1'], false, undefined))
+      .not.toBe(ackDialogTargetKey(null, ['pump1'], false, undefined))
+    expect(ackDialogTargetKey(null, ['pump1'], false, 'warn'))
+      .not.toBe(ackDialogTargetKey(null, ['pump1'], false, 'critical'))
+  })
+})
+
 describe('bulk ack mirrors the store, not just the server ledger', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -114,10 +134,10 @@ describe('bulk ack mirrors the store, not just the server ledger', () => {
     vi.mocked(ackAllFleet).mockResolvedValueOnce({ acked: 3 })
 
     // subject filter — only the offline-subject rows should flip
-    const total = await rt.acknowledgeFleet('offline', '')
+    const total = await rt.acknowledgeFleet('offline', '', '值班员')
 
     expect(total).toBe(3)
-    expect(ackAllFleet).toHaveBeenCalledWith('', 'offline', '')
+    expect(ackAllFleet).toHaveBeenCalledWith('', 'offline', '值班员')
     expect(a1.acked).toBe(true)
     expect(a2.acked).toBe(true)
     expect(acked.acked).toBe(true)          // already acked — untouched
@@ -136,11 +156,11 @@ describe('bulk ack mirrors the store, not just the server ledger', () => {
     rt.alerts = [a1, a2]
     vi.mocked(ackAllAsset).mockResolvedValue({ acked: 1 })
 
-    const total = await rt.acknowledgeMany(['pump1'], null, '已处理')
+    const total = await rt.acknowledgeMany(['pump1'], null, '已处理', '值班员')
 
     expect(total).toBe(1)
     expect(ackAllAsset).toHaveBeenCalledTimes(1)
-    expect(ackAllAsset).toHaveBeenCalledWith('pump1', null, '已处理', '')
+    expect(ackAllAsset).toHaveBeenCalledWith('pump1', null, '已处理', '值班员')
     expect(a1.acked).toBe(true)
     expect((a1 as any).ack_note).toBe('已处理')
     expect(a1.acked_at).toEqual(expect.any(Number))

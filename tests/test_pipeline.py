@@ -115,6 +115,31 @@ def test_asset_store_materializes_profile(tmp_path: Path) -> None:
     assert "vibration" in md
 
 
+def test_asset_profile_is_regenerated_with_backup_without_touching_memory(
+        tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    store = AssetStore(tmp_path)
+    asset = make_asset()
+    path = store.ensure_asset(asset)
+    store.write_memory_md(asset.asset_id, "# Existing operator knowledge\n")
+    path.write_text("# Manually edited legacy profile\n", encoding="utf-8")
+
+    updated = replace(asset, description="Current configured description",
+                      scenario_notes=["night shift"],
+                      downtime_windows=[{"start": "2026-01-01T00:00:00Z",
+                                         "end": "2026-01-01T01:00:00Z"}])
+    store.ensure_asset(updated)
+
+    profile = path.read_text(encoding="utf-8")
+    assert "Current configured description" in profile
+    assert "night shift" in profile and "Planned Downtime" in profile
+    assert store.read_memory_md(asset.asset_id) == "# Existing operator knowledge\n"
+    backups = list(path.parent.glob("ASSET.md.bak-*"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "# Manually edited legacy profile\n"
+
+
 def test_report_archive_without_llm(tmp_path: Path) -> None:
     """Archiving writes report.md + snapshot.json even with a stub gateway."""
     from oxpecker.report.generator import ReportGenerator

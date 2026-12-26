@@ -14,7 +14,6 @@ from fastapi import Request
 from pydantic import BaseModel
 
 from ..analytics.gates import gate_snapshot_for_read
-from ..core.asset_store import persist_config_json
 from ..core.ledger_migrate import normalize_records
 from .deps import AppState
 from .schemas import asset_to_dict, fail, metric_to_dict, ok, source_to_dict
@@ -190,6 +189,7 @@ async def asset_metadata(request: Request, asset_id: str) -> Any:
 # SSH + JSON edit + restart. Writes are validated, atomic, and audited.
 # --------------------------------------------------------------------------- #
 class ThresholdIn(BaseModel):
+    replace: bool = False
     norm_min: float | None = None
     norm_max: float | None = None
     warn_min: float | None = None
@@ -318,24 +318,12 @@ async def suggest_calibration(request: Request, asset_id: str, key: str) -> Any:
                         "reason": "no percentile stats in snapshots"})
 
     std = _median(stds) if stds else max(1e-9, (_median(p95s) - _median(p50s)) / 1.645)
-    warn_max = round(_median(p95s) + 0.5 * std, 4)
-    crit_max = round(_median(p95s) + 2.0 * std, 4)
-    # degenerate guard: a near-constant signal could make warn==crit; keep a
-    # visible separation so the chart zones and level logic stay meaningful
-    if crit_max <= warn_max:
-        crit_max = warn_max + max(abs(warn_max) * 0.02, 1e-6)
-
-    suggest = {"warn_max": warn_max, "crit_max": crit_max}
-    low_side: dict[str, float] = {}
-    # low trip only plausible when every observed window keeps clear of zero —
-    # for negative-valued metrics (vacuum kPa) or zero-touched (pressure at
-    # stop) a low band would false-alarm constantly
-    if mins and all(v > 0 for v in mins):
-        observed_min = min(mins)
-        low_warn = round(max(0.0, observed_min - 0.5 * std), 4)
-        low_crit = round(max(0.0, observed_min - 2.0 * std), 4)
-        if low_crit < low_warn:
-            low_side = {"warn_min": low_warn, "crit_min": low_crit}
+    from .calibration import complete_calibration_candidate
+    suggest, reason = complete_calibration_candidate(
+        p50=_median(p50s), p95=_median(p95s), std=std,
+        observed_min=min(mins) if mins else None,
+        low_side=bool(mins and all(v > 0 for v in mins)),
+    )
 
     return ok(data={
         "sufficient": True,
@@ -347,7 +335,8 @@ async def suggest_calibration(request: Request, asset_id: str, key: str) -> Any:
             "std": round(std, 4),
             "observed_min": round(min(mins), 4) if mins else None,
         },
-        "suggest": {**suggest, **low_side},
+        "suggest": suggest,
+        "reason": reason,
     })
 
 
@@ -376,13 +365,11 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
         if v is not None and not math.isfinite(v):
             return fail(f"{name} must be a finite number")
 
-    merged = {
-        "norm_min": vals["norm_min"] if vals["norm_min"] is not None else metric.norm_min,
-        "norm_max": vals["norm_max"] if vals["norm_max"] is not None else metric.norm_max,
-        "warn_min": vals["warn_min"] if vals["warn_min"] is not None else metric.warn_min,
-        "warn_max": vals["warn_max"] if vals["warn_max"] is not None else metric.warn_max,
-        "crit_min": vals["crit_min"] if vals["crit_min"] is not None else metric.crit_min,
-        "crit_max": vals["crit_max"] if vals["crit_max"] is not None else metric.crit_max,
+    # Incremental edits inherit omitted/null bounds. Calibration replacement
+    # validates the exact six-field snapshot which will be persisted instead.
+    merged = dict(vals) if body.replace else {
+        name: value if value is not None else getattr(metric, name)
+        for name, value in vals.items()
     }
     if merged["norm_min"] is not None and merged["norm_max"] is not None \
             and merged["norm_min"] > merged["norm_max"]:
@@ -414,12 +401,14 @@ async def patch_thresholds(request: Request, asset_id: str, key: str,
     # clobbered each other's replace. The whole transaction is lock-scoped.
     async with state.configuration_lock:
         return await _patch_thresholds_locked(
-            state, cfg_path, asset_id, key, vals, metric, metric_to_dict)
+            state, cfg_path, asset_id, key, vals, metric, asset, metric_to_dict,
+            replace=body.replace)
 
 
 async def _patch_thresholds_locked(state: Any, cfg_path: Path, asset_id: str,
                                    key: str, vals: dict[str, float | None],
-                                   metric: Any, metric_to_dict) -> Any:
+                                   metric: Any, asset: Any, metric_to_dict,
+                                   *, replace: bool = False) -> Any:
     import json as _json
     import time as _time
     started = _time.time()
@@ -444,30 +433,34 @@ async def _patch_thresholds_locked(state: Any, cfg_path: Path, asset_id: str,
         return v
 
     for name, v in vals.items():
-        if v is None:
+        if v is None and not replace:
             continue
         old = mrec.get(name)
         if old == v:
             continue
         changes[name] = [old, v]
-        mrec[name] = _typed(name, v)
+        mrec[name] = _typed(name, v) if v is not None else None
 
     if not changes:
         return ok(data={"changed": {}, "metric": metric_to_dict(metric)})
 
-    # guardrail 1: snapshot the config aside before the write lands (only when
-    # something actually changes — a no-op edit must not churn backups)
-    _backup_config(cfg_path)
-
-    # bind-mount-safe persist: atomic tmp+replace where possible, inplace
-    # write on a single-file bind mount (crash window bounded by lock + .bak)
-    persist_config_json(cfg_path,
-                        _json.dumps(raw, ensure_ascii=False, indent=2))
-
-    # apply to the in-memory spec so the running process picks it up immediately
+    # Apply to a detached in-memory candidate first. The shared store commits
+    # config + ASSET.md together and restores both on failure; live state moves
+    # only after that commit succeeds.
+    from dataclasses import replace as _replace_dataclass
+    next_metric = _replace_dataclass(metric)
     for name, v in vals.items():
-        if v is not None:
-            setattr(metric, name, _typed(name, v))
+        if v is not None or replace:
+            setattr(next_metric, name, _typed(name, v) if v is not None else None)
+    next_asset = _replace_dataclass(asset, metrics=[
+        next_metric if m.key == key else m for m in asset.metrics])
+    try:
+        state.store.persist_configuration(
+            cfg_path, _json.dumps(raw, ensure_ascii=False, indent=2), next_asset)
+    except (OSError, RuntimeError) as exc:
+        return fail(str(exc), status=400, code="cfg_persist_failed")
+    for name in vals:
+        setattr(metric, name, getattr(next_metric, name))
 
     from ..core.runlog import log_run_event
     log_run_event(state.store, asset_id, "threshold_edit", "ok", actor="hmi",

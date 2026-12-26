@@ -200,7 +200,7 @@ def test_patch_thresholds_survives_single_file_mount(
     real_write = Path.write_text
 
     def deny_tmp(self: Path, *a, **kw):
-        if self.name.endswith(".tmp"):
+        if self.name == "config.json.tmp":
             raise PermissionError(errno.EACCES, "Permission denied", str(self))
         return real_write(self, *a, **kw)
 

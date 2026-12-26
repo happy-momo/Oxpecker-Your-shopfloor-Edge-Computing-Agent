@@ -212,20 +212,28 @@ async def learn(request: Request, asset_id: str,
                     res = await asyncio.wait_for(
                         state.supervisor.run_learn(asset), timeout=TASK_TIMEOUT_S)
                     from ..core.runlog import log_run_event
+                    result = res.result
                     if res.error:
+                        if result and result.get("outcome") == "validation_rejected":
+                            # Validation codes live in structured result metadata;
+                            # the UI never has to parse an English error string.
+                            task.mark_failed(res.error,
+                                             code="learn_validation_failed", result=result)
+                            return
                         # A1: a context-budget refusal was already audited as
                         # prompt_too_large by the learner — pass the code through
                         # untouched instead of mislabelling it a provider fault.
                         if res.error.startswith("prompt_too_large"):
-                            task.mark_failed(res.error)
+                            task.mark_failed(res.error, result=result)
                             return
                         err = res.error if res.error.startswith(("no_", "insufficient_data")) \
                             else f"provider_failed: {res.error}"
                         log_run_event(state.store, asset_id, "learn", "gated",
                                       reason=err[:200], actor="hmi",
                                       elapsed_s=round(time.time() - started, 3))
-                        task.mark_failed(err)
+                        task.mark_failed(err, result=result)
                         return
+                    task.result = result
                     log_run_event(state.store, asset_id, "learn", "ok", actor="hmi",
                                   elapsed_s=round(time.time() - started, 3),
                                   usage=res.usage)
@@ -304,6 +312,8 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
         "used_provider": res.used_provider,
         "used_role": res.used_role.value if res.used_role else None,
         "degraded": res.degraded,
+        "degraded_reason": (res.error or "").split(":")[-1]
+            if (res.error or "").startswith("degraded_read:") else "",
         "elapsed_s": elapsed,
         # provenance of the snapshot the answer was actually built from — the
         # UI badge uses this instead of guessing from live telemetry
@@ -326,6 +336,7 @@ class _task:
         self.failed = False  # set by handlers returning fail() so __aexit__ reports it
         self.error = ""      # gate/provider reason — the UI must say WHY it failed
         self.code: str = ""  # stable machine code for the terminal error (oxpecker/errors.py)
+        self.result: dict[str, Any] | None = None
         self.terminal_phase: str | None = None
 
     async def __aenter__(self):
@@ -341,11 +352,14 @@ class _task:
                             "asset_id": self.asset_id, "status": "running"})
         return self
 
-    def mark_failed(self, error: str = "") -> None:
+    def mark_failed(self, error: str = "", *, code: str = "",
+                    result: dict[str, Any] | None = None) -> None:
         self.failed = True
         self.terminal_phase = "failed"
         if error:
             self.error = error
+        self.code = code
+        self.result = result
 
     def mark_timed_out(self, error: str, code: str = "") -> None:
         self.failed = True
@@ -366,13 +380,18 @@ class _task:
             payload["error"] = self.error
             if self.code:
                 payload["code"] = self.code
+        if self.result is not None:
+            payload["result"] = self.result
         await self.state.bus.publish(KIND_TASK, self.asset_id, payload=payload)
         # terminal journal row: the startup replay must see this token closed
         journal = getattr(self.state, "task_journal", None)
         if journal is not None:
-            journal.append({"token": self.token, "kind": self.kind,
-                            "asset_id": self.asset_id, "status": phase,
-                            "error": payload.get("error", "")})
+            record = {"token": self.token, "kind": self.kind,
+                      "asset_id": self.asset_id, "status": phase,
+                      "error": payload.get("error", "")}
+            if self.result is not None:
+                record["result"] = self.result
+            journal.append(record)
 
 async def recover_pending_tasks(state: AppState) -> int:
     """Startup: journal entries still `running` from a previous process get an

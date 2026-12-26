@@ -26,9 +26,10 @@ def make_config(tmp_path: Path, **kw) -> AdviserConfig:
 class CaptureGateway:
     """Captures prompts; returns a scripted memory body."""
 
-    def __init__(self, content: str = ""):
+    def __init__(self, content: str = "", error: str = ""):
         self.prompts: list[str] = []
         self.content = content
+        self.error = error
         self.calls = 0
 
     async def run(self, prompt, *, role=ModelRole.ONLINE, session_key="",
@@ -36,8 +37,8 @@ class CaptureGateway:
                   attributes=None, ephemeral=False):
         self.calls += 1
         self.prompts.append(prompt)
-        return LLMResult(content=self.content, used_provider="stub",
-                         used_role=role, degraded=False)
+        return LLMResult(content=self.content, error=self.error,
+                         used_provider="stub", used_role=role, degraded=False)
 
 
 def _seed_snapshots(store: AssetStore, n: int = 12, newest_status: str = "healthy") -> None:
@@ -144,8 +145,137 @@ def test_valid_memory_persisted_and_runlog_ok(tmp_path: Path) -> None:
     res = _learn(learner, make_asset())
     assert not res.error
     assert "62.1" in store.read_memory_md("pump1")
+    assert res.result == {
+        "model_knowledge_written": True,
+        "feedback_added": 0,
+        "validation_codes": [],
+        "outcome": "succeeded",
+    }
     rows = store.read_runlog("pump1")
     assert any(r["kind"] == "learn" and r["outcome"] == "ok" for r in rows)
+
+
+_BAD_MEMORY = ("# 泵1 运行记忆\n\n## 运行洞察\n\n- 温度 62.1 度。\n\n"
+               "## 维护记录\n\n- 峰值 555.5 异常。\n\n## 阈值校准\n\n- 匹配。\n")
+_TS = "2026-11-21T10:00:00+00:00"
+
+
+def test_validation_rejection_reports_actual_feedback_count(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    store.write_memory_md("pump1", _GOOD_MEMORY)
+    _seed_snapshots(store, n=3)
+    _add_feedback(store, "维修后温度降到 55 度", "2026-11-21T10:00:00+00:00")
+    cfg = make_config(tmp_path)
+    res = _learn(Learner(cfg, store, CaptureGateway(_BAD_MEMORY)), make_asset())
+    assert res.result == {
+        "model_knowledge_written": False,
+        "feedback_added": 1,
+        "validation_codes": ["untraceable_number", "no_evidence_numbers"],
+        "outcome": "validation_rejected",
+    }
+    assert "555.5" not in store.read_memory_md("pump1")
+    assert "55 度" in store.read_memory_md("pump1")
+
+
+def test_validation_rejection_reports_zero_for_duplicate_feedback(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    store.write_memory_md("pump1", _GOOD_MEMORY)
+    _seed_snapshots(store, n=3)
+    _add_feedback(store, "维修后温度降到 55 度", "2026-11-21T10:00:00+00:00")
+    cfg = make_config(tmp_path, memory_conflict_policy="off")
+    learner = Learner(cfg, store, CaptureGateway(_BAD_MEMORY))
+    learner._persist_ledger_only(make_asset(), None,
+                                 store.read_feedback("pump1"))
+    second = _learn(learner, make_asset())
+    assert second.result == {
+        "model_knowledge_written": False,
+        "feedback_added": 0,
+        "validation_codes": ["untraceable_number"],
+        "outcome": "validation_rejected",
+    }
+
+
+def test_provider_failure_reports_no_knowledge_write_and_real_feedback_count(
+        tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    store.write_memory_md("pump1", _GOOD_MEMORY)
+    _seed_snapshots(store, n=3)
+    _add_feedback(store, "维修后温度降到 55 度", "2026-11-21T10:00:00+00:00")
+    gw = CaptureGateway()
+    gw.error = "provider unavailable"
+    cfg = make_config(tmp_path)
+    res = _learn(Learner(cfg, store, gw), make_asset())
+    assert res.result == {
+        "model_knowledge_written": False,
+        "feedback_added": 1,
+        "validation_codes": [],
+        "outcome": "failed",
+    }
+    assert store.read_memory_md("pump1").startswith(_GOOD_MEMORY)
+
+
+def test_failed_memory_persistence_does_not_claim_success(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    store.ensure_asset(make_asset())
+    _seed_snapshots(store, n=3)
+    cfg = make_config(tmp_path, memory_conflict_policy="off")
+    learner = Learner(cfg, store, CaptureGateway(_GOOD_MEMORY))
+
+    def fail_write(asset_id: str, content: str):
+        raise OSError("disk full")
+
+    store.write_memory_md = fail_write  # type: ignore[method-assign]
+    try:
+        _learn(learner, make_asset())
+        raise AssertionError("a failed durable write must not be reported as success")
+    except OSError as exc:
+        assert "disk full" in str(exc)
+
+
+async def _learn_two_assets(cfg, first: AssetSpec, second: AssetSpec,
+                            learner: Learner) -> None:
+    results = await asyncio.gather(learner.learn_asset(first), learner.learn_asset(second))
+    assert results[0].result == {
+        "model_knowledge_written": True,
+        "feedback_added": 0,
+        "validation_codes": [],
+        "outcome": "succeeded",
+    }
+    assert results[1].result == {
+        "model_knowledge_written": False,
+        "feedback_added": 1,
+        "validation_codes": ["untraceable_number", "no_evidence_numbers"],
+        "outcome": "validation_rejected",
+    }
+
+
+def test_result_metadata_is_isolated_between_concurrent_assets(tmp_path: Path) -> None:
+    store = AssetStore(tmp_path)
+    first = make_asset()
+    from dataclasses import replace
+    second = replace(first, asset_id="pump2")
+    store.ensure_asset(first)
+    store.ensure_asset(second)
+    for asset_id in ("pump1", "pump2"):
+        store.write_memory_md(asset_id, _GOOD_MEMORY)
+    _seed_snapshots(store, n=3)
+    for source in store.list_snapshots("pump1"):
+        store.snapshots_dir("pump2").mkdir(parents=True, exist_ok=True)
+        (store.snapshots_dir("pump2") / source.name).write_bytes(source.read_bytes())
+    store.append_feedback("pump2", "维修后温度降到 55 度", timestamp=_TS)
+    cfg = make_config(tmp_path)
+
+    class ConcurrentGateway(CaptureGateway):
+        async def run(self, prompt, **kw):
+            await asyncio.sleep(0)
+            content = _BAD_MEMORY if "维修后温度" in prompt else _GOOD_MEMORY
+            return LLMResult(content=content, used_provider="stub")
+
+    asyncio.run(_learn_two_assets(cfg, first, second,
+                                  Learner(cfg, store, ConcurrentGateway())))
 
 
 def test_validation_off_restores_legacy_write(tmp_path: Path) -> None:

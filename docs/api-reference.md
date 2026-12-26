@@ -80,11 +80,24 @@ Oxpecker 0.12.x 静态接口参考。权威且始终最新的参考是运行实�
 | GET | `/api/assets/{id}/runlog` | R | Append-only audit rows 审计账本 |
 | GET | `/api/assets/{id}/runlog.csv` | R | CSV export CSV 导出 |
 | GET | `/api/assets/{id}/alerts` | R | Alert ledger 告警账本 |
-| POST | `/api/assets/{id}/alerts/{ts}/ack` | W | Acknowledge one alert (operator note) 确认单条告警 |
-| POST | `/api/assets/{id}/alerts/ack-all` | W | Acknowledge all for one asset 单资产全确认 |
-| POST | `/api/alerts/ack-all` | W | Fleet-wide acknowledge 全机群确认 |
+| POST | `/api/assets/{id}/alerts/{ts}/ack` | W | Acknowledge one alert (required `operator`, optional `note`) 确认单条告警（署名必填，备注选填） |
+| POST | `/api/assets/{id}/alerts/ack-all` | W | Acknowledge all for one asset (required `operator`, optional `note`) 单资产全确认（署名必填，备注选填） |
+| POST | `/api/alerts/ack-all` | W | Fleet-wide acknowledge (required `operator`, optional `note`) 全机群确认（署名必填，备注选填） |
 | GET | `/api/assets/{id}/feedback` | R | Operator feedback ledger 反馈账本 |
-| POST | `/api/assets/{id}/feedback` | W | Record operator feedback 记录反馈 |
+| POST | `/api/assets/{id}/feedback` | W | Record operator feedback (optional signature) 记录反馈（署名可选） |
+
+For all three acknowledgement endpoints, `operator` must contain at least one
+non-whitespace character after sanitization (maximum 64 characters). A missing
+or blank signature returns HTTP 400 with stable code `ack_operator_required`
+before any alert, feedback, or audit write. The handling `note` is optional;
+when blank, no feedback row is created. This requirement is an intentional
+contract change, not a backwards-compatible optional field.
+
+三个确认接口的 `operator` 清理首尾空白后必须非空，最长 64 个字符。缺失、
+空字符串或纯空白均在任何告警、反馈、审计写入之前返回 HTTP 400 与稳定码
+`ack_operator_required`。处理备注 `note` 选填，空备注不生成反馈记录。此强制
+署名要求是有意的契约变更，不再兼容省略署名。批量接口可额外传 `subject` 过滤；
+单资产接口与全场接口的请求体分别为 `{"operator":"姓名","note":"","subject":null}`。
 
 ## Configuration & credentials 配置与凭据
 

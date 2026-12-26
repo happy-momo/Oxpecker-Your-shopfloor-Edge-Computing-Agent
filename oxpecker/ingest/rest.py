@@ -14,12 +14,22 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
-from typing import Mapping
+from typing import Any, Mapping
 
 import aiohttp
 
 from ..config.model import SourceKind, SourceSpec
 from .base import DataSource, Sample
+
+
+def value_at_path(value: Any, path: str, *, missing: Any = None) -> Any:
+    """Read a configured dotted object path, never guessing array indexes."""
+    current = value
+    for part in path.strip(".").split(".") if path.strip(".") else ():
+        if not isinstance(current, Mapping) or part not in current:
+            return missing
+        current = current[part]
+    return current
 
 
 class RestSource(DataSource):
@@ -37,7 +47,8 @@ class RestSource(DataSource):
             self._session = aiohttp.ClientSession(timeout=self._timeout, headers=headers or None)
         return self._session
 
-    async def pull(self, window_start: datetime, window_end: datetime) -> list[Sample]:
+    async def fetch_json(self, window_start: datetime, window_end: datetime) -> Any:
+        """Fetch a validated JSON document for a pull or a one-off discovery."""
         session = await self._session_get()
         start_param = str(self.spec.params.get("start_param", "start"))
         end_param = str(self.spec.params.get("end_param", "end"))
@@ -55,6 +66,10 @@ class RestSource(DataSource):
             raise RuntimeError(
                 f"REST request failed ({type(exc).__name__})"
             ) from exc
+        return data
+
+    async def pull(self, window_start: datetime, window_end: datetime) -> list[Sample]:
+        data = await self.fetch_json(window_start, window_end)
         response_path = str(self.spec.params.get("response_path", "")).strip(".")
         if response_path:
             for key in response_path.split("."):
@@ -71,16 +86,19 @@ class RestSource(DataSource):
         field_map = self.spec.params.get("field_map", {})
         if not isinstance(field_map, dict):
             raise ValueError("REST field_map must be a JSON object")
+        if any(any(not part for part in str(path).split("."))
+               for path in (timestamp_field, *field_map.values())):
+            raise ValueError("REST configured paths must not contain empty segments")
         normalized: list[Sample] = []
         for item in data:
             if not isinstance(item, dict):
                 raise ValueError("REST sample must be a JSON object")
-            sample: Sample = {"ts": item.get(timestamp_field)}
+            sample: Sample = {"ts": value_at_path(item, timestamp_field)}
             if field_map:
                 for metric_key, source_key in field_map.items():
                     if not isinstance(metric_key, str) or not isinstance(source_key, str):
                         raise ValueError("REST field_map values must be strings")
-                    sample[metric_key] = item.get(source_key)
+                    sample[metric_key] = value_at_path(item, source_key)
             else:
                 sample.update({k: v for k, v in item.items() if k != timestamp_field})
             normalized.append(sample)

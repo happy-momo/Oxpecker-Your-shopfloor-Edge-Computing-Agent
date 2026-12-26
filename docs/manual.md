@@ -383,13 +383,19 @@ Behavior guarantees 行为保证:
 - **Asset detail 资产详情** — live charts with threshold bands; the
   deterministic verdict and the AI interpretation are visually separate.
   确定性判定与 AI 解读分开呈现。
-- **Alerts 告警** — filter, acknowledge with a handling note (kept as
-  operator feedback), bulk-ack. Every HMI acknowledgement requires an
-  **operator signature** (remembered per browser for the shift); the audit
-  row records `hmi:<name>` and the note is prefixed 【name】.
-  确认备注留作反馈。HMI 确认必填**操作员署名**（浏览器记住整班）；
-  审计行记录 `hmi:<名字>`，备注加【名字】前缀。署名是审计增强，不是身份
-  认证（单席位 PIN 模型不变）。
+- **Alerts 告警** — filter, acknowledge with an optional handling note
+  (kept as operator feedback), bulk-ack. Every HMI and API acknowledgement
+  requires a non-blank **operator signature** (up to 64 characters,
+  remembered per browser for the shift); the audit row records
+  `hmi:<name>` and the note is prefixed 【name】. A blank signature is
+  rejected with HTTP 400 / `ack_operator_required` before any alert,
+  feedback, or audit write. This is an intentional API contract change;
+  the separate feedback endpoint still accepts an optional signature.
+  确认备注选填并留作反馈。HMI 与三个告警确认接口均必填**操作员署名**
+  （最长 64 字符，浏览器记住整班）；审计行记录 `hmi:<名字>`，备注加
+  【名字】前缀。空署名返回 HTTP 400 / `ack_operator_required`，且不会写入
+  告警、反馈或审计。此为有意的接口契约变更；独立反馈接口的署名仍可选。
+  署名是审计增强，不是身份认证（单席位 PIN 模型不变）。
 - **Q&A 问答** — answers cite the snapshot they were built from; refusals
   show the gate reason. 答案标注所据快照；拒绝显示门禁原因。
 - **Audit 审计** — the runlog with actor (cron/hmi/hmi:署名/system), outcome,

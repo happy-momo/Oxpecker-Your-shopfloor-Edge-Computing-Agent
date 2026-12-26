@@ -203,7 +203,8 @@ def test_flow_collect_alert_ack_feedback_audit(tmp_path: Path,
         # 4. operator acks WITH a handling note
         ts_val = alerts[0]["ts"]
         r = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
-                   json={"ts": ts_val, "note": "更换轴承后振动恢复正常"})
+                   json={"ts": ts_val, "operator": "E2E Operator",
+                         "note": "更换轴承后振动恢复正常"})
         assert r.json()["data"]["acked"] is True
 
         # 5. the note reached the feedback ledger (learn-loop raw material)…
@@ -363,7 +364,9 @@ def test_flow_offline_alert_and_stats(tmp_path: Path, dead_opcua_url) -> None:
 
     # operator acknowledges → MTTA shows up in /api/stats
     ts_val = alerts[0]["ts"]
-    c.post(f"/api/assets/pump1/alerts/{ts_val}/ack", json={"ts": ts_val, "note": "网线松动已插回"})
+    c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
+           json={"ts": ts_val, "operator": "E2E Operator",
+                 "note": "网线松动已插回"})
     stats = c.get("/api/stats").json()["data"]
     assert stats["alerts"]["unacked"] == 0
     assert stats["alerts"]["mtta_s"] is not None

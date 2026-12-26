@@ -3,6 +3,33 @@ export type ParsedThresholdField =
   | { kind: 'ok'; v: number }
   | { kind: 'bad' }
 
+export const THRESHOLD_FIELDS = [
+  'norm_min', 'norm_max', 'warn_min', 'warn_max', 'crit_min', 'crit_max',
+] as const
+export type ThresholdFieldName = typeof THRESHOLD_FIELDS[number]
+export type ThresholdForm = Record<ThresholdFieldName, string>
+
+export function calibrationForm(
+  candidate: Partial<ThresholdBandBounds>,
+): ThresholdForm | null {
+  const form = {} as ThresholdForm
+  for (const field of THRESHOLD_FIELDS) {
+    const value = candidate[field]
+    if (value == null) form[field] = ''
+    else if (typeof value === 'number' && Number.isFinite(value)) form[field] = String(value)
+    else return null
+  }
+  return form
+}
+
+/** Vue number inputs can supply numbers even when the form is typed as strings. */
+export function isCollectOnly(
+  metric: Partial<Record<'warn_min' | 'warn_max' | 'crit_min' | 'crit_max', string | number>>,
+): boolean {
+  return (['warn_min', 'warn_max', 'crit_min', 'crit_max'] as const)
+    .every((field) => parseThresholdField(metric[field]).kind === 'empty')
+}
+
 export interface ThresholdBandBounds {
   norm_min?: number | null
   norm_max?: number | null

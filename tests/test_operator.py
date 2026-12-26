@@ -3,8 +3,9 @@
 The shared-PIN terminal cannot authenticate individuals; the signature is
 the shift-crew attribution layer: ack_by on the alert row, actor="hmi:name"
 in the audit runlog, 【name】 prefix on feedback the learn loop consumes.
-API-level operator stays OPTIONAL — CLI/scripts without it behave exactly
-as before (backward compatibility is a hard contract).
+Alert acknowledgement requires the signature in both the HMI and API so an
+audit row can never be anonymous. The standalone feedback API keeps its
+optional operator field.
 """
 from __future__ import annotations
 
@@ -95,18 +96,42 @@ def test_ack_with_operator_persists_signature(tmp_path: Path) -> None:
     assert any(f["note"].startswith("【张三】") and "联轴器" in f["note"] for f in fb)
 
 
-def test_ack_without_operator_is_backward_compatible(tmp_path: Path) -> None:
+def test_ack_without_operator_is_rejected_without_side_effects(tmp_path: Path) -> None:
+    _seed_alerts(tmp_path, n=3)
+    c = _client(tmp_path)
+    ts_val = _acked(c)[0]["ts"]
+    feedback_path = c.app.state.edge.store.feedback_path("pump1")
+    runlog_path = c.app.state.edge.store.runlog_path("pump1")
+    original_feedback = feedback_path.read_bytes() if feedback_path.exists() else b""
+    original_runlog = runlog_path.read_bytes() if runlog_path.exists() else b""
+    for endpoint, bodies in (
+        (f"/api/assets/pump1/alerts/{ts_val}/ack", [None, {"ts": ts_val},
+         {"ts": ts_val, "operator": ""}, {"ts": ts_val, "operator": " \n\t"}]),
+        ("/api/assets/pump1/alerts/ack-all", [None, {}, {"operator": ""},
+         {"operator": "  "}]),
+        ("/api/alerts/ack-all", [None, {}, {"operator": ""},
+         {"operator": "\n"}]),
+    ):
+        for body in bodies:
+            kwargs = {} if body is None else {"json": body}
+            response = c.post(endpoint, **kwargs)
+            assert response.status_code == 400, (endpoint, body, response.text)
+            assert response.json()["code"] == "ack_operator_required"
+    assert all(not row["acked"] and "ack_by" not in row for row in _acked(c))
+    assert _ack_rows(c) == []
+    assert (feedback_path.read_bytes() if feedback_path.exists() else b"") == original_feedback
+    assert (runlog_path.read_bytes() if runlog_path.exists() else b"") == original_runlog
+
+
+def test_ack_allows_an_empty_note_with_an_operator(tmp_path: Path) -> None:
     _seed_alerts(tmp_path, n=1)
     c = _client(tmp_path)
     ts_val = _acked(c)[0]["ts"]
-    r = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
-               json={"ts": ts_val, "note": "ok"})
-    assert r.json()["data"]["acked"] is True
-    row = _acked(c)[0]
-    assert "ack_by" not in row, "no signature → no ack_by field (legacy shape)"
-    assert _ack_rows(c)[-1]["actor"] == "hmi"
-    fb = c.get("/api/assets/pump1/feedback").json()["data"]
-    assert any(f["note"].startswith("【告警处理】") for f in fb), "no name prefix"
+    response = c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
+                      json={"ts": ts_val, "note": "  ", "operator": " 张三 "})
+    assert response.json()["data"]["acked"] is True
+    assert _acked(c)[0]["ack_by"] == "张三"
+    assert c.get("/api/assets/pump1/feedback").json()["data"] == []
 
 
 def test_ack_operator_is_sanitized_server_side(tmp_path: Path) -> None:

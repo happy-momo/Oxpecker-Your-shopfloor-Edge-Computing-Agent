@@ -19,6 +19,7 @@ from ..llm.context import ContextBuilder, preflight_prompt
 from ..llm.gateway import LLMGateway, LLMResult
 from ..llm.providers import asset_session
 from ..errors import _MSG
+from .consistency import deterministic_fallback, has_numeric_contradiction
 
 _QA_SYSTEM = """You are an industrial equipment advisor. A user asks about the status
 of a piece of equipment. Use ONLY the provided snapshot and knowledge; do not
@@ -198,6 +199,22 @@ class QAEngine:
             # old prompts (and old, possibly wrong conclusions) into new asks.
             ephemeral=True,
         )
+        if snapshot and result.content and not result.error \
+                and has_numeric_contradiction(result.content, asset, snapshot):
+            # Never repair a wrong comparison with regex substitution. Withdraw
+            # the generated prose and expose only deterministic snapshot facts.
+            logger.warning("qa: numeric contradiction rejected for {a}", a=asset.asset_id)
+            log_run_event(self.store, asset.asset_id, "qa", "degraded",
+                          reason="degraded_read:numeric_contradiction")
+            result = LLMResult(
+                content=deterministic_fallback(asset, snapshot),
+                used_provider=result.used_provider,
+                used_role=result.used_role,
+                degraded=True,
+                error="degraded_read:numeric_contradiction",
+                usage=result.usage,
+                truncated=result.truncated,
+            )
         # attach the provenance of the snapshot this answer was built from so
         # the HMI badge reflects the data actually used, not live telemetry
         if snapshot:

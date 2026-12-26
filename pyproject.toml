@@ -32,6 +32,7 @@ dependencies = [
     # a Docker install must not depend on another package's dependency tree
     "loguru>=0.7",
     "aiohttp>=3.9",
+    "aiofiles>=23.2",
     "cryptography>=42",
     "aiomqtt>=2.4",
     "asyncua>=1.1,<2",

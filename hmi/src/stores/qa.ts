@@ -42,6 +42,10 @@ export interface QaMsg {
   text: string
   ref?: QaMsgRef
   kind?: QaKind
+  /** deterministic fallback: model prose was not fit to display. */
+  degraded?: boolean
+  /** why the model prose was withdrawn (numeric_contradiction when validated). */
+  degradedReason?: string
   /** client wall-clock ms — ordering + relative "x 分钟前" display. */
   ts?: number
 }
@@ -114,6 +118,8 @@ export const useQaStore = defineStore('qa', () => {
         role: 'ai',
         text: r?.content || i18n.global.t('qa.emptyAnswer'),
         kind: 'answer',
+        degraded: r?.degraded === true,
+        degradedReason: r?.degraded_reason || '',
         ref: snap
           ? {
               ts: Date.parse(snap.window_end) || Date.now(),

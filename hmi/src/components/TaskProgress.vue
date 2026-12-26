@@ -14,14 +14,17 @@
 // visible `start`.
 //
 // Event contract (server/router_actions.py): KIND_TASK publishes
-//   {token, kind, phase: 'queued' | 'start' | 'done' | 'failed', error?}
+//   {token, kind, phase: 'queued' | 'start' | 'done' | 'failed' | 'timeout',
+//    error?, code?, result?}
 // The SSE event NAME is `task` (kind), the data is that payload; connectSSE
 // delivers it as onEvent('task', payload). The watchdog covers the stream
-// never opening AND the phase event never landing, and 'done' fires even when
-// the component unmounts mid-task (loading state dies with the instance).
+// never opening AND the phase event never landing. Unmount only releases
+// resources; it never emits a result to a view the operator has left.
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { LoaderCircle } from '@lucide/vue'
 import { connectSSE } from '../api/http'
+import { createTaskTerminal } from './taskTerminal'
+import type { TaskEvent, TaskTerminal } from './taskTerminal'
 
 const props = defineProps<{
   /** starts the action and resolves the task token (already unwrapped by api/) */
@@ -30,7 +33,10 @@ const props = defineProps<{
   label: string
 }>()
 
-const emit = defineEmits<{ done: [] }>()
+const emit = defineEmits<{
+  start: []
+  done: [terminal: TaskTerminal]
+}>()
 
 type Phase = 'idle' | 'queued' | 'start' | 'done' | 'failed' | 'timeout'
 
@@ -45,6 +51,9 @@ const errorText = ref('')
 // the live SSE handle + watchdog; `let` (not refs) — never rendered directly
 let closeStream: (() => void) | null = null
 let watchdog: number | null = null
+let runSeq = 0
+let disposed = false
+let terminal = createTaskTerminal()
 
 import { i18n } from '../i18n'
 import { apiMsg } from '../i18n/apiMsg'
@@ -100,21 +109,25 @@ function finishTerminal(): void {
 }
 
 /** reset the stream-watchdog on every progress event (phase or data update) */
-function bumpWatch(): void {
+function bumpWatch(seq: number): void {
   clearWatch()
   watchdog = window.setTimeout(() => {
-    phase.value = 'timeout'
-    phaseAt.value = now()
-    finishTerminal()
+    settle({ phase: 'timeout', error: i18n.global.t('tasks.timedOut'), code: 'task_timeout' }, seq)
   }, TIMEOUT_MS)
 }
 
-/** marks a terminal phase and emits `done` exactly once */
-function settle(p: 'done' | 'failed' | 'timeout'): void {
-  phase.value = p
+/** One terminal notification per run, including watchdog and start failures. */
+function settle(event: TaskEvent, seq: number): void {
+  if (disposed || seq !== runSeq) return
+  const outcome = terminal.settle(event)
+  if (!outcome) return
+  phase.value = outcome.phase
   phaseAt.value = now()
+  errorText.value = outcome.code && i18n.global.te(`errors.${outcome.code}`)
+    ? i18n.global.t(`errors.${outcome.code}`)
+    : outcome.error
   finishTerminal()
-  emit('done')
+  emit('done', outcome)
 }
 
 function now(): string {
@@ -125,66 +138,61 @@ function now(): string {
 
 async function start(): Promise<void> {
   if (running.value) return
+  const seq = ++runSeq
+  terminal = createTaskTerminal()
+  emit('start')
   running.value = true
   errorText.value = ''
   phase.value = 'queued'
   phaseAt.value = now()
   // watchdog starts BEFORE the request too: an unreachable backend (fetch
   // hangs) must still hit the timeout, not spin forever
-  bumpWatch()
+  bumpWatch(seq)
   try {
     const r = await props.run()
+    if (seq !== runSeq || disposed) return
     const token = r?.token
     if (!token) {
       // backend acknowledged but produced no token → nothing to watch
-      errorText.value = i18n.global.t('tasks.noToken')
-      phase.value = 'failed'
-      phaseAt.value = now()
-      finishTerminal()
+      settle({ phase: 'failed', error: i18n.global.t('tasks.noToken'), code: 'task_no_token' }, seq)
       return
     }
     closeStream = connectSSE(`/stream/task/${token}`, (kind, data) => {
+      if (seq !== runSeq || disposed || terminal.isSettled()) return
       if (kind !== 'task' || !data || typeof data !== 'object') return
-      const p = (data as { phase?: string; error?: string }).phase
+      const event = data as TaskEvent
+      const p = event.phase
       if (!p) return
       // replay guard: a later-or-equal phase only — a stale `queued` must not
       // rewind a visible `start` (SSE re-delivers the last event on reconnect)
       if ((PHASE_RANK[p] ?? 0) < (PHASE_RANK[phase.value] ?? 0)) return
-      {
-        const d = data as { error?: string; code?: string }
-        // backend errors carrying a machine code render localized (zh UI);
-        // arbitrary exception strings stay English (correct degradation)
-        errorText.value = d.code && i18n.global.te(`errors.${d.code}`)
-          ? i18n.global.t(`errors.${d.code}`)
-          : d.error || ''
-      }
       if (p === 'queued' || p === 'start') {
-        bumpWatch()
+        bumpWatch(seq)
         phase.value = p
         phaseAt.value = now()
-      } else if (p === 'done') {
-        settle('done')
-      } else if (p === 'failed') {
-        settle('failed')
+      } else if (p === 'done' || p === 'failed' || p === 'timeout') {
+        settle(event, seq)
       }
     }, () => {
       // status callback: SSE health. A dead stream is NOT treated as a
       // terminal failure — EventSource auto-reconnects; the 600s watchdog is
       // the honest upper bound for "the result never arrived".
-      bumpWatch()
+      if (seq === runSeq && !terminal.isSettled()) bumpWatch(seq)
     })
   } catch (e) {
     // run() itself threw (gate refusal, network, provider down)
-    errorText.value = apiMsg(e)
-    phase.value = 'failed'
-    phaseAt.value = now()
-    finishTerminal()
+    settle({
+      phase: 'failed', error: apiMsg(e),
+      code: (e as { code?: string })?.code || '',
+    }, seq)
   }
 }
 
 onBeforeUnmount(() => {
   // leaving the tab mid-task: drop the stream and the watchdog. `running`
-  // dies with the instance so nothing is left spinning (no leaks).
+  // dies with the instance; no terminal result is emitted to a departed view.
+  disposed = true
+  runSeq++
   closeAll()
 })
 </script>
