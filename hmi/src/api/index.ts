@@ -117,8 +117,14 @@ export interface ConnectorTestRun {
   sample_count?: number
   error?: string
   code?: string
-  error_params?: { status?: number }
+  error_params?: { status?: number; area?: string; start?: number }
   issues?: string[]
+  // stable diagnostic codes + safe interpolation values, same index as issues
+  issue_codes?: string[]
+  // array form pairs with issues; a lone issue_code carries a single object
+  issue_params?: Array<Record<string, unknown>> | Record<string, unknown>
+  // an uncoded run failure ("Run N failed") carries its own code
+  issue_code?: string
 }
 
 export interface ConnectorTestResult {
@@ -126,6 +132,8 @@ export interface ConnectorTestResult {
   runs: ConnectorTestRun[]
   total_samples: number
   issues: string[]
+  issue_codes?: string[]
+  issue_params?: Array<Record<string, unknown>>
   sample_preview: Array<Record<string, unknown>>
 }
 

@@ -48,6 +48,24 @@ def _metric_keys(asset_id: str) -> set[str]:
     return {m.key for m in DEVICE_BY_ID[asset_id].metrics}
 
 
+async def _wait_samples(src, min_n: int = 1, timeout_s: float = 10.0) -> None:
+    """Wait until the source's buffer holds min_n samples (bounded).
+
+    Integration windows anchor to the newest buffered sample timestamp, not
+    the test process wall clock: a fixed sleep can under-deliver under load
+    and a wall-clock window then clips samples at the boundary (flaky).
+    """
+    buffer = getattr(src, "_buffer", None)
+    if buffer is None:
+        buffer = src._samples
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while len(buffer) < min_n:
+        if asyncio.get_running_loop().time() >= deadline:
+            raise AssertionError(
+                f"{type(src).__name__} buffered {len(buffer)} < {min_n} samples")
+        await asyncio.sleep(0.1)
+
+
 # --------------------------------------------------------------------------- #
 # registers.py — layout + codec unit tests (no network)
 # --------------------------------------------------------------------------- #
@@ -107,12 +125,14 @@ async def test_modbus_real_pull_healthy() -> None:
     ))
     try:
         # PollingSource starts its background loop lazily on the FIRST pull;
-        # warm it up, let samples accumulate, then pull the target window.
+        # warm it up, wait for enough samples, then pull a window anchored to
+        # the newest buffered sample (same clock domain as the read stamps).
         now = datetime.now(UTC)
         await src.pull(now - timedelta(seconds=1), now)
-        await asyncio.sleep(6.0)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        rows = await src.pull(end - timedelta(seconds=5), end)
+        await _wait_samples(src, min_n=7)
+        newest = max(ts for ts, _ in src._buffer)
+        rows = await src.pull(newest - timedelta(seconds=3),
+                              newest + timedelta(seconds=1))
         assert len(rows) >= 6
         for row in rows:
             assert _metric_keys("press_op30") <= set(row)
@@ -142,9 +162,10 @@ async def test_modbus_float32_current_and_status_words() -> None:
     try:
         now = datetime.now(UTC)
         await src.pull(now - timedelta(seconds=1), now)
-        await asyncio.sleep(4.0)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        rows = await src.pull(end - timedelta(seconds=3), end)
+        await _wait_samples(src, min_n=4)
+        newest = max(ts for ts, _ in src._buffer)
+        rows = await src.pull(newest - timedelta(seconds=2),
+                              newest + timedelta(seconds=1))
         assert rows
         for row in rows:
             # float32 pair path: the draw-press current waveform 85..320 A
@@ -170,12 +191,24 @@ async def test_modbus_silent_device_registers_freeze() -> None:
     try:
         now = datetime.now(UTC)
         await src.pull(now - timedelta(seconds=1), now)
-        await asyncio.sleep(3.0)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        first = await src.pull(end - timedelta(seconds=2), end)
-        await asyncio.sleep(2.5)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        second = await src.pull(end - timedelta(seconds=2), end)
+        await _wait_samples(src, min_n=4)
+        newest = max(ts for ts, _ in src._buffer)
+        # [newest-2s, newest+0.25s) covers every buffered sample (0.5 s poll
+        # cadence) while leaving room for NEW samples to land before the
+        # second window opens — the old newest+1s end raced ahead of the
+        # producer under load and drained every candidate into "retained".
+        first = await src.pull(newest - timedelta(seconds=2),
+                               newest + timedelta(milliseconds=250))
+        # second window: wait for at least two NEW samples past the first
+        # window's end so the windows are disjoint yet sample-clock anchored
+        first_end = newest + timedelta(milliseconds=250)
+        deadline = asyncio.get_running_loop().time() + 10.0
+        while sum(ts >= first_end for ts, _ in src._buffer) < 2:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("no new Modbus samples after first window")
+            await asyncio.sleep(0.1)
+        newest2 = max(ts for ts, _ in src._buffer)
+        second = await src.pull(first_end, newest2 + timedelta(seconds=1))
         assert first and second
         # frozen registers: every metric identical across the two windows
         for key in _metric_keys("press_op50"):
@@ -211,10 +244,17 @@ async def test_modbus_frozen_watchdog_flags_silent_device() -> None:
         now = datetime.now(UTC)
         await frozen.pull(now - timedelta(seconds=1), now)
         await live.pull(now - timedelta(seconds=1), now)
-        await asyncio.sleep(4.0)
-        end = datetime.now(UTC) + timedelta(seconds=1)
-        frozen_rows = await frozen.pull(end - timedelta(seconds=3), end)
-        live_rows = await live.pull(end - timedelta(seconds=3), end)
+        # frozen_after_s=1.0 at 0.5 s cadence: a few identical reads suffice
+        await _wait_samples(frozen, min_n=5)
+        await _wait_samples(live, min_n=5)
+        frozen_newest = max(ts for ts, _ in frozen._buffer)
+        live_newest = max(ts for ts, _ in live._buffer)
+        frozen_rows = await frozen.pull(
+            frozen_newest - timedelta(seconds=3),
+            frozen_newest + timedelta(seconds=1))
+        live_rows = await live.pull(
+            live_newest - timedelta(seconds=3),
+            live_newest + timedelta(seconds=1))
         assert frozen_rows and live_rows
         assert any("frozen_s" in row for row in frozen_rows)
         assert all("frozen_s" not in row for row in live_rows)
@@ -238,11 +278,18 @@ async def _start_broker(port: int):
     pytest.importorskip("amqtt")
     from amqtt.broker import Broker
 
+    # 'plugins' config style (the 'auth'/'topic-check' keys are deprecated).
+    # Anonymous auth only: no topic plugin → all topics allowed; no
+    # BrokerSysPlugin → no psutil dependency ($SYS stats unused in tests).
     broker = Broker({
         "listeners": {"default": {
             "type": "tcp", "bind": f"127.0.0.1:{port}", "max_connections": 50,
         }},
-        "topic-check": {"enabled": False},
+        "plugins": {
+            "amqtt.plugins.authentication.AnonymousAuthPlugin": {
+                "allow_anonymous": True,
+            },
+        },
     })
     await broker.start()
     return broker
@@ -266,7 +313,7 @@ async def test_mqtt_real_broker_envelope_decode() -> None:
         # the subscription is live while the publisher keeps emitting.
         now = datetime.now(UTC)
         await src.pull(now - timedelta(seconds=1), now)
-        await asyncio.sleep(4.0)
+        await _wait_samples(src, min_n=3)
         # Anchor the window to the newest received sample (device-clock
         # domain, like collect_window for OPC UA): a wall-clock window can
         # clip a broker-delayed publish at the boundary under load.
@@ -310,7 +357,7 @@ async def test_mqtt_silent_device_stops_publishing() -> None:
         # warm-up pulls start both consumers and wait for their subscriptions
         await silent.pull(now - timedelta(seconds=1), now)
         await live.pull(now - timedelta(seconds=1), now)
-        await asyncio.sleep(4.0)
+        await _wait_samples(live, min_n=3)
         # device-clock anchored window (see envelope test above)
         newest = max(ts for ts, _ in live._samples)
         end = newest + timedelta(seconds=1)
@@ -335,15 +382,25 @@ async def test_mqtt_invalid_payload_surfaces_error() -> None:
                 "response_path": "payload"},
     ))
     try:
-        end = datetime.now(UTC) + timedelta(seconds=1)
+        now = datetime.now(UTC)
         # first pull starts the consumer and waits for the subscription
-        await src.pull(end - timedelta(seconds=2), end)
+        await src.pull(now - timedelta(seconds=1), now)
         async with aiomqtt.Client("127.0.0.1", port=port) as client:
             await client.publish(topic_for("robot_out"), "this is not json")
-        await asyncio.sleep(0.5)
+        # Bounded wait for the consumer to FLAG the bad payload instead of a
+        # fixed sleep + wall-clock window: broker delivery jitter must not
+        # decide whether the flag landed before the assertion.
+        from oxpecker.errors import OxError
+        deadline = asyncio.get_running_loop().time() + 10.0
+        while not src._payload_error:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise AssertionError("invalid payload was never flagged")
+            await asyncio.sleep(0.05)
         end = datetime.now(UTC) + timedelta(seconds=1)
-        with pytest.raises(ValueError, match="invalid JSON"):
+        with pytest.raises(OxError) as exc_info:
             await src.pull(end - timedelta(seconds=2), end)
+        assert exc_info.value.code == "disc_mqtt_payload"
+        assert "invalid JSON" in str(exc_info.value)
     finally:
         await src.aclose()
         await broker.shutdown()

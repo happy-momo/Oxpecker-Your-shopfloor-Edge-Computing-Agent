@@ -6,8 +6,8 @@
 // state dots. dataZoom inside keeps long histories explorable on a tablet.
 //
 // Canvas cannot read CSS custom properties, so option colors come from
-// EA_COLORS (theme/echarts.ts, same-source contract with tokens.css) — the only
-// hex literals allowed outside theme/meta.ts.
+// EA_COLORS (theme/chartColors.ts, same-source contract with tokens.css) — the
+// only hex literals allowed outside theme/meta.ts.
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
@@ -17,7 +17,8 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { EChartsType } from 'echarts/core'
-import { EA_COLORS } from '../theme/echarts'
+import '../theme/echarts' // side-effect: register the ea-obs theme (sole consumer)
+import { EA_COLORS } from '../theme/chartColors'
 import type { MetricSpecMeta } from '../theme/meta'
 
 echarts.use([

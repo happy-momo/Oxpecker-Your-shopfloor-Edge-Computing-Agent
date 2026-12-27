@@ -9,7 +9,7 @@
 // warn tones with 已被取代 so an outdated threshold is never silently trusted
 // (the old page's danger tag carried the same rule). Content is AI-derived →
 // the MEMORY body frame is violet; the ledger and gate panel stay factual.
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { i18n } from '../../i18n'
 import { useI18n } from 'vue-i18n'
 import { CircleAlert, CircleCheck, RefreshCw } from '@lucide/vue'
@@ -19,7 +19,8 @@ import type { TaskTerminal } from '../../components/taskTerminal'
 import { useRuntime } from '../../stores/runtime'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
-import MarkdownView from '../../components/MarkdownView.vue'
+// async: marked + dompurify only load when a knowledge body actually renders
+const MarkdownView = defineAsyncComponent(() => import('../../components/MarkdownView.vue'))
 import TaskProgress from '../../components/TaskProgress.vue'
 
 const props = defineProps<{ assetId: string }>()

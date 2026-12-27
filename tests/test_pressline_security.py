@@ -14,6 +14,7 @@ from pathlib import Path
 
 import aiohttp
 import pytest
+import pytest_asyncio
 from asyncua.crypto.cert_gen import setup_self_signed_certificate
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -34,7 +35,9 @@ def _free_port() -> int:
         return int(listener.getsockname()[1])
 
 
-@pytest.fixture(scope="session")
+# session loop scope matches the session fixture scope — pytest-asyncio's
+# function-scoped default runner cannot serve a session-scoped async fixture
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def simulator_certificates(
         tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     directory = tmp_path_factory.mktemp("pressline-certificates")

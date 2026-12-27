@@ -7,7 +7,7 @@
 // point's end-dot colored by live level. No ECharts instance — 50 rows stay
 // cheap; the full chart is only mounted on expand.
 import { computed } from 'vue'
-import { EA_COLORS } from '../theme/echarts'
+import { EA_COLORS } from '../theme/chartColors'
 import type { MetricSpecMeta } from '../theme/meta'
 import type { AlertLevel } from '../theme/meta'
 

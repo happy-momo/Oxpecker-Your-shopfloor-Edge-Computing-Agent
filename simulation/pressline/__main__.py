@@ -80,7 +80,14 @@ async def _run_mqtt(args: argparse.Namespace, model: PressLineModel) -> None:
             "listeners": {"default": {
                 "type": "tcp", "bind": f"{args.bind}:{args.port}",
             }},
-            "topic-check": {"enabled": False},
+            # 'plugins' config style — 'topic-check' is deprecated in amqtt.
+            # Anonymous auth, no topic plugin (all topics allowed), no
+            # BrokerSysPlugin ($SYS stats unused by the demo).
+            "plugins": {
+                "amqtt.plugins.authentication.AnonymousAuthPlugin": {
+                    "allow_anonymous": True,
+                },
+            },
         })
         await broker.start()
         broker_url = f"mqtt://{args.bind}:{args.port}"

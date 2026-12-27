@@ -717,6 +717,132 @@ async def test_scan_failure_publishes_stable_code_and_only_safe_params(monkeypat
     unknown = state.bus.events[-1][2]
     assert unknown["code"] == ""
     assert unknown["error_params"] == {}
+    # the operator-facing event never echoes the raw provider message
+    assert unknown["error"] == "Scan failed: Connector raised RuntimeError"
+    assert "internal detail" not in unknown["error"]
+
+
+@pytest.mark.asyncio
+async def test_scan_failure_audit_keeps_code_or_type_name_only(monkeypatch) -> None:
+    from oxpecker.errors import OxError
+    from oxpecker.server.router_discovery import ScanInput, _run_scan
+
+    class _State:
+        def __init__(self) -> None:
+            self.bus = _BusStub()
+            self.credential_vault = _VaultStub()
+            self.store = _StoreStub()
+
+    recorded: list[dict[str, Any]] = []
+
+    def _capture(store, section, action, outcome, **kwargs):
+        recorded.append({"outcome": outcome, **kwargs})
+
+    monkeypatch.setattr("oxpecker.server.router_discovery.log_run_event", _capture)
+    monkeypatch.setattr("oxpecker.server.router_discovery._rest_scan_spec", lambda *args: object())
+    state = _State()
+    body = ScanInput(kind="rest", url="http://127.0.0.1/data")
+
+    async def fail_auth(*args, **kwargs):
+        raise OxError("disc_rest_auth", status=403)
+    monkeypatch.setattr("oxpecker.server.router_discovery.scan_rest", fail_auth)
+    await _run_scan(state, "audit-1", body)
+    assert recorded[-1]["outcome"] == "failed"
+    # stable code + validated safe params, never the exception text
+    assert recorded[-1]["reason"] == "disc_rest_auth status=403"
+
+    async def fail_unknown(*args, **kwargs):
+        raise RuntimeError("connect to http://user:pass@secret.internal failed")
+    monkeypatch.setattr("oxpecker.server.router_discovery.scan_rest", fail_unknown)
+    await _run_scan(state, "audit-2", body)
+    assert recorded[-1]["reason"] == "RuntimeError"
+    assert "secret.internal" not in recorded[-1]["reason"]
+
+
+@pytest.mark.asyncio
+async def test_scan_modbus_connect_failures_get_stable_codes(monkeypatch) -> None:
+    from oxpecker.errors import OxError
+    import oxpecker.ingest.discovery as discovery
+
+    def _client(connect):
+        class _Client:
+            def __init__(self, host, port=502, timeout=10):
+                pass
+
+            async def connect(self):
+                return await connect()
+
+            def close(self):
+                pass
+        return _Client
+
+    ranges = [{"area": "holding_registers", "start": 0, "count": 4}]
+
+    async def timeout_connect():
+        raise TimeoutError("do-not-log")
+    monkeypatch.setattr(discovery, "AsyncModbusTcpClient", _client(timeout_connect))
+    with pytest.raises(OxError) as info:
+        await scan_modbus("modbus://127.0.0.1", 1, ranges, timeout_s=5)
+    assert info.value.code == "disc_modbus_timeout"
+    assert "do-not-log" not in str(info.value)
+
+    async def refused_connect():
+        raise OSError("do-not-log")
+    monkeypatch.setattr(discovery, "AsyncModbusTcpClient", _client(refused_connect))
+    with pytest.raises(OxError) as info:
+        await scan_modbus("modbus://127.0.0.1", 1, ranges, timeout_s=5)
+    assert info.value.code == "disc_modbus_connect"
+    assert "do-not-log" not in str(info.value)
+
+    async def false_connect():
+        return False
+    monkeypatch.setattr(discovery, "AsyncModbusTcpClient", _client(false_connect))
+    with pytest.raises(OxError) as info:
+        await scan_modbus("modbus://127.0.0.1", 1, ranges, timeout_s=5)
+    assert info.value.code == "disc_modbus_connect"
+
+
+@pytest.mark.asyncio
+async def test_scan_modbus_area_read_failure_keeps_only_coordinates(monkeypatch) -> None:
+    from oxpecker.errors import OxError, safe_error_params
+    import oxpecker.ingest.discovery as discovery
+
+    class _Client(_FakeModbusClient):
+        async def read_holding_registers(self, address, count=1, device_id=1):
+            raise RuntimeError("pymodbus detail embeds do-not-log host")
+
+    monkeypatch.setattr(discovery, "AsyncModbusTcpClient",
+                        lambda *args, **kwargs: _Client("127.0.0.1"))
+    with pytest.raises(OxError) as info:
+        await scan_modbus("modbus://127.0.0.1", 1,
+                          [{"area": "holding_registers", "start": 12, "count": 4}],
+                          timeout_s=5)
+    assert info.value.code == "disc_modbus_area_read"
+    # the message carries operator-supplied coordinates, not provider text
+    assert "holding_registers@12" in str(info.value)
+    assert "do-not-log" not in str(info.value)
+    assert safe_error_params(info.value) == {"area": "holding_registers", "start": 12}
+
+
+@pytest.mark.asyncio
+async def test_scan_mqtt_failure_uses_shared_classifier(monkeypatch) -> None:
+    from aiomqtt.exceptions import MqttConnectError
+    from oxpecker.errors import OxError
+
+    class _RejectedClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            raise MqttConnectError(5)  # v3.1.1 "not authorised"
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr("aiomqtt.Client", _RejectedClient)
+    with pytest.raises(OxError) as info:
+        await scan_mqtt("mqtt://127.0.0.1", "line", 3, {})
+    assert info.value.code == "disc_mqtt_auth"
 
 
 @pytest.mark.asyncio

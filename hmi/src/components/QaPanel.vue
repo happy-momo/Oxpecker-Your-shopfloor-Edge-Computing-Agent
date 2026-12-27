@@ -15,7 +15,7 @@
 //  * provider_failed → warn-bordered card, distinct copy "模型服务不可用…".
 // The store (stores/qa.ts) classifies kinds from the backend error codes;
 // this component only renders them. Threads persist per asset (localStorage).
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Lock, RefreshCw, SendHorizonal } from '@lucide/vue'
 import {
@@ -25,7 +25,8 @@ import {
 import { useRuntime, type AssetCard } from '../stores/runtime'
 import { useQaStore, type QaMsg } from '../stores/qa'
 import { trustMeta, trustLabel as trustLabelRaw, type TrustLevel } from '../theme/meta'
-import MarkdownView from './MarkdownView.vue'
+// async: marked + dompurify only load when a markdown answer actually renders
+const MarkdownView = defineAsyncComponent(() => import('./MarkdownView.vue'))
 import EmptyState from './EmptyState.vue'
 import InfoTip from './InfoTip.vue'
 

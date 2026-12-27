@@ -37,7 +37,7 @@ from ..ingest.discovery import (
 )
 from ..llm.discovery_suggest import suggest_metric_mappings
 from .schemas import fail, ok
-from ..errors import OxError, _MSG, safe_error_params
+from ..errors import OxError, _MSG, safe_error_params, safe_error_text
 
 router = APIRouter(prefix="/api", tags=["discovery"])
 
@@ -159,11 +159,18 @@ async def _run_scan(state: Any, token: str, body: ScanInput) -> None:
     except Exception as exc:  # noqa: BLE001 — surfaced to the task stream
         await _publish_phase(
             state, token, "failed", "scan",
-            error=f"Scan failed: {type(exc).__name__}: {exc}"[:300],
+            error=f"Scan failed: {safe_error_text(exc)}"[:300],
             code=exc.code if isinstance(exc, OxError) else "",
             error_params=safe_error_params(exc),
         )
-        _audit(state, kind, "failed", started, reason=str(exc)[:200])
+        # The ledger keeps a stable code (plus the validated safe params) or
+        # just the exception type name — never a raw provider message that
+        # could embed URLs, credentials or response bodies.
+        reason = exc.code if isinstance(exc, OxError) else type(exc).__name__
+        params = safe_error_params(exc)
+        if params:
+            reason += " " + ",".join(f"{k}={v}" for k, v in sorted(params.items()))
+        _audit(state, kind, "failed", started, reason=reason)
 
 
 def _scan_timeout(body: ScanInput) -> float:

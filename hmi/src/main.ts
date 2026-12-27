@@ -2,7 +2,6 @@ import '@fontsource-variable/inter'
 import '@fontsource/ibm-plex-mono/400.css'
 import '@fontsource/ibm-plex-mono/600.css'
 import './theme/tokens.css'
-import './theme/echarts'      // 显式注册 ea-obs 主题 —— 修复旧 bug D
 
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'

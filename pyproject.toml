@@ -59,6 +59,9 @@ dev = [
     # pure-Python MQTT broker for the press-line interface tests/demos only
     # (runtime dependency footprint unchanged; production plants run mosquitto)
     "amqtt>=0.12",
+    # amqtt is dropping psutil as a project-level dependency ($SYS plugin);
+    # pin it explicitly so the embedded demo broker keeps working either way
+    "psutil>=5.9",
 ]
 
 [build-system]
@@ -69,6 +72,9 @@ build-backend = "hatchling.build"
 packages = ["oxpecker"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# pytest-asyncio will change the unset default in a future release — pin the
+# current behavior (one event loop per fixture) explicitly.
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]

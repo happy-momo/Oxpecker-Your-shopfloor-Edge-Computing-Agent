@@ -15,7 +15,7 @@ _HERE = Path(__file__).resolve().parent.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from oxpecker.errors import OxError  # noqa: E402
+from oxpecker.errors import OxError, safe_error_params, safe_error_text  # noqa: E402
 
 
 # --------------------------------------------------------------------- #
@@ -143,3 +143,57 @@ def test_all_msg_templates_render() -> None:
         assert "{" not in rendered or code in (
             # templates legitimately containing braces would go here
         ), f"{code}: rendered text still contains a brace: {rendered!r}"
+
+
+# --------------------------------------------------------------------- #
+# safe_error_params: Modbus area coordinates are operator input — a fixed
+# enum plus a range-checked address; everything else stays empty
+# --------------------------------------------------------------------- #
+@pytest.mark.parametrize("code", [
+    "disc_modbus_area_read", "disc_modbus_area_error", "disc_modbus_area_incomplete",
+])
+def test_safe_params_pass_valid_modbus_coordinates(code: str) -> None:
+    err = OxError(code, area="holding_registers", start=120)
+    assert safe_error_params(err) == {"area": "holding_registers", "start": 120}
+
+
+@pytest.mark.parametrize("fmt", [
+    {"area": "secret_registers", "start": 0},   # area outside the enum
+    {"area": "coils", "start": -1},             # address below range
+    {"area": "coils", "start": 65536},          # address above range
+    {"area": "coils", "start": True},           # bool is not an address
+    {"area": "coils", "start": "12"},           # string is not an address
+])
+def test_safe_params_reject_invalid_modbus_coordinates(fmt: dict) -> None:
+    assert safe_error_params(OxError("disc_modbus_area_read", **fmt)) == {}
+
+
+def test_safe_params_reject_missing_coordinate() -> None:
+    err = OxError("disc_modbus_area_read", area="coils", start=0)
+    err.fmt.pop("start")  # raise sites always pass both; guard the accessor anyway
+    assert safe_error_params(err) == {}
+
+
+def test_safe_params_empty_for_codes_without_allowlist() -> None:
+    assert safe_error_params(OxError("disc_mqtt_auth")) == {}
+    assert safe_error_params(OxError("disc_modbus_connect")) == {}
+    assert safe_error_params(RuntimeError("secret detail")) == {}
+
+
+# --------------------------------------------------------------------- #
+# safe_error_text: OxError renders its curated template; any other
+# exception reduces to its type name — raw provider text never echoes
+# --------------------------------------------------------------------- #
+def test_safe_error_text_renders_curated_template() -> None:
+    err = OxError("disc_mqtt_auth")
+    assert safe_error_text(err) == str(err)
+    assert "username/password" in safe_error_text(err)
+
+
+def test_safe_error_text_never_echoes_raw_exception_message() -> None:
+    raw = RuntimeError("connect to mqtt://user:pass@broker.internal failed")
+    text = safe_error_text(raw)
+    assert text == "Connector raised RuntimeError"
+    assert "broker.internal" not in text
+    assert "pass" not in text
+

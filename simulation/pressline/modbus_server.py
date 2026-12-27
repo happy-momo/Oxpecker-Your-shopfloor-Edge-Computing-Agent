@@ -73,6 +73,13 @@ class PressLineModbusServer:
         await self._srv.serve_forever(background=True)
         self._loop = asyncio.get_running_loop()
         self._t0 = self._loop.time()
+        # Seed every device's registers BEFORE the tick loops start: under
+        # full-suite load the first tick can be starved long enough for a
+        # client to read SimData zeros — which then "change" on the delayed
+        # first write. A silent device still gets its ONE seeded image (it
+        # never writes again), so its registers freeze deterministically.
+        for dev in DEVICES:
+            await self._write_device(dev, self._now())
         for dev in DEVICES:
             self._tasks.append(asyncio.create_task(self._tick_device(dev)))
 
@@ -85,20 +92,21 @@ class PressLineModbusServer:
             await self._srv.shutdown()
             self._srv = None
 
-    async def _tick_device(self, dev) -> None:
+    async def _write_device(self, dev, t: float) -> None:
         assert self._srv is not None
-        unit = registers.UNIT_IDS[dev.asset_id]
-        coil_addr = registers.STATUS_COILS[dev.asset_id]
-        core = self._srv.context
+        values = self.model.values(dev.asset_id, t)
+        mode = self.model.mode(dev.asset_id, t)
+        fault = self.model.fault_code(dev.asset_id, t)
+        for address, words in registers.encode_values(
+                dev.asset_id, values, mode, fault).items():
+            await self._srv.context.async_setValues(
+                registers.UNIT_IDS[dev.asset_id], 3, address, words)
+        await self._srv.context.async_setValues(
+            registers.UNIT_IDS[dev.asset_id], 1,
+            registers.STATUS_COILS[dev.asset_id], [mode == MODE_AUTO])
+
+    async def _tick_device(self, dev) -> None:
         while True:
-            t = self._now()
             if not self.model.silent(dev.asset_id):
-                values = self.model.values(dev.asset_id, t)
-                mode = self.model.mode(dev.asset_id, t)
-                fault = self.model.fault_code(dev.asset_id, t)
-                for address, words in registers.encode_values(
-                        dev.asset_id, values, mode, fault).items():
-                    await core.async_setValues(unit, 3, address, words)
-                await core.async_setValues(
-                    unit, 1, coil_addr, [mode == MODE_AUTO])
+                await self._write_device(dev, self._now())
             await asyncio.sleep(dev.tick_s)

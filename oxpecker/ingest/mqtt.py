@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import aiomqtt
+from aiomqtt.exceptions import MqttConnectError
 from loguru import logger
 
 from ..config.model import SourceKind, SourceSpec
@@ -21,6 +22,32 @@ from ..errors import OxError
 
 _MAX_PAYLOAD_BYTES = 1_048_576
 _MAX_BUFFERED_SAMPLES = 10_000
+
+# MQTT v5 CONNACK reason codes meaning "credential/authorization problem";
+# v3.1.1 CONNACK return codes 4 (bad user/pass) and 5 (not authorised) share
+# the same numeric values, so one set covers both protocol versions.
+_MQTT_AUTH_REASON_CODES = {0x86, 0x87, 4, 5}
+
+
+def classify_mqtt_error(exc: BaseException) -> OxError:
+    """Map a broker/client exception onto a stable, non-echoing error code.
+
+    Same contract as REST's fetch_json classification: the raw exception text
+    (which can embed the broker URL or credentials) never reaches the operator;
+    only the curated OxError template does. Shared by the discovery scan and
+    the resident subscription source so both surfaces speak one vocabulary.
+    """
+    if isinstance(exc, OxError):
+        return exc
+    if isinstance(exc, TimeoutError):
+        return OxError("disc_mqtt_timeout")
+    if isinstance(exc, ssl.SSLError):
+        return OxError("disc_mqtt_tls")
+    if isinstance(exc, MqttConnectError):
+        rc = getattr(exc.rc, "value", exc.rc)
+        if isinstance(rc, int) and rc in _MQTT_AUTH_REASON_CODES:
+            return OxError("disc_mqtt_auth")
+    return OxError("disc_mqtt_connect")
 
 
 def _value_at_path(value: Any, path: str) -> Any:
@@ -113,6 +140,9 @@ class MqttSource(DataSource):
         self._consumer: asyncio.Task[None] | None = None
         self._closed = False
         self._payload_error = False
+        # Last classified connection failure — lets pull() surface the SAME
+        # stable code the discovery scan reports instead of a bare timeout.
+        self._last_connect_error: OxError | None = None
 
     def _client(self) -> aiomqtt.Client:
         credentials = self.spec.credentials
@@ -134,6 +164,7 @@ class MqttSource(DataSource):
             try:
                 async with self._client() as client:
                     await client.subscribe(self._topic, qos=self._qos)
+                    self._last_connect_error = None
                     self._connected.set()
                     delay_s = 1.0
                     async for message in client.messages:
@@ -146,6 +177,7 @@ class MqttSource(DataSource):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self._last_connect_error = classify_mqtt_error(exc)
                 logger.warning(
                     "MQTT connection or subscription failed for asset {asset}: {error}",
                     asset=self.asset_id,
@@ -192,11 +224,11 @@ class MqttSource(DataSource):
         try:
             await asyncio.wait_for(self._connected.wait(), timeout=self._timeout_s)
         except TimeoutError as exc:
-            raise TimeoutError("MQTT broker connection timed out") from exc
+            raise (self._last_connect_error or OxError("disc_mqtt_timeout")) from exc
 
         if self._payload_error:
             self._payload_error = False
-            raise ValueError("MQTT subscription received an invalid JSON telemetry message")
+            raise OxError("disc_mqtt_payload")
 
         start = window_start.astimezone(UTC)
         end = window_end.astimezone(UTC)

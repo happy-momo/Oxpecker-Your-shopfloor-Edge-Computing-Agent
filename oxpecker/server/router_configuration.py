@@ -24,7 +24,7 @@ from ..core.runlog import log_run_event
 from ..ingest import create_source
 from ..server.deps import AppState
 from .schemas import asset_to_dict, fail, is_secret_name, ok, source_to_dict
-from ..errors import OxError, _MSG, safe_error_params
+from ..errors import OxError, _MSG, safe_error_params, safe_error_text
 
 router = APIRouter(prefix="/api", tags=["configuration"])
 _ASSET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -564,10 +564,9 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
         )
         run_count = 1 if realtime_source else 3
         test_timeout = min(float(spec.params.get("timeout_s", 10)), 30)
-        # Let REST's own deadline classify the request before the outer guard
-        # cancels it; the guard still bounds a stalled connector implementation.
-        if spec.kind == SourceKind.REST:
-            test_timeout += 0.25
+        # Let the source's own deadline classify the failure before the outer
+        # guard cancels it; the guard still bounds a stalled connector.
+        test_timeout += 0.25
         realtime_deadline = asyncio.get_running_loop().time() + min(
             max(asset.sample_freq_s * 2, 3), 30,
         )
@@ -580,23 +579,23 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                     try:
                         samples = await asyncio.wait_for(
                             src.pull(start, end),
-                            timeout=min(float(spec.params.get("timeout_s", 10)), 30),
+                            timeout=test_timeout,
                         )
-                    except TimeoutError:
-                        issues.append("Timed out waiting for realtime data")
-                        checks.append({"run": index + 1, "ok": False, "error": "Timed out waiting for a message"})
-                        break
                     except Exception as exc:
-                        issues.append(
-                            "MQTT message receive failed" if spec.kind == SourceKind.MQTT
-                            else (
-                                "OPC UA node read failed" if spec.kind == SourceKind.OPCUA
-                                else "Modbus register read failed"
-                            )
-                        )
+                        # Outer guard won the race with the source's own
+                        # deadline: keep the same actionable timeout code.
+                        if isinstance(exc, TimeoutError):
+                            exc = OxError(f"disc_{spec.kind.value}_timeout")
+                        code = exc.code if isinstance(exc, OxError) else ""
+                        error = safe_error_text(exc)
+                        issues.append(error if code else f"Run {index + 1} failed")
                         checks.append({
-                            "run": index + 1, "ok": False,
-                            "error": f"Connector raised {type(exc).__name__}",
+                            "run": index + 1, "ok": False, "error": error,
+                            "code": code, "error_params": safe_error_params(exc),
+                            **({} if code else {
+                                "issue_code": "test_run_failed",
+                                "issue_params": {"run": index + 1},
+                            }),
                         })
                         break
                     if samples or asyncio.get_running_loop().time() >= realtime_deadline:
@@ -604,24 +603,12 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                     await asyncio.sleep(0.2)
                 if not samples:
                     if not checks or checks[-1]["run"] != index + 1:
-                        issues.append(
-                            "No MQTT message received during the test" if spec.kind == SourceKind.MQTT
-                            else (
-                                "No OPC UA data read during the test"
-                                if spec.kind == SourceKind.OPCUA
-                                else "No Modbus data read during the test"
-                            )
-                        )
+                        no_data = OxError(f"disc_{spec.kind.value}_no_data")
+                        issues.append(str(no_data))
                         checks.append({
                             "run": index + 1, "ok": False,
-                            "error": (
-                                "No message received during the test" if spec.kind == SourceKind.MQTT
-                                else (
-                                    "No OPC UA data read during the test"
-                                    if spec.kind == SourceKind.OPCUA
-                                    else "No Modbus data read during the test"
-                                )
-                            ),
+                            "error": str(no_data), "code": no_data.code,
+                            "error_params": {},
                         })
                     continue
             else:
@@ -635,15 +622,18 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                 except Exception as exc:
                     # The outer test deadline can win the race with the REST
                     # source's own timeout; preserve the same actionable code.
-                    if spec.kind == SourceKind.REST and isinstance(exc, TimeoutError):
-                        exc = OxError("disc_rest_timeout")
+                    if isinstance(exc, TimeoutError):
+                        exc = OxError(f"disc_{spec.kind.value}_timeout")
                     code = exc.code if isinstance(exc, OxError) else ""
-                    error = str(exc) if isinstance(exc, OxError) \
-                        else f"Connector raised {type(exc).__name__}"
+                    error = safe_error_text(exc)
                     issues.append(error if code else f"Run {index + 1} failed")
                     checks.append({
                         "run": index + 1, "ok": False, "error": error,
                         "code": code, "error_params": safe_error_params(exc),
+                        **({} if code else {
+                            "issue_code": "test_run_failed",
+                            "issue_params": {"run": index + 1},
+                        }),
                     })
                     continue
             total_samples += len(samples)
@@ -652,6 +642,21 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                 for row in samples[-5:]
             ]
             run_issues: list[str] = []
+            # stable codes + safe interpolation values ride alongside the
+            # English text (same index) so the HMI localizes deterministically;
+            # old clients keep reading the plain issues list
+            run_issue_codes: list[str] = []
+            run_issue_params: list[dict[str, Any]] = []
+
+            def _issue(text: str, issue_code: str,
+                       _texts: list[str] = run_issues,
+                       _codes: list[str] = run_issue_codes,
+                       _params: list[dict[str, Any]] = run_issue_params,
+                       **params: Any) -> None:
+                _texts.append(text)
+                _codes.append(issue_code)
+                _params.append(params)
+
             parsed_times: list[datetime] = []
             metric_counts = {metric.key: 0 for metric in asset.metrics}
             expected_samples = (
@@ -660,9 +665,12 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
             )
             sample_coverage = len(samples) / expected_samples
             if sample_coverage < state.config.coverage_threshold:
-                run_issues.append(
+                _issue(
                     f"Run {index + 1} coverage below threshold: "
-                    f"{sample_coverage:.0%}/{state.config.coverage_threshold:.0%}")
+                    f"{sample_coverage:.0%}/{state.config.coverage_threshold:.0%}",
+                    "test_run_coverage", run=index + 1,
+                    coverage=f"{sample_coverage:.0%}",
+                    threshold=f"{state.config.coverage_threshold:.0%}")
             for row in samples:
                 stamp = row.get("ts")
                 try:
@@ -671,10 +679,11 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                         parsed = parsed.replace(tzinfo=UTC)
                     parsed_times.append(parsed.astimezone(UTC))
                 except (TypeError, ValueError):
-                    run_issues.append("Timestamp missing or invalid")
+                    _issue("Timestamp missing or invalid", "test_ts_invalid")
                     continue
                 if parsed < start or parsed >= end:
-                    run_issues.append("Sample timestamp outside the requested window")
+                    _issue("Sample timestamp outside the requested window",
+                           "test_ts_outside_window")
                 if latest_timestamp is None or parsed > latest_timestamp:
                     latest_timestamp = parsed
                 for metric in asset.metrics:
@@ -686,25 +695,32 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                         or not math.isfinite(value)
                     ):
                         run_issues.append(f"Metric {metric.key} has a non-numeric value")
+                        run_issue_codes.append("test_metric_non_numeric")
+                        run_issue_params.append({"metric": metric.key})
                     else:
                         metric_counts[metric.key] += 1
                         metric_sample_counts[metric.key] += 1
             if not samples:
-                run_issues.append("No samples in the collection window")
+                _issue("No samples in the collection window", "test_no_samples")
             if parsed_times and parsed_times != sorted(parsed_times):
-                run_issues.append("Sample timestamps out of order")
+                _issue("Sample timestamps out of order", "test_ts_out_of_order")
             if len(set(parsed_times)) != len(parsed_times):
-                run_issues.append("Duplicate sample timestamps")
+                _issue("Duplicate sample timestamps", "test_ts_duplicate")
             for metric in asset.metrics:
                 required = metric.min_samples
                 if metric_counts[metric.key] < required:
-                    run_issues.append(
-                        f"Metric {metric.key} has too few valid samples: {metric_counts[metric.key]}/{required}")
+                    _issue(
+                        f"Metric {metric.key} has too few valid samples: {metric_counts[metric.key]}/{required}",
+                        "test_metric_few_samples", metric=metric.key,
+                        count=metric_counts[metric.key], required=required)
                 metric_coverage = metric_counts[metric.key] / expected_samples
                 if metric_coverage < state.config.coverage_threshold:
-                    run_issues.append(
+                    _issue(
                         f"Metric {metric.key} coverage below threshold: "
-                        f"{metric_coverage:.0%}/{state.config.coverage_threshold:.0%}")
+                        f"{metric_coverage:.0%}/{state.config.coverage_threshold:.0%}",
+                        "test_metric_coverage", metric=metric.key,
+                        coverage=f"{metric_coverage:.0%}",
+                        threshold=f"{state.config.coverage_threshold:.0%}")
             issues.extend(run_issues)
             checks.append({
                 "run": index + 1,
@@ -716,23 +732,49 @@ async def test_connector(request: Request, body: TestConnectorInput) -> Any:
                     for metric in asset.metrics
                 },
                 "issues": run_issues,
+                "issue_codes": run_issue_codes,
+                "issue_params": run_issue_params,
             })
     finally:
         await src.aclose()
 
     now = datetime.now(UTC)
+    # summary-level diagnostics keep the same text+code+params pairing
+    issue_codes: dict[str, str] = {}
+    issue_params: dict[str, dict[str, Any]] = {}
+    for check in checks:
+        # success checks carry parallel arrays; uncoded failure checks carry a
+        # single issue_code/issue_params pair instead
+        if "issues" in check:
+            for text, issue_code, params in zip(
+                    check.get("issues", []), check.get("issue_codes", []),
+                    check.get("issue_params", []), strict=True):
+                issue_codes.setdefault(text, issue_code)
+                issue_params.setdefault(text, params)
+        if check.get("issue_code"):
+            issue_codes.setdefault(check["error"], check["issue_code"])
+            issue_params.setdefault(check["error"], check.get("issue_params", {}))
     if latest_timestamp is not None:
         age_s = (now - latest_timestamp).total_seconds()
         if age_s > state.config.data_freshness_s:
-            issues.append(f"Latest sample is stale: {int(age_s)} s old")
+            stale = f"Latest sample is stale: {int(age_s)} s old"
+            issues.append(stale)
+            issue_codes[stale] = "test_stale"
+            issue_params[stale] = {"age_s": int(age_s)}
     for metric in asset.metrics:
         if metric_sample_counts[metric.key] == 0:
-            issues.append(f"Metric {metric.key} received no valid values")
+            no_values = f"Metric {metric.key} received no valid values"
+            issues.append(no_values)
+            issue_codes[no_values] = "test_metric_no_values"
+            issue_params[no_values] = {"metric": metric.key}
+    unique_issues = list(dict.fromkeys(issues))
     return ok(data={
         "ok": not issues and total_samples > 0,
         "runs": checks,
         "total_samples": total_samples,
-        "issues": list(dict.fromkeys(issues)),
+        "issues": unique_issues,
+        "issue_codes": [issue_codes.get(text, "") for text in unique_issues],
+        "issue_params": [issue_params.get(text, {}) for text in unique_issues],
         "sample_preview": preview_samples,
     })
 

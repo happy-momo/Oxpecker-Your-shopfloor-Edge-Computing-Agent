@@ -37,5 +37,18 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
     chunkSizeWarningLimit: 1500,
+    rollupOptions: {
+      output: {
+        // Split heavy vendors out of the entry chunk: echarts (+zrender) only
+        // loads with MetricChart; marked/dompurify ride the async MarkdownView
+        // chunk. Keeps the initial route paint small on shopfloor tablets.
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('echarts') || id.includes('zrender')) return 'echarts'
+            if (id.includes('marked') || id.includes('dompurify')) return 'markdown'
+          }
+        },
+      },
+    },
   },
 })

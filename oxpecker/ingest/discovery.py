@@ -512,8 +512,16 @@ async def scan_modbus(url: str, unit_id: int,
     points: list[DiscoveredPoint] = []
     client = AsyncModbusTcpClient(host, port=port, timeout=timeout_s)
     try:
-        if not await client.connect():
-            raise ConnectionError("Modbus TCP connection failed")
+        try:
+            connected = await client.connect()
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError as exc:
+            raise OxError("disc_modbus_timeout") from exc
+        except Exception as exc:
+            raise OxError("disc_modbus_connect") from exc
+        if not connected:
+            raise OxError("disc_modbus_connect")
         for area, start, count in normalized:
             try:
                 if area == "coils":
@@ -528,10 +536,15 @@ async def scan_modbus(url: str, unit_id: int,
                 else:
                     response = await client.read_input_registers(
                         start, count=count, device_id=unit_id)
+            except asyncio.CancelledError:
+                raise
+            except TimeoutError as exc:
+                raise OxError("disc_modbus_timeout") from exc
             except Exception as exc:
+                # The raw pymodbus text can embed the endpoint; keep only the
+                # scanned area coordinates (operator input, not provider data).
                 raise OxError(
-                    "disc_modbus_area_read", area=area, start=start,
-                    exc_type=type(exc).__name__) from exc
+                    "disc_modbus_area_read", area=area, start=start) from exc
             if response.isError():
                 raise OxError("disc_modbus_area_error", area=area, start=start)
             values: list[int] | None = None
@@ -693,7 +706,13 @@ async def scan_mqtt(url: str, topic_prefix: str, observe_s: float,
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        raise OxError("disc_mqtt_connect", exc_type=type(exc).__name__) from exc
+        # One classifier for scan + resident source (ingest/mqtt.py): timeout /
+        # auth / TLS / unreachable, never the raw broker exception text.
+        from .mqtt import classify_mqtt_error
+        classified = classify_mqtt_error(exc)
+        if classified is exc:
+            raise
+        raise classified from exc
 
     points: list[DiscoveredPoint] = []
     for topic, info in sorted(topics.items()):

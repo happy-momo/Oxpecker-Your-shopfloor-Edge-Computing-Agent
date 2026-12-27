@@ -101,6 +101,14 @@ class PollingSource(DataSource):
         """Read all mapped points once; returns one Sample with an iso "ts"."""
         raise NotImplementedError
 
+    def _connect_timeout_error(self) -> Exception:
+        """Error raised when pull's first-connect wait expires.
+
+        Subclasses that classify connection failures (Modbus) override this
+        to surface their stable OxError code instead of the generic timeout.
+        """
+        return TimeoutError(f"{self._poll_kind} server connection timed out")
+
     # ---- shared machinery -------------------------------------------------
 
     @property
@@ -175,8 +183,7 @@ class PollingSource(DataSource):
         try:
             await asyncio.wait_for(self._connected.wait(), timeout=self._timeout_s)
         except TimeoutError as exc:
-            raise TimeoutError(
-                f"{self._poll_kind} server connection timed out") from exc
+            raise self._connect_timeout_error() from exc
 
         start = window_start.astimezone(UTC)
         end = window_end.astimezone(UTC)

@@ -1039,3 +1039,155 @@ def test_rest_session_close_is_idempotent() -> None:
     src = RestSource(_spec())
     _run(src.aclose())  # never opened → no-op, must not raise
     _run(src.aclose())
+
+
+# --------------------------------------------------------------------------- #
+# MQTT / Modbus error classification — same stable-code vocabulary as REST
+# --------------------------------------------------------------------------- #
+def test_classify_mqtt_error_maps_exception_families() -> None:
+    import ssl
+
+    import aiomqtt
+    from aiomqtt.exceptions import MqttConnectError
+    from paho.mqtt.reasoncodes import ReasonCode
+
+    from oxpecker.errors import OxError
+    from oxpecker.ingest.mqtt import classify_mqtt_error
+
+    # an existing OxError passes through unchanged (identity, not a copy)
+    curated = OxError("disc_mqtt_payload")
+    assert classify_mqtt_error(curated) is curated
+
+    assert classify_mqtt_error(TimeoutError("do-not-log")).code == "disc_mqtt_timeout"
+    assert classify_mqtt_error(ssl.SSLError("do-not-log")).code == "disc_mqtt_tls"
+
+    # v3.1.1 CONNACK return codes and v5 reason codes both mean auth failure
+    for rc in (4, 5,
+               ReasonCode(packetType=2, aName="Bad user name or password"),
+               ReasonCode(packetType=2, aName="Not authorized")):
+        assert classify_mqtt_error(MqttConnectError(rc)).code == "disc_mqtt_auth"
+
+    # any other CONNACK code / generic client error stays "unreachable"
+    other = ReasonCode(packetType=2, aName="Server unavailable")
+    assert classify_mqtt_error(MqttConnectError(other)).code == "disc_mqtt_connect"
+    assert classify_mqtt_error(aiomqtt.MqttError("do-not-log")).code == "disc_mqtt_connect"
+    assert classify_mqtt_error(RuntimeError("do-not-log")).code == "disc_mqtt_connect"
+
+
+def test_classify_mqtt_error_never_echoes_raw_text() -> None:
+    import aiomqtt
+
+    from oxpecker.ingest.mqtt import classify_mqtt_error
+
+    raw = aiomqtt.MqttError("connect to mqtt://user:pass@broker.internal failed")
+    classified = classify_mqtt_error(raw)
+    assert "broker.internal" not in str(classified)
+    assert "pass" not in str(classified)
+
+
+def test_modbus_open_session_classifies_and_remembers_connect_errors(monkeypatch) -> None:
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.errors import OxError
+    from oxpecker.ingest import modbus as modbus_module
+    from oxpecker.ingest.modbus import ModbusSource
+
+    spec = SourceSpec(
+        kind=SourceKind.MODBUS, asset_id="pump1", url="modbus://127.0.0.1:502",
+        params={"unit_id": 1, "register_map": {
+            "temp": {"area": "holding_registers", "address": 0, "type": "uint16"}}},
+    )
+    closed: list[bool] = []
+
+    def _client(connect):
+        class _Client:
+            def __init__(self, host, *, port, timeout):
+                pass
+
+            async def connect(self):
+                return await connect()
+
+            def close(self):
+                closed.append(True)
+        return _Client
+
+    async def run() -> None:
+        src = ModbusSource(spec)
+
+        async def timeout_connect():
+            raise TimeoutError("do-not-log")
+        monkeypatch.setattr(modbus_module, "AsyncModbusTcpClient", _client(timeout_connect))
+        with pytest.raises(OxError) as info:
+            await src._open_session()
+        assert info.value.code == "disc_modbus_timeout"
+        assert "do-not-log" not in str(info.value)
+        # the pull first-connect guard replays the classified code
+        assert src._connect_timeout_error().code == "disc_modbus_timeout"  # type: ignore[attr-defined]
+
+        async def refused_connect():
+            raise OSError("do-not-log")
+        monkeypatch.setattr(modbus_module, "AsyncModbusTcpClient", _client(refused_connect))
+        with pytest.raises(OxError) as info:
+            await src._open_session()
+        assert info.value.code == "disc_modbus_connect"
+
+        async def false_connect():
+            return False
+        monkeypatch.setattr(modbus_module, "AsyncModbusTcpClient", _client(false_connect))
+        with pytest.raises(OxError) as info:
+            await src._open_session()
+        assert info.value.code == "disc_modbus_connect"
+
+        async def ok_connect():
+            return True
+        monkeypatch.setattr(modbus_module, "AsyncModbusTcpClient", _client(ok_connect))
+        session = await src._open_session()
+        assert session is not None
+        # a successful connect clears the remembered failure; the guard falls
+        # back to the generic timeout code again
+        assert src._connect_timeout_error().code == "disc_modbus_timeout"  # type: ignore[attr-defined]
+        await src._close_session(session)
+
+    _run(run())
+    assert len(closed) >= 4  # every failed attempt released its socket
+
+
+def test_mqtt_source_pull_first_connect_replays_classified_error(monkeypatch) -> None:
+    import asyncio
+
+    from aiomqtt.exceptions import MqttConnectError
+
+    from oxpecker.config.model import SourceKind, SourceSpec
+    from oxpecker.errors import OxError
+    from oxpecker.ingest.mqtt import MqttSource
+
+    source = MqttSource(SourceSpec(
+        kind=SourceKind.MQTT, asset_id="pump1",
+        url="mqtt://broker.test", topic="factory/pump1",
+        params={"timeout_s": 1},
+    ))
+
+    class _RejectedClient:
+        async def __aenter__(self):
+            raise MqttConnectError(5)  # v3.1.1 "not authorised"
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(source, "_client", lambda: _RejectedClient())
+    now = datetime.now(UTC)
+
+    async def run() -> None:
+        # let the consume loop record the classified CONNACK failure first
+        source._consumer = asyncio.create_task(source._consume())
+        for _ in range(50):
+            if source._last_connect_error is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert source._last_connect_error is not None
+        with pytest.raises(OxError) as info:
+            await source.pull(now - timedelta(seconds=5), now)
+        assert info.value.code == "disc_mqtt_auth"
+        await source.aclose()
+
+    _run(run())
+

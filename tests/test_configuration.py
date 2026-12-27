@@ -374,6 +374,11 @@ def test_connector_test_checks_samples_and_redacts_unmapped_fields(
     sparse = client.post("/api/connectors/test", json=payload, headers=headers).json()["data"]
     assert sparse["ok"] is False
     assert any("coverage below threshold" in issue for issue in sparse["issues"])
+    idx = next(i for i, issue in enumerate(sparse["issues"])
+               if "coverage below threshold" in issue)
+    assert sparse["issue_codes"][idx] in ("test_run_coverage", "test_metric_coverage")
+    assert sparse["issue_params"][idx]["coverage"] == "40%"
+    assert sparse["issue_params"][idx]["threshold"] == "80%"
 
 
 def test_rest_connector_test_returns_specific_safe_error(
@@ -635,6 +640,146 @@ def test_modbus_configuration_and_live_connection_test(
     assert rejected_watchdog.status_code == 400
     assert rejected_watchdog.json()["code"] == "modbus_frozen_after_range"
     assert len(json.loads(config_path.read_text(encoding="utf-8"))["assets"]) == 1
+
+
+def _mqtt_test_payload() -> dict[str, Any]:
+    payload = _rest_asset(credential_id="")
+    payload["window_s"] = 5
+    payload["source"].update({
+        "kind": "mqtt",
+        "url": "mqtt://broker.example:1883",
+        "topic": "plant/pump-1",
+        "params": {"timeout_s": 2, "qos": 0},
+    })
+    return payload
+
+
+def _modbus_test_payload() -> dict[str, Any]:
+    payload = _rest_asset(credential_id="")
+    payload["source"].update({
+        "kind": "modbus",
+        "url": "modbus://192.168.10.20:502",
+        "params": {
+            "timeout_s": 2,
+            "unit_id": 1,
+            "register_map": {
+                "temp": {"area": "holding_registers", "address": 0, "type": "uint16"},
+            },
+        },
+    })
+    return payload
+
+
+def test_realtime_connector_test_classifies_coded_failures(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """MQTT/Modbus failures speak the same stable-code envelope as REST —
+    code + validated params + curated text, never the raw exception."""
+    client, headers, _ = _client(tmp_path)
+    from oxpecker.errors import OxError
+    from oxpecker.server import router_configuration
+
+    class FailedSource:
+        def __init__(self, error: Exception) -> None:
+            self._error = error
+
+        async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+            raise self._error
+
+        async def aclose(self) -> None:
+            pass
+
+    cases = [
+        (_mqtt_test_payload(), OxError("disc_mqtt_auth"), "disc_mqtt_auth", {}),
+        (_modbus_test_payload(), OxError("disc_modbus_connect"), "disc_modbus_connect", {}),
+        # a raw provider exception reduces to type name + generic run issue
+        (_mqtt_test_payload(), RuntimeError("broker secret detail"), "", {}),
+    ]
+    for payload, error, expected_code, expected_params in cases:
+        monkeypatch.setattr(
+            router_configuration, "create_source",
+            lambda *_args, _error=error, **_kwargs: FailedSource(_error),
+        )
+        response = client.post("/api/connectors/test", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        result = response.json()["data"]
+        assert result["ok"] is False
+        assert len(result["runs"]) == 1
+        run = result["runs"][0]
+        assert run["code"] == expected_code
+        assert run["error_params"] == expected_params
+        if expected_code:
+            assert run["error"] == str(error)
+            assert result["issues"][0] == str(error)
+        else:
+            assert run["error"] == "Connector raised RuntimeError"
+            assert result["issues"][0] == "Run 1 failed"
+            # the uncoded run failure still carries a localizable code + params
+            assert run["issue_code"] == "test_run_failed"
+            assert run["issue_params"] == {"run": 1}
+        # summary issues pair 1:1 with stable codes and safe params
+        assert len(result["issue_codes"]) == len(result["issues"])
+        assert len(result["issue_params"]) == len(result["issues"])
+        no_values = "Metric temp received no valid values"
+        idx = result["issues"].index(no_values)
+        assert result["issue_codes"][idx] == "test_metric_no_values"
+        assert result["issue_params"][idx] == {"metric": "temp"}
+        assert "secret detail" not in response.text
+
+
+def test_realtime_connector_test_classifies_outer_timeout(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    client, headers, _ = _client(tmp_path)
+    from oxpecker.errors import OxError
+    from oxpecker.server import router_configuration
+
+    real_wait_for = router_configuration.asyncio.wait_for
+
+    async def outer_timeout(awaitable, timeout):
+        return await real_wait_for(awaitable, timeout=0)
+
+    monkeypatch.setattr(router_configuration.asyncio, "wait_for", outer_timeout)
+    for payload, code in (
+        (_mqtt_test_payload(), "disc_mqtt_timeout"),
+        (_modbus_test_payload(), "disc_modbus_timeout"),
+    ):
+        response = client.post("/api/connectors/test", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        result = response.json()["data"]
+        assert result["ok"] is False
+        assert result["runs"][0]["code"] == code
+        assert result["runs"][0]["error"] == str(OxError(code))
+
+
+def test_realtime_connector_test_no_data_carries_protocol_code(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    client, headers, _ = _client(tmp_path)
+    from oxpecker.errors import OxError
+    from oxpecker.server import router_configuration
+
+    class SilentSource:
+        async def pull(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+            return []
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        router_configuration, "create_source", lambda *_args, **_kwargs: SilentSource(),
+    )
+    for payload, code in (
+        (_mqtt_test_payload(), "disc_mqtt_no_data"),
+        (_modbus_test_payload(), "disc_modbus_no_data"),
+    ):
+        response = client.post("/api/connectors/test", json=payload, headers=headers)
+        assert response.status_code == 200, response.text
+        result = response.json()["data"]
+        assert result["ok"] is False
+        assert result["runs"][0]["code"] == code
+        assert result["runs"][0]["error"] == str(OxError(code))
+        assert str(OxError(code)) in result["issues"]
 
 
 def test_opcua_configuration_and_live_connection_test(

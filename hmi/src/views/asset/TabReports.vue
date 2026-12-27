@@ -9,7 +9,7 @@
 // The report body is AI content → its frame is violet; the DATA-SCOPE badge
 // and the action row stay cyan (facts + actions). Asset switch mid-flight is
 // guarded by a request sequence so A's slower response never paints B's view.
-import { onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Download, FileText, RefreshCw } from '@lucide/vue'
 import { downloadReport, fetchReport, fetchReports, triggerReport } from '../../api'
@@ -19,7 +19,8 @@ import { useRuntime } from '../../stores/runtime'
 import ObsPanel from '../../components/ObsPanel.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import ScopeBadge from '../../components/ScopeBadge.vue'
-import MarkdownView from '../../components/MarkdownView.vue'
+// async: marked + dompurify only load when a report body actually renders
+const MarkdownView = defineAsyncComponent(() => import('../../components/MarkdownView.vue'))
 import TaskProgress from '../../components/TaskProgress.vue'
 
 const props = defineProps<{ assetId: string }>()

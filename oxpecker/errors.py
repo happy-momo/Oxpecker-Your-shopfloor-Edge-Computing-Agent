@@ -28,17 +28,39 @@ from typing import Any
 
 
 def safe_error_params(exc: BaseException) -> dict[str, int | str]:
-    """Return the small, non-secret value carried by a connector error.
+    """Return the small, non-secret values carried by a connector error.
 
     Formatting data never becomes a general-purpose response field: URLs,
     response bodies and credentials must not travel back to the HMI by this
-    path. The numeric HTTP status is safe and actionable for REST failures.
+    path. The numeric HTTP status is safe and actionable for REST failures;
+    the Modbus area coordinates are operator-supplied scan input (a fixed
+    enum plus a range-checked address), not provider data.
     """
     if isinstance(exc, OxError) and exc.code in {"disc_rest_auth", "disc_rest_http"}:
         status = exc.status
         if isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599:
             return {"status": status}
+    if isinstance(exc, OxError) and exc.code in {
+            "disc_modbus_area_read", "disc_modbus_area_error",
+            "disc_modbus_area_incomplete"}:
+        area, start = exc.fmt.get("area"), exc.fmt.get("start")
+        if area in {"holding_registers", "input_registers", "coils", "discrete_inputs"} \
+                and isinstance(start, int) and not isinstance(start, bool) \
+                and 0 <= start <= 65535:
+            return {"area": area, "start": start}
     return {}
+
+
+def safe_error_text(exc: BaseException) -> str:
+    """Operator-facing one-liner that never echoes a raw exception message.
+
+    OxError renders its curated English template (safe by construction);
+    any other exception reduces to its type name — arbitrary provider text
+    can embed URLs, credentials or response bodies.
+    """
+    if isinstance(exc, OxError):
+        return str(exc)
+    return f"Connector raised {type(exc).__name__}"
 
 _MSG: dict[str, str] = {
     # ---- ingest connectors ------------------------------------------------
@@ -108,13 +130,21 @@ _MSG: dict[str, str] = {
     "disc_modbus_area_cap": "Modbus scan area length exceeds the single-read cap ({cap})",
     "disc_modbus_area_span": "Modbus scan area exceeds the register space",
     "disc_modbus_register_total": "Modbus scan register total exceeds the cap (2000)",
-    "disc_modbus_connect": "Modbus TCP connection failed",
-    "disc_modbus_area_read": "Modbus area {area}@{start} read failed: {exc_type}",
+    "disc_modbus_connect": "Modbus TCP device is unreachable; check the address, port and network",
+    "disc_modbus_timeout": "Modbus TCP connection timed out; check the device, port and timeout",
+    "disc_modbus_no_data": "No Modbus data read during the test; check the register map, unit ID and device state",
+    "disc_modbus_area_read": "Modbus area {area}@{start} read failed; check the function area, start address and device state",
     "disc_modbus_area_error": "Modbus area {area}@{start} read returned an error",
     "disc_modbus_area_incomplete": "Modbus area {area}@{start} response incomplete",
     "disc_mqtt_observe_finite": "MQTT observe duration must be a finite number",
     "disc_mqtt_observe_range": "MQTT observe duration must be between {lo:g} and {hi:g} seconds",
-    "disc_mqtt_connect": "MQTT scan connection failed; check the broker address and network",
+    "disc_mqtt_connect": "MQTT broker is unreachable; check the address, port and network",
+    "disc_mqtt_timeout": "MQTT broker connection timed out; check the address, port and timeout",
+    "disc_mqtt_auth": "MQTT broker rejected the connection; check the username/password or the broker access policy",
+    "disc_mqtt_tls": "MQTT TLS handshake failed; check the mqtts certificate trust and the port",
+    "disc_mqtt_no_data": "No MQTT message received during the test; check the topic filter and that the device is publishing",
+    "disc_mqtt_payload": "MQTT subscription received an invalid JSON telemetry message; check timestamp_field / response_path and the payload format",
+    "disc_opcua_no_data": "No OPC UA data read during the test; check the node map and server state",
     "disc_rest_request": "REST sample request failed; check the connection and response contract",
     "disc_rest_timeout": "REST sample request timed out; check the endpoint, port and timeout",
     "disc_rest_connect": "REST endpoint is unreachable; check the address, port and network",
@@ -301,6 +331,9 @@ class OxError(ValueError):
     def __init__(self, code: str, /, **fmt: Any) -> None:
         self.code = code
         self.status = fmt.get("status")
+        # Curated interpolation data — safe_error_params reads only this dict
+        # and re-validates every value against its allowlist.
+        self.fmt = dict(fmt)
         try:
             tpl = _MSG[code]
         except KeyError as exc:  # a typo'd code should fail loudly at the raise site

@@ -170,6 +170,9 @@ class ModbusSource(PollingSource):
         self._port = port or 502
         self._timeout_s = timeout_s
         self._unit_id = unit_id
+        # Last classified connect failure — pull's first-connect wait surfaces
+        # this stable code (same vocabulary as the discovery scan).
+        self._last_connect_error: OxError | None = None
 
     async def _read_value(
         self, client: AsyncModbusTcpClient, metric: str, register: _Register,
@@ -227,10 +230,28 @@ class ModbusSource(PollingSource):
         client = AsyncModbusTcpClient(
             self._host, port=self._port, timeout=self._timeout_s,
         )
-        if not await client.connect():
+        try:
+            connected = await client.connect()
+        except asyncio.CancelledError:
             client.close()
-            raise ConnectionError("Modbus TCP connection failed")
+            raise
+        except TimeoutError as exc:
+            client.close()
+            self._last_connect_error = OxError("disc_modbus_timeout")
+            raise self._last_connect_error from exc
+        except Exception as exc:
+            client.close()
+            self._last_connect_error = OxError("disc_modbus_connect")
+            raise self._last_connect_error from exc
+        if not connected:
+            client.close()
+            self._last_connect_error = OxError("disc_modbus_connect")
+            raise self._last_connect_error
+        self._last_connect_error = None
         return client
+
+    def _connect_timeout_error(self) -> Exception:
+        return self._last_connect_error or OxError("disc_modbus_timeout")
 
     async def _close_session(self, session: AsyncModbusTcpClient) -> None:
         try:
