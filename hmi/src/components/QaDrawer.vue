@@ -132,7 +132,10 @@ function togglePin(): void {
 @keyframes qd-ov-in { from { opacity: 0; } to { opacity: 1; } }
 
 .qd-panel {
-  position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 100vw;
+  /* max-width 100% NOT 100vw: 100vw includes the scrollbar lane reserved by
+     html's scrollbar-gutter:stable — on narrow viewports the over-constrained
+     right-anchored box sticks out past the LEFT edge (same fix as TriageDrawer) */
+  position: fixed; top: 0; right: 0; bottom: 0; width: 420px; max-width: 100%;
   display: flex; flex-direction: column;
   background: var(--glass-strong);
   backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
