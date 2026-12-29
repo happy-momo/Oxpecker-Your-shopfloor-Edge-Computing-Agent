@@ -25,6 +25,7 @@ from .learn import FeedbackService
 from .learn.learner import Learner
 from .llm.context import ContextBuilder
 from .qa.engine import QAEngine
+from .qa.triage import TriageService
 from .report.generator import ReportGenerator
 
 
@@ -41,6 +42,7 @@ class ServiceGraph:
     report_gen: ReportGenerator
     learner: Learner
     qa: QAEngine
+    triage: TriageService
     feedback: FeedbackService
     eval_engine: EvalEngine
     supervisor: Supervisor
@@ -88,6 +90,7 @@ def build_service_graph(
     report_gen = ReportGenerator(config, store, gateway)  # type: ignore[arg-type]
     learner = Learner(config, store, gateway)  # type: ignore[arg-type]
     qa = QAEngine(config, store, gateway)  # type: ignore[arg-type]
+    triage = TriageService(config, store, qa, context_builder=context)
     feedback = FeedbackService(store)
     eval_engine = EvalEngine(config, store, gateway,
                              reviewer_role=config.eval_reviewer_role)
@@ -107,6 +110,7 @@ def build_service_graph(
     return ServiceGraph(
         config=config, store=store, credential_vault=credential_vault,
         context=context, gateway=gateway, report_gen=report_gen,
-        learner=learner, qa=qa, feedback=feedback, eval_engine=eval_engine,
+        learner=learner, qa=qa, triage=triage, feedback=feedback,
+        eval_engine=eval_engine,
         supervisor=supervisor, notifier=notifier,
     )

@@ -298,6 +298,9 @@ _MSG: dict[str, str] = {
     "qa_no_data": "No data to assess: the asset has no valid snapshot ({reason}).",
     "qa_degraded_prefix": "[confidence: low: {reason}]",
 
+    # ---- triage card ----------------------------------------------------------
+    "triage_degraded_note": "Model interpretation unavailable; the deterministic facts above remain valid. Read the ranked candidates and chronic facts directly.",
+
     # ---- scheduler warnings (warnings: list[str], no code) ------------------
     "warn_prev_connector_close": "Previous connector failed to close cleanly; restart the service to confirm the connection is released",
     "warn_connector_close": "Connector failed to close cleanly; restart the service to confirm the connection is released",

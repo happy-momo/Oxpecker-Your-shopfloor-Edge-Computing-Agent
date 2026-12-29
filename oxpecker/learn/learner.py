@@ -336,7 +336,8 @@ class Learner:
         mem = mem_svc.read() if mem_svc else self.store.read_memory_md(asset_id)
         present = feedback_ledger_notes(mem)
         return [r for r in rows
-                if str(r.get("note", "") or "").strip()
+                if r.get("kind") != "triage_vote"  # UI signal, not a handling record
+                and str(r.get("note", "") or "").strip()
                 and " ".join(str(r.get("note", "")).split()) not in present]
 
     def _persist_ledger_only(self, asset: AssetSpec, mem_svc: Any,
@@ -377,6 +378,8 @@ class Learner:
         pending: list[dict[str, Any]] = []
         max_ts = last_ts
         for row in rows:
+            if row.get("kind") == "triage_vote":
+                continue  # useful/not-useful votes are UI signals, not corrections
             ts = str(row.get("timestamp", "") or "")
             if not ts or _parse_iso(ts) is None:
                 pending.append(row)                       # no timestamp: always in

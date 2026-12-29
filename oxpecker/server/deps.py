@@ -67,6 +67,7 @@ class AppState:
         self.report_gen = graph.report_gen
         self.learner = graph.learner
         self.qa = graph.qa
+        self.triage = graph.triage
         self.feedback = graph.feedback
         self.eval_engine = graph.eval_engine
         self.supervisor = graph.supervisor

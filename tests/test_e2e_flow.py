@@ -374,3 +374,84 @@ def test_flow_offline_alert_and_stats(tmp_path: Path, dead_opcua_url) -> None:
     assert a["alert_count"] == 1
     # the offline windows were archived (audit trail of the outage)
     assert a["snapshot_count"] >= 4
+
+
+# --------------------------------------------------------------------------- #
+# Flow 5: triage card — inject a KNOWN fault → collect → alert → card hits it,
+#         ack note becomes experience, vote lands (zero-burden loop)
+# --------------------------------------------------------------------------- #
+def test_flow_triage_card_hits_injected_fault_and_loops_experience(
+        tmp_path: Path, pressline_server) -> None:
+    cfg = _config(tmp_path, pressline_server.endpoint)
+    c = _client(tmp_path, cfg)
+    state = c.app.state.edge
+    asset = state.config.asset("pump1")
+
+    _inject_overheat(pressline_server, on=True)
+    try:
+        # 1. a real overheat window through the real engine → critical snapshot
+        async def seed():
+            src = await _warm_source(pressline_server.endpoint)
+            try:
+                await asyncio.sleep(4.5)
+                return await state.supervisor.run_once(asset, src)
+            finally:
+                await src.aclose()
+        snap = asyncio.run(seed())
+        assert snap["overall_level"] == "critical", snap["headline"]
+
+        # 2. the alert loop derives + persists one critical alert
+        from oxpecker.server.alerts import publish_alert
+        asyncio.run(publish_alert(state, "pump1", snap))
+        alerts = c.get("/api/assets/pump1/alerts").json()["data"]
+        assert len(alerts) == 1 and alerts[0]["subject"] == "critical"
+        ts_val = alerts[0]["ts"]
+
+        # 3. the triage card's TOP candidate is the injected fault metric (temp)
+        r = c.post("/api/assets/pump1/triage",
+                   json={"alert_ts": ts_val, "lang": "zh"}).json()
+        assert r["ok"] is True, r
+        card = r["data"]
+        assert card["candidates"], "a critical window must yield candidates"
+        assert card["candidates"][0]["metric"] == "temp"
+        assert card["candidates"][0]["level"] == "critical"
+        assert card["subject"] == "critical"
+        assert card["chronic"]["window_count"] >= 1
+        assert card["content"] == "stub interpretation"
+        assert card["degraded"] is False
+        assert card["snapshot"]["window_end"] == snap["window_end"]
+        # the card is audited
+        rl = c.get("/api/assets/pump1/runlog").json()["data"]["rows"]
+        assert any(e["kind"] == "triage" and e["outcome"] == "ok" for e in rl)
+
+        # 4. operator acks WITH a handling note naming the metric…
+        c.post(f"/api/assets/pump1/alerts/{ts_val}/ack",
+               json={"ts": ts_val, "operator": "E2E Operator",
+                     "note": "temp 过高，清理了伺服冷却滤网"})
+        # …and a NEW critical alert fires (ack freed the dedup key)
+        snap2 = asyncio.run(seed())
+        asyncio.run(publish_alert(state, "pump1", snap2))
+        fresh = [a for a in c.get("/api/assets/pump1/alerts").json()["data"]
+                 if not a["acked"]]
+        assert len(fresh) == 1
+        new_ts = fresh[0]["ts"]
+
+        # 5. re-triage: the past handling note now surfaces as experience
+        r2 = c.post("/api/assets/pump1/triage",
+                    json={"alert_ts": new_ts, "lang": "zh"}).json()
+        assert r2["ok"] is True
+        exp = r2["data"]["experience"]
+        assert any("冷却滤网" in x["note"] and x["source"] == "ack" for x in exp)
+
+        # 6. zero-burden vote lands in feedback but NOT in the handling ledger
+        rv = c.post("/api/assets/pump1/triage/vote",
+                    json={"verdict": "useful", "alert_ts": new_ts,
+                          "operator": "E2E Operator"}).json()
+        assert rv["ok"] is True
+        fb = state.store.read_feedback("pump1")
+        assert any(f.get("kind") == "triage_vote" and f["verdict"] == "useful"
+                   for f in fb)
+        pending, _ = state.learner._pending_feedback("pump1")
+        assert all(x.get("kind") != "triage_vote" for x in pending)
+    finally:
+        _inject_overheat(pressline_server, on=False)

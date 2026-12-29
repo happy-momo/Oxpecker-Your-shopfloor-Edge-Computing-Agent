@@ -17,11 +17,11 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..config.model import ModelRole
 from ..errors import _MSG
@@ -319,6 +319,77 @@ async def ask(request: Request, asset_id: str, body: AskIn) -> Any:
         # UI badge uses this instead of guessing from live telemetry
         "snapshot": res.snapshot_meta or None,
     })
+
+
+class TriageIn(BaseModel):
+    # optional alert context: entering from an alert row carries its ts so the
+    # card anchors on that episode; absent → triage the latest snapshot.
+    alert_ts: float | None = None
+    lang: Literal["zh", "en"] = "zh"
+
+
+@router.post("/api/assets/{asset_id}/triage")
+async def triage(request: Request, asset_id: str, body: TriageIn) -> Any:
+    state: AppState = await _state(request)
+    asset = state.config.asset(asset_id)
+    if asset is None:
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
+    started = time.time()
+    # interactive path (a worker waiting at the machine): same priority lane
+    # as ask. The read gate lives inside TriageService.build — a missing/stale
+    # snapshot refuses without driving the model.
+    with interactive_llm_scope():
+        card = await state.triage.build(asset, alert_ts=body.alert_ts, lang=body.lang,
+                                        role=ModelRole.ROUTINE)
+    elapsed = round(time.time() - started, 3)
+    from ..core.runlog import log_run_event
+    err = card.get("error")
+    if err:
+        if not str(err).startswith("prompt_too_large"):
+            log_run_event(state.store, asset_id, "triage", "gated",
+                          reason=str(err)[:200], actor="hmi", elapsed_s=elapsed)
+        return fail(err if str(err).startswith(("no_fresh_snapshot", "prompt_too_large"))
+                    else f"provider_failed: {err}")
+    log_run_event(state.store, asset_id, "triage",
+                  "degraded" if card.get("degraded") else "ok",
+                  reason=f"provider={card.get('used_provider')}", actor="hmi",
+                  elapsed_s=elapsed)
+    card["elapsed_s"] = elapsed
+    return ok(data=card)
+
+
+class TriageVoteIn(BaseModel):
+    verdict: Literal["useful", "not_useful"]
+    alert_ts: float | None = None
+    # zero-burden: a signature is optional (unlike ack). Present → attributed.
+    operator: str = Field(default="", max_length=64)
+
+
+@router.post("/api/assets/{asset_id}/triage/vote")
+async def triage_vote(request: Request, asset_id: str, body: TriageVoteIn) -> Any:
+    state: AppState = await _state(request)
+    if state.config.asset(asset_id) is None:
+        return fail(_MSG["cfg_unknown_asset"], code="cfg_unknown_asset")
+    started = time.time()
+    from ..qa.triage import vote_note
+    from .alerts import clean_operator
+    subject = ""
+    if body.alert_ts is not None:
+        alert = next((a for a in state.store.read_alerts(asset_id)
+                      if abs(float(a.get("ts", 0)) - body.alert_ts) < 1e-6), None)
+        subject = str((alert or {}).get("subject") or "")
+    note = vote_note(body.verdict, subject)
+    op = clean_operator(body.operator)
+    # kind="triage_vote": the learner filters these out of the handling ledger
+    # (a UI signal, not an operator correction), but the row still lands in
+    # feedback.jsonl + runlog for audit and future relevance weighting.
+    state.feedback.record(asset_id, note, kind="triage_vote",
+                          verdict=body.verdict, subject=subject, operator=op)
+    from ..core.runlog import log_run_event
+    log_run_event(state.store, asset_id, "triage_vote", "ok",
+                  actor=f"hmi:{op}" if op else "hmi",
+                  detail=note[:200], elapsed_s=round(time.time() - started, 3))
+    return ok(data={"recorded": True, "verdict": body.verdict})
 
 
 # A tiny context manager so write actions are traceable in the task stream.

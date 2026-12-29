@@ -382,6 +382,96 @@ export const suggestCalibration = (id: string, metricKey: string) =>
 export const sendFeedback = (id: string, note: string, operator = '') =>
   api.post<any>(`/api/assets/${id}/feedback`, { note, operator })
 
+// ---- triage card (quick fault location, spec 2026-12-29) ---- //
+
+/** One ranked cause: a band-crossing metric, or the data link itself. */
+export interface TriageCandidate {
+  metric: string | null
+  unit: string
+  level: string
+  mean: number | null
+  max: number | null
+  min: number | null
+  band: Partial<ThresholdBands>
+  trend_word: string
+  kind?: 'data_link'
+  reason?: string
+  evidence: { window_end: string }
+}
+
+export interface TriageRecurrence {
+  subject: string
+  count_7d: number
+  count_total: number
+  last_ts: number
+  interval_trend: 'shortening' | 'lengthening' | 'steady' | 'unknown'
+}
+
+export interface TriageDrift {
+  metric: string
+  unit: string
+  direction: 'rising' | 'falling'
+  windows: number
+  first: number
+  last: number
+  change: number
+  r2: number
+  span_days: number
+}
+
+export interface TriageRecovery {
+  subject: string
+  alert_ts: number
+  recovered: boolean | null
+  recovery_windows: number | null
+  recovery_s: number | null
+}
+
+export interface TriageChronic {
+  window_count: number
+  span_days: number | null
+  recurrences: TriageRecurrence[]
+  drifts: TriageDrift[]
+  recoveries: TriageRecovery[]
+}
+
+/** A past handling note (ack note or feedback), most relevant first. */
+export interface TriageExperience {
+  ts: number | null
+  source: 'ack' | 'feedback'
+  subject: string
+  by: string
+  note: string
+}
+
+/** Response of POST /api/assets/{id}/triage. Refusals (no_fresh_snapshot /
+ * prompt_too_large) throw ApiError like ask; a provider outage returns
+ * degraded=true with the deterministic fact card intact. */
+export interface TriageCard {
+  candidates: TriageCandidate[]
+  chronic: TriageChronic
+  experience: TriageExperience[]
+  subject: string
+  alert: { ts: number; subject: string; headline: string } | null
+  content: string
+  used_provider: string
+  used_role: string | null
+  degraded: boolean
+  degraded_reason: string
+  elapsed_s: number
+  snapshot: QaSnapshotRef | null
+}
+
+export const fetchTriage = (id: string, alertTs?: number, lang: 'zh' | 'en' = 'zh') =>
+  api.post<TriageCard>(`/api/assets/${id}/triage`,
+    { alert_ts: alertTs ?? null, lang })
+
+/** One-click useful/not-useful vote — zero-burden, signature optional. */
+export const voteTriage = (id: string, verdict: 'useful' | 'not_useful',
+  alertTs?: number, operator = '') =>
+  api.post<{ recorded: boolean; verdict: string }>(`/api/assets/${id}/triage/vote`,
+    { verdict, alert_ts: alertTs ?? null, operator })
+
 // ---- downloads / task streams ---- //
 
 /** Authenticated report download (bearer token rides the fetch headers).

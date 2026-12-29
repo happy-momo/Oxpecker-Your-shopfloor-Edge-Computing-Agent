@@ -30,6 +30,7 @@ import { localizeConditionText } from '../copy'
 import ObsPanel from '../components/ObsPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AckDialog from '../components/AckDialog.vue'
+import TriageDrawer from '../components/TriageDrawer.vue'
 import { buildBulkAckScope } from './alertScope'
 import { i18n } from '../i18n'
 
@@ -247,6 +248,31 @@ function closeDialog(): void {
   bulkFleet.value = false
   bulkSubject.value = null
 }
+
+// ---------------------------------------------------------- triage drawer --
+// 快速定位: the 30-second "where do I look first?" card for one alert. Available
+// on acked rows too (the experience loop reads better with history). Same
+// exit-hold pattern as AckDialog: keep the component mounted through its
+// internal fade-out; the portal renders nothing when idle.
+const triageTarget = ref<AlertRec | null>(null)
+const triageOpen = computed(() => triageTarget.value !== null)
+const triageMounted = ref(false)
+// freeze the last target so the fading drawer still shows its content while
+// triageTarget is already null (same lastAlert hold as AckDialog)
+const lastTriage = ref<AlertRec | null>(null)
+watch(triageOpen, (v) => {
+  if (v) {
+    triageMounted.value = true
+    lastTriage.value = triageTarget.value
+  }
+}, { immediate: true })
+const shownTriage = computed(() => triageTarget.value ?? lastTriage.value)
+function askTriage(a: AlertRec): void {
+  triageTarget.value = a
+}
+function closeTriage(): void {
+  triageTarget.value = null
+}
 </script>
 
 <template>
@@ -411,6 +437,12 @@ function closeDialog(): void {
             </td>
             <td class="al-act-col">
               <button
+                type="button"
+                class="al-triage"
+                :aria-label="$t('triage.openAria', { headline: displayHeadline(row.original) })"
+                @click.stop="askTriage(row.original)"
+              >{{ $t('triage.open') }}</button>
+              <button
                 v-if="!row.original.acked"
                 type="button"
                 class="al-ack"
@@ -447,6 +479,15 @@ function closeDialog(): void {
       :fleet="bulkFleet"
       :subject="bulkSubject || undefined"
       @close="closeDialog"
+    />
+
+    <TriageDrawer
+      v-if="triageMounted && shownTriage"
+      :open="triageOpen"
+      :asset-id="shownTriage.asset_id"
+      :alert-ts="shownTriage.ts"
+      :headline="displayHeadline(shownTriage)"
+      @close="closeTriage"
     />
   </div>
 </template>
@@ -523,7 +564,12 @@ function closeDialog(): void {
   /* quoted note: indent + slightly dimmer ink instead of a side-stripe bar */
   padding: 2px 0 2px 10px; line-height: 1.5; }
 
-.al-act-col { width: 92px; text-align: right; white-space: nowrap; }
+.al-act-col { width: 176px; text-align: right; white-space: nowrap; }
+.al-triage { border: 1px solid var(--line); background: transparent; color: var(--tx-dim);
+  font-size: var(--fs-body); padding: 5px 12px; border-radius: var(--r-pill); cursor: pointer;
+  min-height: 34px; margin-right: 6px; transition: var(--motion); }
+.al-triage:hover { border-color: var(--cyan-dim); color: var(--cyan); }
+.al-triage:active { transform: scale(0.96); }
 .al-ack { border: 1px solid var(--line-2); background: var(--bg2); color: var(--tx);
   font-size: var(--fs-body); padding: 5px 14px; border-radius: var(--r-pill); cursor: pointer;
   min-height: 34px; transition: var(--motion); }
@@ -567,6 +613,7 @@ function closeDialog(): void {
   .al-col-ts::before, .al-col-dur::before { content: attr(data-label); color: var(--tx-dim);
     font-family: var(--font-sans); font-size: var(--fs-meta); white-space: nowrap; }
   .al-act-col { grid-column: 2; grid-row: 1; width: auto; }
+  .al-triage { min-width: 56px; min-height: 40px; }
   .al-ack { min-width: 56px; min-height: 40px; }
 }
 </style>

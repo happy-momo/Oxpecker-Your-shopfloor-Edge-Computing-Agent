@@ -137,13 +137,23 @@ class QAEngine:
     async def ask_with_snapshot(self, asset: AssetSpec, question: str,
                                 snapshot: dict[str, Any] | None,
                                 *, role: ModelRole = ModelRole.ROUTINE,
-                                session_mode: str = "qa") -> LLMResult:
+                                session_mode: str = "qa",
+                                extra_blocks: list[Any] | None = None,
+                                system_prefix: str | None = None,
+                                knowledge_query: str | None = None) -> LLMResult:
         """Build context for a *specific* snapshot and ask the model.
 
         The shared entry point for interactive QA (latest snapshot, after the
         read gate) and the retrospective evaluation loop (a sampled historical
         snapshot). Attaches the snapshot's provenance to the result so any UI
         badge reflects the data the answer was actually built from.
+
+        Triage-card extensions (all default to the plain QA behaviour):
+        ``extra_blocks`` are appended after the standard blocks (chronic
+        facts / experience — metadata-only, same framing); ``system_prefix``
+        REPLACES the QA system prompt (the triage output contract); and
+        ``knowledge_query`` overrides the retrieval query so handling notes
+        about the same subject/metrics rank first.
         """
         builder = self.builder
         blocks: list[Any] = []
@@ -157,7 +167,9 @@ class QAEngine:
         tb = builder.build_trend_block(asset.asset_id)
         if tb:
             blocks.append(tb)
-        kb = builder.build_knowledge_block(asset.asset_id, query=question)
+        kb = builder.build_knowledge_block(
+            asset.asset_id,
+            query=question if knowledge_query is None else knowledge_query)
         if kb:
             blocks.append(kb)
         pc = builder.build_prev_conclusion_block(asset.asset_id)
@@ -168,11 +180,13 @@ class QAEngine:
         cb = builder.build_conflict_block(asset.asset_id)
         if cb:
             blocks.append(cb)
+        if extra_blocks:
+            blocks.extend(extra_blocks)
 
         # the window stamps ride the QUESTION text (not just the snapshot JSON)
         # so the model can't open with "current values" while burying the
         # vintage it was told to disclose (the R1 fix's teeth)
-        prompt = _QA_SYSTEM + "\n\n" + _QA_PROMPT.format(
+        prompt = (system_prefix if system_prefix is not None else _QA_SYSTEM) + "\n\n" + _QA_PROMPT.format(
             question=question,
             window_start=(snapshot or {}).get("window_start") or "unknown",
             window_end=(snapshot or {}).get("window_end") or "unknown",
