@@ -1205,7 +1205,8 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
                 <input v-model="form.url" type="url" required placeholder="modbus://192.168.10.20:502">
               </label>
               <label v-if="form.connector === 'mqtt'" class="cm-wide">{{ $t('cm.topic') }}
-                <input v-model="form.topic" required placeholder="factory/line-1/pump-01">
+                <input v-model="form.topic" :placeholder="$t('cm.topicPh')">
+                <span class="cm-note">{{ $t('cm.topicHint') }}</span>
               </label>
               <label>{{ $t('cm.timeout') }}
                 <input v-model="form.timeout_s" type="number" min="1" max="30" step="1">
@@ -1573,7 +1574,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-metric .cm-fields { margin-top: 8px; }
 .cm-metric-pager { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px;
   font-size: var(--fs-meta); color: var(--tx-dim); }
-.cm-test { display: flex; flex: 0 1 auto; flex-direction: column; gap: 6px; min-height: 72px;
+.cm-test { display: flex; flex: 0 0 auto; flex-direction: column; gap: 6px; min-height: 72px;
   max-height: min(220px, 32vh); max-height: min(220px, 32dvh); overflow-y: auto;
   margin: 0 18px 10px; padding: 10px 12px; border: 1px solid var(--line-2);
   border-radius: var(--r-m); background: var(--bg2); color: var(--tx);
@@ -1583,7 +1584,11 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
 .cm-test.is-good { border-color: color-mix(in srgb, var(--ok) 65%, var(--line-2)); }
 .cm-test > strong, .cm-test-meta { flex-shrink: 0; }
 .cm-test.is-good > strong { color: var(--ok); }
-.cm-test.is-bad { border-color: color-mix(in srgb, var(--crit) 65%, var(--line-2)); }
+.cm-test.is-bad { border-color: color-mix(in srgb, var(--crit) 65%, var(--line-2));
+  /* UAT: the 220px cap clipped the actionable error lines below the fold on
+     first paint. A failed test is the one moment the operator MUST read the
+     diagnosis — give it room; the sample preview keeps its own inner scroll. */
+  max-height: min(480px, 55vh); max-height: min(480px, 55dvh); }
 .cm-test.is-bad > strong { color: var(--crit); }
 .cm-test-meta, .cm-test-recovery { color: var(--tx-dim); }
 .cm-test-recovery { flex-shrink: 0; margin: 0; color: var(--tx); }
@@ -1620,6 +1625,7 @@ watch(() => rt.authEpoch, () => { if (loadError.value || configLocked.value) loa
   .cm-fields input, .cm-fields textarea, .cm-fields select { font-size: 16px; }
   .cm-fields .cm-wide { grid-column: auto; }
   .cm-test { max-height: 28dvh; margin-inline: 12px; font-size: 16px; }
+  .cm-test.is-bad { max-height: 50dvh; }
   .cm-test-meta, .cm-test-preview { font-size: 14px; }
   .cm-form-error { margin-inline: 12px; }
   .cm-form > .cm-dialog-foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 12px 12px; }

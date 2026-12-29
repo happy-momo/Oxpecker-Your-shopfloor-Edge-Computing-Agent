@@ -1,13 +1,13 @@
 # API Reference · 接口参考
 
-Static endpoint reference for Oxpecker 0.12.x. The authoritative, always-current
+Static endpoint reference for Oxpecker 0.13.x. The authoritative, always-current
 reference is the running server's interactive docs at `/docs` (OpenAPI JSON at
 `/openapi.json`); this page exists for reading without a running instance.
-Endpoint set verified against `oxpecker/server/` routers at 0.12.0.
+Endpoint set verified against `oxpecker/server/` routers at 0.13.0.
 
-Oxpecker 0.12.x 静态接口参考。权威且始终最新的参考是运行实例的 `/docs`
+Oxpecker 0.13.x 静态接口参考。权威且始终最新的参考是运行实例的 `/docs`
 （OpenAPI JSON 在 `/openapi.json`）；本页用于无实例时的离线阅读。端点集合已按
-0.12.0 的 `oxpecker/server/` 路由逐一核对。
+0.13.0 的 `oxpecker/server/` 路由逐一核对。
 
 [Manual 操作手册](manual.md) · [Docs index 文档索引](README.md)
 
@@ -53,6 +53,7 @@ Oxpecker 0.12.x 静态接口参考。权威且始终最新的参考是运行实�
 | GET | `/api/assets/{id}/snapshots/{filename}` | R | One archived snapshot 单个归档快照 |
 | GET | `/api/assets/{id}/knowledge` | R | `MEMORY.md` content 设备知识 |
 | GET | `/api/assets/{id}/metadata` | R | Snapshot metadata / trust badge 元数据与可信度 |
+| GET | `/api/assets/{id}/metrics/{key}/calibration` | R | Deterministic alarm-band suggestion from measured snapshots 基于实测快照的告警阈值建议 |
 
 ## Actions 动作
 

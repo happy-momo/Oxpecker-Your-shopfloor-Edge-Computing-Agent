@@ -142,6 +142,42 @@ def _warn_unknown_keys(raw: dict[str, Any], path: Path) -> None:
               f"{', '.join(unknown)}", file=sys.stderr)
 
 
+# buffered connectors drain their buffer destructively on pull: with legacy
+# full-window pulls and monitor_interval_s < window_s, every overlapping
+# sample is consumed by the FIRST pull that covers it — coverage silently
+# pinned near interval/window forever. REST re-fetches on demand and is safe.
+_BUFFERED_SOURCE_KINDS = frozenset({SourceKind.MQTT, SourceKind.OPCUA, SourceKind.MODBUS})
+
+
+def _warn_legacy_window_trap(raw: dict[str, Any], path: Path,
+                             sources: list[SourceSpec],
+                             assets: list[AssetSpec]) -> None:
+    """Warn (not fail) when legacy assembly will silently halve coverage.
+
+    The shipped configs all declare "watermark" explicitly; a hand-written
+    config that omits the key falls back to "legacy" and — for buffered
+    connectors ticking faster than the analysis window — loses every
+    overlapping sample with zero signal. Same discipline as
+    _warn_unknown_keys: loud stderr warning, never a hard failure.
+    """
+    if raw.get("window_assembly", "legacy") != "legacy":
+        return
+    buffered = sorted({s.kind.value for s in sources
+                       if s.kind in _BUFFERED_SOURCE_KINDS})
+    if not buffered:
+        return
+    interval = float(raw.get("monitor_interval_s", 60.0))
+    max_window = max((a.window_s for a in assets if a.enabled), default=0)
+    if interval >= max_window:
+        return
+    import sys
+    print(f"[config] {path}: window_assembly defaults to 'legacy' with buffered "
+          f"sources ({', '.join(buffered)}) and monitor_interval_s={interval:g} "
+          f"< window_s={max_window:g} — overlapping pulls drain samples once, "
+          f"halving coverage. Set \"window_assembly\": \"watermark\".",
+          file=sys.stderr)
+
+
 def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsing
     """Load an Oxpecker config JSON into dataclasses."""
     p = Path(path)
@@ -255,6 +291,8 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
             credential_id=d.get("credential_id", ""),
             credentials=d.get("credentials", {}),
         ))
+
+    _warn_legacy_window_trap(raw, p, sources, assets)
 
     notification_channels: list[NotificationChannelSpec] = []
     seen_channel_ids: set[str] = set()

@@ -323,3 +323,63 @@ def test_loader_accepts_watermark(tmp_path: Path) -> None:
 def test_loader_rejects_unknown_mode(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="window_assembly"):
         load_config(_write_cfg(tmp_path, {"window_assembly": "bogus"}))
+
+
+# --------------------------------------------------------------------------- #
+# loader guardrail: legacy + buffered source + interval < window must WARN
+# (the shipped configs sidestep the trap by declaring watermark; a hand-written
+# config that omits the key must not fall into silently halved coverage)
+# --------------------------------------------------------------------------- #
+def _trap_cfg(tmp_path: Path, **overrides) -> Path:
+    base = {
+        "monitor_interval_s": 30,
+        "assets": [{"asset_id": "pump1", "window_s": 60,
+                    "metrics": [{"key": "temp"}]}],
+        "sources": [{"kind": "mqtt", "asset_id": "pump1",
+                     "params": {"host": "127.0.0.1"}, "topic": "a/b"}],
+    }
+    base.update(overrides)
+    return _write_cfg(tmp_path, base)
+
+
+def test_loader_warns_on_legacy_buffered_trap(tmp_path: Path, capsys) -> None:
+    cfg = load_config(_trap_cfg(tmp_path))  # no window_assembly → legacy default
+    assert cfg.window_assembly == "legacy"  # warning, never a hard failure
+    err = capsys.readouterr().err
+    assert "window_assembly" in err and "watermark" in err
+    assert "mqtt" in err and "monitor_interval_s=30" in err
+
+
+def test_loader_warns_for_opcua_and_modbus_too(tmp_path: Path, capsys) -> None:
+    cfg_path = _trap_cfg(tmp_path, sources=[
+        {"kind": "opcua", "asset_id": "pump1", "url": "opc.tcp://x:4840"},
+        {"kind": "modbus", "asset_id": "pump1", "params": {"host": "x"}},
+    ])
+    load_config(cfg_path)
+    err = capsys.readouterr().err
+    assert "modbus, opcua" in err
+
+
+def test_loader_silent_when_watermark(tmp_path: Path, capsys) -> None:
+    load_config(_trap_cfg(tmp_path, window_assembly="watermark"))
+    assert "window_assembly" not in capsys.readouterr().err
+
+
+def test_loader_silent_when_interval_covers_window(tmp_path: Path, capsys) -> None:
+    # interval >= window_s → legacy pulls never overlap, nothing to warn about
+    load_config(_trap_cfg(tmp_path, monitor_interval_s=60))
+    assert "window_assembly" not in capsys.readouterr().err
+
+
+def test_loader_silent_for_rest_only(tmp_path: Path, capsys) -> None:
+    # REST re-fetches on demand (no destructive drain) — legacy is fine
+    load_config(_trap_cfg(tmp_path, sources=[
+        {"kind": "rest", "asset_id": "pump1", "url": "http://x/api"}]))
+    assert "window_assembly" not in capsys.readouterr().err
+
+
+def test_loader_silent_when_trap_assets_disabled(tmp_path: Path, capsys) -> None:
+    load_config(_trap_cfg(tmp_path, assets=[
+        {"asset_id": "pump1", "window_s": 60, "enabled": False,
+         "metrics": [{"key": "temp"}]}]))
+    assert "window_assembly" not in capsys.readouterr().err
