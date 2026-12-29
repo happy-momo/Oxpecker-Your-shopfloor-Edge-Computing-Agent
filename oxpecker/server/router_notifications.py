@@ -129,7 +129,11 @@ def _spec_from_body(state: AppState, body: ChannelInput, secret_ref: str) -> Not
         "timeout_s": body.timeout_s, "cooldown_s": body.cooldown_s,
         "secret_ref": secret_ref,
     })
-    unknown = set(spec.assets) - {a.asset_id for a in state.config.assets}
+    # "_system" is the reserved self-monitor pseudo-asset — same exemption
+    # as the loader path (both validation sites must stay in sync).
+    from ..core.selfmon import SYSTEM_ASSET_ID
+    unknown = (set(spec.assets) - {a.asset_id for a in state.config.assets}
+               - {SYSTEM_ASSET_ID})
     if unknown:
         raise OxError("notify_assets_unknown", ids=", ".join(sorted(unknown)))
     return spec

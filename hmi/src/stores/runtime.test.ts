@@ -70,6 +70,7 @@ describe('runtime alert loading', () => {
     vi.mocked(api.get)
       .mockResolvedValueOnce([alert('pump1')])
       .mockRejectedValueOnce(new Error('fan1 unavailable'))
+      .mockResolvedValueOnce([])  // /api/self/alerts (W2 system ledger)
 
     await rt.loadAlerts()
 
@@ -81,12 +82,60 @@ describe('runtime alert loading', () => {
     const rt = useRuntime()
     rt.overviewCards = [card('pump1')]
     rt.alertsPartialFailure = true
-    vi.mocked(api.get).mockResolvedValueOnce([])
+    vi.mocked(api.get)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])  // /api/self/alerts
 
     await rt.loadAlerts()
 
     expect(rt.alerts).toEqual([])
     expect(rt.alertsPartialFailure).toBe(false)
+  })
+
+  it('merges _system self-alerts into the same list (W2)', async () => {
+    const rt = useRuntime()
+    rt.overviewCards = [card('pump1')]
+    const selfAlert: AlertRec = {
+      ...alert('_system'), state: 'selfcheck', subject: 'self',
+      overall_level: 'critical', ts: 5, dedup_key: '_system:scheduler_stall',
+    }
+    vi.mocked(api.get)
+      .mockResolvedValueOnce([alert('pump1')])
+      .mockResolvedValueOnce([selfAlert])
+
+    await rt.loadAlerts()
+
+    // newest-first: the self alert (ts=5) sorts ahead of the machine one (ts=1)
+    expect(rt.alerts).toEqual([selfAlert, alert('pump1')])
+    expect(rt.alertsPartialFailure).toBe(false)
+    expect(vi.mocked(api.get).mock.calls.map((c) => c[0])).toContain(
+      '/api/self/alerts?include_acked=true')
+
+    // single ack rides the dedicated self route, not the config-asset path
+    vi.mocked(api.post).mockResolvedValueOnce({ acked: true })
+    await rt.acknowledge('_system', 5, '已重启服务', '值班员')
+    expect(api.post).toHaveBeenCalledWith('/api/self/alerts/5/ack',
+      { ts: 5, note: '已重启服务', operator: '值班员' })
+    expect(selfAlert.acked).toBe(true)
+  })
+
+  it('bulk-acks _system through the self ack-all route (W2)', async () => {
+    const rt = useRuntime()
+    const selfAlert: AlertRec = {
+      ...alert('_system'), state: 'selfcheck', subject: 'self', ts: 5,
+      dedup_key: '_system:llm_queue',
+    }
+    rt.overviewCards = []
+    rt.alerts = [selfAlert]
+    vi.mocked(api.post).mockResolvedValueOnce({ acked: 1 })
+
+    const total = await rt.acknowledgeMany(['_system'], 'self', '', '值班员')
+
+    expect(total).toBe(1)
+    expect(api.post).toHaveBeenCalledWith('/api/self/alerts/ack-all',
+      { note: '', operator: '值班员' })
+    expect(ackAllAsset).not.toHaveBeenCalled()
+    expect(selfAlert.acked).toBe(true)
   })
 })
 

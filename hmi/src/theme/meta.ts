@@ -47,6 +47,11 @@ export const levelMeta: Record<AlertLevel, { color: string; labelKey: string }> 
   crit: { color: '#FF6B5E', labelKey: 'meta.level.crit' },
 }
 
+// Agent self-alert subject (W2). Deliberately NOT an AssetState: machines
+// never enter this state — it colors the reserved _system alert rows with
+// the fact-cyan so agent trouble reads distinct from machine faults.
+export const selfMeta = { color: '#46E2DB', labelKey: 'meta.self' } as const
+
 export const trustMeta: Record<TrustLevel, { color: string; labelKey: string }> = {
   high:   { color: '#46E2DB', labelKey: 'meta.trust.trusted' }, // trust 一律用青色（事实可信度）
   medium: { color: '#F5B84C', labelKey: 'meta.trust.partial' },

@@ -220,6 +220,10 @@ def test_serve_loop_runs_bounded_ticks(tmp_path: Path) -> None:
     ctx = _Ctx()
     ctx.config = config
     ctx.store = store
+    # W2: the serve loop now wires the self-monitor — it reads the gateway's
+    # queue_stats (absent here → 0 queued) and the optional notifier.
+    ctx.gateway = None
+    ctx.notifier = None
 
     ticks = {"n": 0}
 

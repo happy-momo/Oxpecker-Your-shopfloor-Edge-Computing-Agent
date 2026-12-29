@@ -4,6 +4,58 @@
 
 ---
 
+## 0.14.0 — 2026-12-29（质量量化基线 · 自监控与磁盘预算 · 知识备份恢复 · 升级回滚演练）
+
+四项产品差距收口：建议质量有了可验证的数字，agent 开始监控自己，最值钱的
+学习知识可以整包带走，跨版本数据兼容经过真实演练。
+
+### 建议质量量化基线（W1）
+
+- `/api/stats` 新增 `triage` 聚合：全量 totals + 按资产 + 按 ISO 周（最近 8 周），
+  数据全部来自已落盘的 triage 运行账本与工人 triage_vote 反馈，无新存储。
+- 口径诚实：命中率 = 交付卡片（含降级）÷ 全部请求；拒答是诚实行为单列；
+  有用率只计显式投票，沉默不计作评价（无票显示 — 而非 0%）。
+- Settings 新增“定位质量”面板：命中率/诚实拒答/有用率三格 + 周趋势 + 按资产行。
+
+### 自监控与磁盘预算（W2）
+
+- 新增 `core/selfmon.py`：调度器每 tick 限速自检——调度心跳停滞、LLM 队列积压、
+  模型成功率坍塌（连续 2 次才告警，恢复清零，未确认去重 + 30min 重发冷却）。
+- 自身告警落 `_system` 伪资产账本，subject="self"，走既有 notify webhook 通道；
+  机器通道默认不收 agent 事故，通道显式订阅 self 主题 / _system 资产才推送。
+- workspace 全局磁盘预算 `workspace_budget_mb`：超预算时 round-robin 抽稀最老
+  快照（每资产至少留 1），永不碰 MEMORY/反馈/claims；知识主导仍超时发
+  critical 自身告警而非删知识。预算判定读盘不走缓存，避免修剪后误判。
+- Alerts 中心：自身告警行（友好名“Oxpecker 自身”、专属 self 芯片、无定位按钮）；
+  全场确认不清 agent 事故，需单独签名确认；Settings 渲染预算占用/自检参数。
+- 修复：安静盒子（无审计调用）成功率 None 崩溃健康检查；_system 告警被机器
+  min_level 阶梯误拒。
+
+### 知识备份与恢复（W3）
+
+- 新增 `core/knowledge_backup.py` + `/api/workspace/knowledge.json` 导出与
+  `/api/workspace/knowledge/restore` 恢复：MEMORY（双份）/claims/conflicts/
+  feedback/learn_state/ASSET.md 整包带走，不含快照/审计/凭据。
+- replace 覆盖（签名 + 确认词双确认）/ merge 追加（feedback 去重幂等，本地
+  MEMORY 优先）；先全量校验后落盘（all-or-nothing），尺寸/条数/资产 id 防穿越。
+- Settings 新增“知识备份与恢复”面板：导出下载 + 选包 + 双模式恢复；盒子坏了
+  换硬件，学到的知识不丢。
+
+### 升级与回滚演练（W4）
+
+- 新增系统性演练测试：v1 旧拼写 workspace → 升级归一化 v2（幂等，二跑
+  changed=0）→ 导出 → 混合 v1/v2 bundle 回滚恢复 → 落盘统一 v2，旧读路径兼容。
+
+### 测试
+
+- 新增 40 个 pytest（质量聚合/selfmon/备份恢复/升级演练），全套 861 测试绿；
+  vitest 134 绿；ruff/mypy 干净。
+- 新增 `tools/uat/run_ops_uat.py`：Playwright 驱动生产构建实页，模拟操作工走完
+  四项旅程（投票→看数字、真实预算超支自告警→通道订阅→签名确认、导出→
+  磁盘擦除→双确认恢复、旧版本包回滚），33 项硬断言全部通过。
+
+---
+
 ## 0.13.0 — 2026-12-29（扫描即接入 · 四协议诊断一致性 · 配置陷阱护栏）
 
 自 0.12.0 以来的连接器体验收口：四种协议共用同一套“地址→发现→勾选→测试→保存”

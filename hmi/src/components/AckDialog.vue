@@ -14,7 +14,7 @@ import { fmtTs } from '../utils/fmt'
 import { loadOperator, saveOperator, cleanOperator, OPERATOR_MAX } from '../utils/operator'
 import { useRuntime, type AlertRec } from '../stores/runtime'
 import { toast } from '../stores/toast'
-import { stateMeta, stateLabel, type AssetState } from '../theme/meta'
+import { stateMeta, stateLabel, selfMeta, type AssetState } from '../theme/meta'
 import { i18n } from '../i18n'
 import { apiMsg } from '../i18n/apiMsg'
 import { localizeConditionText } from '../copy'
@@ -124,12 +124,14 @@ function subjectKey(a: AlertRec): string {
 }
 function levelColor(a: AlertRec): string {
   const s = subjectKey(a)
+  if (s === 'self') return selfMeta.color
   return (stateMeta as Record<string, { color: string }>)[s]?.color
     || (stateMeta as Record<string, { color: string }>)[a.overall_level || '']?.color
     || (stateMeta as Record<string, { color: string }>).unknown.color
 }
 function levelLabel(a: AlertRec): string {
   const s = subjectKey(a)
+  if (s === 'self') return i18n.global.t(selfMeta.labelKey)
   return s ? stateLabel(s as AssetState) : i18n.global.t('alerts.fallbackSubject')
 }
 function displayHeadline(a: AlertRec): string {

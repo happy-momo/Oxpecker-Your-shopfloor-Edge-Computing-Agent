@@ -139,6 +139,12 @@ async def config_view(request: Request) -> Any:
         "memory_conflict_policy": c.memory_conflict_policy,
         "memory_decay_s": c.memory_decay_s,
         "runlog_enabled": c.runlog_enabled,
+        # W2 self-monitoring knobs (read-only view; edited via config file).
+        # 0 = opt-out default — Settings renders "off" instead of a threshold.
+        "workspace_budget_mb": c.workspace_budget_mb,
+        "selfcheck_interval_s": c.selfcheck_interval_s,
+        "selfcheck_llm_success_min": c.selfcheck_llm_success_min,
+        "selfcheck_queue_max": c.selfcheck_queue_max,
         "hmi_pin_enabled": state.auth_pin not in ("", "none", None),
         # strength HINT only (never the PIN itself): lets Settings nudge the
         # operator to rotate a legacy short PIN via /api/auth/change-pin

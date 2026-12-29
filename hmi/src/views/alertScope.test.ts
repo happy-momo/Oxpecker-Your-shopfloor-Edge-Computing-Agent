@@ -26,4 +26,13 @@ describe('bulk acknowledgement scope', () => {
 
     expect(scope).toEqual({ assetIds: ['pump1'], subject: 'offline' })
   })
+
+  it('never sweeps _system self-alerts into a machine bulk ack (W2)', () => {
+    const scope = buildBulkAckScope([
+      alert('pump1', 'offline'),
+      alert('_system', 'self'),
+    ], '')
+
+    expect(scope).toEqual({ assetIds: ['pump1'], subject: null })
+  })
 })

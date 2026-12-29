@@ -12,7 +12,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchConfig, fetchHealth, fetchStats, fetchVersion } from '../api'
-import { api, setToken } from '../api/http'
+import { api, setToken, downloadJsonFile } from '../api/http'
 import { apiMsg } from '../i18n/apiMsg'
 import { useRuntime } from '../stores/runtime'
 import { toast } from '../stores/toast'
@@ -76,6 +76,119 @@ const alertsMeta = computed(() => stats.value?.alerts || null)
 const storage = computed(() => stats.value?.storage || null)
 const perAsset = computed<Array<Record<string, any>>>(() => stats.value?.assets || [])
 const sched = computed(() => health.value?.scheduler || null)
+
+// ── 定位质量（W1）：triage 命中率/拒答/有用率 — 全部来自已落盘账本 ────────────
+const triage = computed(() => stats.value?.triage || null)
+const triageTotals = computed(() => triage.value?.totals || null)
+const triageWeekly = computed<Array<Record<string, any>>>(() => triage.value?.weekly || [])
+const triagePerAsset = computed<Array<Record<string, any>>>(() => {
+  const m = triage.value?.per_asset || {}
+  return Object.keys(m).map((id) => ({ asset_id: id, ...m[id] }))
+})
+/** 命中率 = 交付卡片（含降级）÷ 全部请求；拒答是诚实行为不是失败 */
+function hitRate(q: Record<string, any> | null): string {
+  const cards = Number(q?.cards ?? 0)
+  const refused = Number(q?.refused ?? 0)
+  const total = cards + refused
+  return total ? fmtPct(cards / total) : '—'
+}
+function usefulRate(q: Record<string, any> | null): string {
+  return q?.useful_rate != null ? fmtPct(q.useful_rate) : '—'
+}
+
+// ── 自监控与磁盘预算（W2）─────────────────────────────────────────────
+const budgetMb = computed(() => Number(storage.value?.budget_mb ?? 0))
+const budgetSweep = computed(() => storage.value?.budget_sweep || null)
+const selfcheckOn = computed(() => Number(config.value?.selfcheck_interval_s ?? 0) > 0)
+const budgetUsedPct = computed(() => {
+  if (!budgetMb.value || !storage.value?.workspace_bytes) return null
+  return storage.value.workspace_bytes / (budgetMb.value * 1024 * 1024)
+})
+
+// ── 知识备份与恢复（W3）───────────────────────────────────────────────
+const kbBusy = ref(false)
+const kbError = ref('')
+const kbFile = ref<HTMLInputElement | null>(null)
+const kbBundle = ref<Record<string, any> | null>(null)
+const kbFileName = ref('')
+const kbMode = ref<'replace' | 'merge'>('replace')
+const kbOperator = ref('')
+const kbConfirmText = ref('')
+const kbResult = ref('')
+const kbLocked = computed(() => !pinEnabled.value)
+
+async function exportKnowledge(): Promise<void> {
+  if (kbBusy.value) return
+  kbBusy.value = true
+  kbError.value = ''
+  try {
+    await downloadJsonFile('/api/workspace/knowledge.json', 'oxpecker-knowledge.json')
+    toast(t('settings.kbExported'))
+  } catch (e) {
+    kbError.value = apiMsg(e)
+  } finally {
+    kbBusy.value = false
+  }
+}
+
+function pickKnowledgeFile(): void {
+  kbError.value = ''
+  kbResult.value = ''
+  kbFile.value?.click()
+}
+
+async function onKnowledgeFile(ev: Event): Promise<void> {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''  // allow re-picking the same file
+  if (!file) return
+  kbError.value = ''
+  kbResult.value = ''
+  try {
+    const parsed = JSON.parse(await file.text())
+    if (parsed?.format !== 'oxpecker-knowledge-backup' || !parsed?.assets) {
+      kbError.value = t('settings.kbBadFile')
+      return
+    }
+    kbBundle.value = parsed
+    kbFileName.value = file.name
+    kbConfirmText.value = ''
+  } catch {
+    kbError.value = t('settings.kbBadFile')
+  }
+}
+
+function cancelRestore(): void {
+  kbBundle.value = null
+  kbFileName.value = ''
+  kbConfirmText.value = ''
+  kbOperator.value = ''
+}
+
+async function confirmRestore(): Promise<void> {
+  if (kbBusy.value || !kbBundle.value) return
+  // replace 是破坏性操作：需要签名 + 显式输入确认词（双重确认，同全场确认约束）
+  if (!kbOperator.value.trim()) { kbError.value = t('settings.kbOperatorRequired'); return }
+  if (kbMode.value === 'replace' && kbConfirmText.value.trim() !== t('settings.kbConfirmWord')) {
+    kbError.value = t('settings.kbConfirmMismatch')
+    return
+  }
+  kbBusy.value = true
+  kbError.value = ''
+  try {
+    const r = await api.post<{ restored: Record<string, any> }>('/api/workspace/knowledge/restore', {
+      bundle: kbBundle.value, mode: kbMode.value, operator: kbOperator.value.trim(),
+    })
+    const n = Object.keys(r?.restored || {}).length
+    kbResult.value = t('settings.kbRestored', { n })
+    toast(t('settings.kbRestored', { n }))
+    cancelRestore()
+  } catch (e) {
+    kbError.value = apiMsg(e)
+  } finally {
+    kbBusy.value = false
+  }
+}
 
 /** cron strings from config (deep_report_cron / learn_cron) */
 const crons = computed(() => [
@@ -221,7 +334,62 @@ async function logout(): Promise<void> {
         </div>
       </ObsPanel>
 
-      <!-- ─── 服务状态 ─────────────────────────────────────────────────────── -->
+      <!-- ─── 知识备份与恢复（W3）───────────────────────────────────── -->
+      <ObsPanel :title="$t('settings.kbTitle')">
+        <div class="kb-body">
+          <p class="kb-note">{{ $t('settings.kbNote') }}</p>
+          <p v-if="kbLocked" class="kb-hint">{{ $t('settings.kbLocked') }}</p>
+          <template v-else>
+            <div class="kb-actions">
+              <button type="button" class="sec-btn sec-btn-primary" :disabled="kbBusy" @click="exportKnowledge">
+                {{ kbBusy ? $t('settings.kbWorking') : $t('settings.kbExport') }}
+              </button>
+              <button type="button" class="sec-btn" :disabled="kbBusy" @click="pickKnowledgeFile">
+                {{ $t('settings.kbImport') }}
+              </button>
+              <input ref="kbFile" type="file" accept="application/json,.json" class="kb-file"
+                     :aria-label="$t('settings.kbImport')" @change="onKnowledgeFile" />
+            </div>
+            <div v-if="kbBundle" class="kb-restore">
+              <p class="kb-picked mono">{{ $t('settings.kbPicked', { file: kbFileName, n: Object.keys(kbBundle.assets || {}).length }) }}</p>
+              <div class="kb-modes" role="radiogroup" :aria-label="$t('settings.kbModeLabel')">
+                <label class="kb-mode">
+                  <input v-model="kbMode" type="radio" value="replace" :disabled="kbBusy" />
+                  <span>{{ $t('settings.kbModeReplace') }}</span>
+                </label>
+                <label class="kb-mode">
+                  <input v-model="kbMode" type="radio" value="merge" :disabled="kbBusy" />
+                  <span>{{ $t('settings.kbModeMerge') }}</span>
+                </label>
+              </div>
+              <p class="kb-hint">{{ kbMode === 'replace' ? $t('settings.kbReplaceHint') : $t('settings.kbMergeHint') }}</p>
+              <div class="kb-form">
+                <label class="sec-field">
+                  <span class="sec-label">{{ $t('settings.kbOperator') }}</span>
+                  <input v-model="kbOperator" class="sec-input" maxlength="64" :disabled="kbBusy" />
+                </label>
+                <label v-if="kbMode === 'replace'" class="sec-field">
+                  <span class="sec-label">{{ $t('settings.kbConfirmLabel', { word: $t('settings.kbConfirmWord') }) }}</span>
+                  <input v-model="kbConfirmText" class="sec-input" :disabled="kbBusy"
+                         @keydown.enter.prevent="confirmRestore" />
+                </label>
+              </div>
+              <div class="kb-actions">
+                <button type="button" class="sec-btn sec-btn-primary" :disabled="kbBusy" @click="confirmRestore">
+                  {{ kbBusy ? $t('settings.kbWorking') : $t('settings.kbRestore') }}
+                </button>
+                <button type="button" class="sec-btn" :disabled="kbBusy" @click="cancelRestore">
+                  {{ $t('common.cancel') }}
+                </button>
+              </div>
+            </div>
+            <p v-if="kbError" class="sec-error" role="alert">{{ kbError }}</p>
+            <p v-if="kbResult" class="kb-ok" role="status">{{ kbResult }}</p>
+          </template>
+        </div>
+      </ObsPanel>
+
+      <!-- ─── 服务状态 ───────────────────────────────────────────── -->
       <ObsPanel :title="$t('settings.service')">
         <div class="st-cells">
           <div class="st-cell">
@@ -281,6 +449,13 @@ async function logout(): Promise<void> {
           <div class="st-cell">
             <span class="st-k">{{ $t('settings.workspace') }}</span>
             <span class="st-v mono">{{ fmtBytes(storage?.workspace_bytes) }}</span>
+            <span v-if="budgetMb" class="st-sub mono" :style="{ color: (budgetUsedPct ?? 0) > 1 ? 'var(--crit)' : 'var(--tx-dim)' }">
+              {{ $t('settings.budgetUsed', { pct: fmtPct(budgetUsedPct), cap: budgetMb }) }}
+            </span>
+            <span v-else class="st-sub">{{ $t('settings.budgetOff') }}</span>
+            <span v-if="budgetSweep?.removed" class="st-sub mono">
+              {{ $t('settings.budgetPruned', { n: budgetSweep.removed }) }}
+            </span>
           </div>
           <div class="st-cell">
             <span class="st-k">{{ $t('settings.diskFree') }}</span>
@@ -289,6 +464,15 @@ async function logout(): Promise<void> {
           <div class="st-cell">
             <span class="st-k">{{ $t('settings.avgElapsed') }}</span>
             <span class="st-v mono">{{ fmtS(providers?.avg_elapsed_s) }}</span>
+          </div>
+          <div class="st-cell">
+            <span class="st-k">{{ $t('settings.selfcheck') }}</span>
+            <span class="st-v" :style="{ color: selfcheckOn ? 'var(--ok)' : 'var(--tx-dim)' }">
+              {{ selfcheckOn ? $t('settings.selfcheckOn', { n: config?.selfcheck_interval_s }) : $t('settings.selfcheckOff') }}
+            </span>
+            <span v-if="selfcheckOn" class="st-sub mono">
+              {{ $t('settings.selfcheckDetail', { pct: fmtPct(config?.selfcheck_llm_success_min), q: config?.selfcheck_queue_max }) }}
+            </span>
           </div>
         </div>
 
@@ -300,6 +484,40 @@ async function logout(): Promise<void> {
             <span class="st-pa-v mono">{{ $t('settings.disk', { size: fmtBytes(a.disk_bytes) }) }}</span>
           </div>
         </div>
+      </ObsPanel>
+
+      <!-- 定位质量（W1）：命中率/拒答/有用率，按周与按资产的量化基线 -->
+      <ObsPanel :title="$t('settings.tqTitle')">
+        <div class="st-cells">
+          <div class="st-cell">
+            <span class="st-k">{{ $t('settings.tqHit') }}</span>
+            <span class="st-v mono">{{ hitRate(triageTotals) }}</span>
+            <span class="st-sub mono">{{ $t('settings.tqCards', { n: triageTotals?.cards ?? 0, degraded: triageTotals?.degraded ?? 0 }) }}</span>
+          </div>
+          <div class="st-cell">
+            <span class="st-k">{{ $t('settings.tqRefused') }}</span>
+            <span class="st-v mono">{{ triageTotals?.refused ?? 0 }}</span>
+            <span class="st-sub">{{ $t('settings.tqRefusedHint') }}</span>
+          </div>
+          <div class="st-cell">
+            <span class="st-k">{{ $t('settings.tqUseful') }}</span>
+            <span class="st-v mono">{{ usefulRate(triageTotals) }}</span>
+            <span class="st-sub mono">{{ $t('settings.tqVotes', { useful: triageTotals?.useful ?? 0, votes: triageTotals?.votes ?? 0 }) }}</span>
+          </div>
+        </div>
+        <div v-if="triageWeekly.length" class="st-perasset">
+          <div v-for="w in triageWeekly" :key="w.week" class="st-pa-row">
+            <span class="st-pa-name mono">{{ w.week }}</span>
+            <span class="st-pa-v mono">{{ $t('settings.tqWeekRow', { hit: hitRate(w), refused: w.refused ?? 0, useful: usefulRate(w), votes: w.votes ?? 0 }) }}</span>
+          </div>
+        </div>
+        <div v-if="triagePerAsset.length" class="st-perasset">
+          <div v-for="a in triagePerAsset" :key="a.asset_id" class="st-pa-row">
+            <span class="st-pa-name">{{ rt.assetById(a.asset_id)?.name || a.asset_id }}</span>
+            <span class="st-pa-v mono">{{ $t('settings.tqWeekRow', { hit: hitRate(a), refused: a.refused ?? 0, useful: usefulRate(a), votes: a.votes ?? 0 }) }}</span>
+          </div>
+        </div>
+        <p class="st-note">{{ $t('settings.tqNote') }}</p>
       </ObsPanel>
 
       <!-- ─── 运行参数（只读） ─────────────────────────────────────────────── -->
@@ -379,6 +597,22 @@ async function logout(): Promise<void> {
 .sec-btn-primary { border-color: rgba(70, 226, 219, .35); background: var(--cyan-dim); color: var(--cyan); }
 .sec-logout { border-color: color-mix(in srgb, var(--crit) 40%, var(--line)); color: var(--crit); }
 .sec-hint { margin: 0; font-size: var(--fs-meta); color: var(--tx-dim); line-height: 1.5; }
+
+/* ── 知识备份与恢复面板（W3）── */
+.kb-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 14px; }
+.kb-note { margin: 0; font-size: var(--fs-body); color: var(--tx-dim); line-height: 1.5; }
+.kb-hint { margin: 0; font-size: var(--fs-meta); color: var(--tx-dim); line-height: 1.5; }
+.kb-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.kb-file { display: none; }
+.kb-restore { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px;
+  background: var(--bg2); border: 1px solid var(--line-soft); border-radius: var(--r-m); }
+.kb-picked { margin: 0; font-size: var(--fs-body); color: var(--tx-hi); overflow-wrap: anywhere; }
+.kb-modes { display: flex; gap: 16px; flex-wrap: wrap; }
+.kb-mode { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-body);
+  color: var(--tx); cursor: pointer; }
+.kb-mode input { accent-color: var(--cyan); }
+.kb-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.kb-ok { margin: 0; color: var(--ok); font-size: var(--fs-body); }
 
 /* breakpoint: phone→single-column grid (project-wide 699.98px) */
 @media (max-width: 699.98px) {

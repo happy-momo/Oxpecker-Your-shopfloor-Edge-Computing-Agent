@@ -20,7 +20,8 @@ from typing import Any
 from ..config import load_config
 from ..config.model import AdviserConfig
 from ..core.asset_store import AssetStore
-from ..core.bus import EventBus
+from ..core.bus import EventBus, KIND_ALERT
+from ..core.selfmon import SelfMonitor
 from ..core.task_journal import TaskJournal
 from .security import PinRateLimiter
 
@@ -72,6 +73,16 @@ class AppState:
         self.eval_engine = graph.eval_engine
         self.supervisor = graph.supervisor
         self.notifier = graph.notifier
+
+        # W2: agent self-monitoring rides the SAME scheduler loop; the bus
+        # hook lets open HMI tabs see self alerts live (headless serve wires
+        # the same class without a publish hook).
+        async def _publish_self(alert: dict[str, Any]) -> None:
+            await self.bus.publish(KIND_ALERT, alert["asset_id"], payload=alert)
+
+        self.self_monitor = SelfMonitor(
+            self.config, self.store, self.gateway, self.notifier,
+            tick_age=self.tick_age_s, publish=_publish_self)
 
     def heartbeat(self) -> None:
         """Stamp the scheduler-loop liveness (called once per tick)."""

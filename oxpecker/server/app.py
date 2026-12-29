@@ -166,6 +166,9 @@ async def _scheduler_loop(state: AppState) -> None:
                     asset, _dt.datetime.now(_dt.UTC))
             except Exception:  # noqa: BLE001
                 pass
+        # W2: self-checks + disk-budget sweep (internally rate-limited; never
+        # raises — a broken watcher must not take down machine monitoring)
+        await state.self_monitor.maybe_check()
         await asyncio.sleep(state.config.monitor_interval_s)
 
 
@@ -296,6 +299,10 @@ def create_app(config_path: str | Path, gateway: Any | None = None,
                 # no access, not even reads (channel list exposes topology).
                 or path == "/api/notifications"
                 or path.startswith("/api/notifications/")
+                # W3: the knowledge bundle IS the product's accumulated asset
+                # (operator notes, learned maintenance knowledge) — same class
+                # as per-asset backup.json: no PIN → no export, not even reads.
+                or path == "/api/workspace/knowledge.json"
                 or (path == "/api/assets" and method == "POST")
                 or (
                     path.startswith("/api/assets/")

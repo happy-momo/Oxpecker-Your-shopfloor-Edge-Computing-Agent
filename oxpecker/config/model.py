@@ -436,6 +436,24 @@ class AdviserConfig:
     # with the card's 本周 recurrence wording. A hard row cap inside the triage
     # builder bounds the disk reads; 0 = span filter off (cap only).
     chronic_span_days: float = 7.0
+    # Whole-workspace disk budget in MB (0 = off, default — zero behavior
+    # change). The per-store retention caps bound ROWS/FILES, not bytes: a
+    # fleet of dense-sampling assets can still outgrow a small edge disk.
+    # When the workspace exceeds the budget the self-monitor prunes the
+    # OLDEST snapshots across assets (facts, regenerable by waiting) — never
+    # MEMORY/feedback/claims (the learned knowledge is the product's asset).
+    workspace_budget_mb: int = 0
+    # Self-monitoring: the agent watches the machines; these knobs let it
+    # watch ITSELF and push a "self" alert through the same webhook channels
+    # when a health condition persists. 0 = self-checks off (default).
+    # Interval floor 30s; conditions must hold for 2 consecutive checks
+    # before firing (a single slow tick is not an incident).
+    selfcheck_interval_s: float = 0.0
+    # Provider success rate below this (over the recent audited window,
+    # minimum sample size enforced in code) raises a self alert.
+    selfcheck_llm_success_min: float = 0.5
+    # Queued LLM waiters above this signal a saturated gateway.
+    selfcheck_queue_max: int = 8
 
     # ---- HMI (human-machine interface) settings ----------------------------
     # Shared access PIN for the single-user B/S web UI. "none" (default) = LAN

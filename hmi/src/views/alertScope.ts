@@ -16,6 +16,9 @@ export function buildBulkAckScope(
   const assetIds = [...new Set(
     alerts
       .filter((alert) => !alert.acked)
+      // agent self-alerts (_system) ride dedicated ack routes — a machine
+      // bulk sweep must not silently swallow them (or 404 on the asset path)
+      .filter((alert) => alert.asset_id !== '_system')
       .filter((alert) => !severity || normalizeSubject(alert) === severity)
       .map((alert) => alert.asset_id),
   )]

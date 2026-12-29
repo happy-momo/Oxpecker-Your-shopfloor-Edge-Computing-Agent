@@ -52,6 +52,11 @@ DEFAULT_TEMPLATE = (
 _SUBJECTS = ("warn", "critical", "offline", "stale")
 _RETRY_DELAYS_S = (2.0, 8.0)
 
+# Reserved pseudo-asset for agent-self alerts (core.selfmon). Machine-scoped
+# channels must not receive them by default — an agent incident is not a
+# machine fault — but an explicitly "self"-scoped channel opts in.
+_SYSTEM_ASSET_ID = "_system"
+
 
 def validate_template(template: str) -> None:
     """Raise OxError on an oversized template or an unknown placeholder."""
@@ -112,7 +117,22 @@ def channel_matches(channel: NotificationChannelSpec, alert: dict[str, Any]) -> 
     if not channel.enabled:
         return False
     asset_id = str(alert.get("asset_id", ""))
-    if channel.assets and asset_id not in channel.assets:
+    if asset_id == _SYSTEM_ASSET_ID:
+        # self alerts (subject "self") route ONLY to channels that explicitly
+        # scope the system pseudo-asset or the "self" subject — an agent
+        # incident must not spam machine-fault channels by default. The
+        # subject check below still enforces the subjects list when present.
+        if channel.assets and _SYSTEM_ASSET_ID not in channel.assets:
+            return False
+        if not channel.assets and "self" not in channel.subjects:
+            return False
+        # opted in — the machine min_level ladder below knows nothing about
+        # the "self" subject; severity lives in overall_level instead.
+        if channel.subjects:
+            return "self" in channel.subjects
+        level = str(alert.get("overall_level", "critical"))
+        return level == "critical" or channel.min_level == "warn"
+    elif channel.assets and asset_id not in channel.assets:
         return False
     subject = str(alert.get("subject", ""))
     if channel.subjects:
@@ -206,6 +226,8 @@ class NotificationDispatcher:
         if not url:
             self._audit(asset_id, channel, False, "no webhook URL configured")
             return {"ok": False, "status_code": None, "error": "no webhook URL configured"}
+        asset_name = asset.name if asset else (
+            "Oxpecker 自身" if asset_id == _SYSTEM_ASSET_ID else "")
         try:
             headers = json.loads(secret.get("headers", "") or "{}")
             if not isinstance(headers, dict):
@@ -214,7 +236,7 @@ class NotificationDispatcher:
             headers = {}
         try:
             body = render_body(channel, alert,
-                               asset_name=asset.name if asset else "", hmi_url=hmi_url)
+                               asset_name=asset_name, hmi_url=hmi_url)
         except OxError as exc:
             self._audit(asset_id, channel, False, str(exc))
             return {"ok": False, "status_code": None, "error": str(exc)}

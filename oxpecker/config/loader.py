@@ -76,7 +76,9 @@ def notification_channel_from_dict(d: dict[str, Any]) -> NotificationChannelSpec
     if min_level not in ("warn", "critical"):
         raise OxError("notify_min_level")
     subjects = [str(s) for s in d.get("subjects", [])]
-    if any(s not in ("warn", "critical", "offline", "stale") for s in subjects):
+    # "self" = agent self-alerts (scheduler stall / LLM collapse / disk budget);
+    # kept OUT of the machine-fault vocabulary so a channel must opt in.
+    if any(s not in ("warn", "critical", "offline", "stale", "self") for s in subjects):
         raise OxError("notify_subject_invalid")
     timeout_s = d.get("timeout_s", 10.0)
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) \
@@ -122,6 +124,8 @@ _KNOWN_TOP_KEYS = frozenset({
     "memory_index", "memory_conflict_policy", "memory_decay_s",
     "runlog_enabled", "max_snapshots", "max_runlog_rows", "max_reports",
     "max_feedback_rows", "chronic_span_days",
+    "workspace_budget_mb", "selfcheck_interval_s",
+    "selfcheck_llm_success_min", "selfcheck_queue_max",
     "hmi_pin", "trusted_hosts", "hmi_host", "hmi_port",
     "hmi_ssl_certfile", "hmi_ssl_keyfile", "demo",
 })
@@ -302,7 +306,11 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
             from ..errors import OxError
             raise OxError("notify_id_exists")
         seen_channel_ids.add(channel.id)
-        unknown_assets = set(channel.assets) - {a.asset_id for a in assets}
+        # "_system" is the reserved self-monitor pseudo-asset (core.selfmon):
+        # a channel may subscribe to agent self-alerts without a config asset.
+        from ..core.selfmon import SYSTEM_ASSET_ID
+        unknown_assets = (set(channel.assets) - {a.asset_id for a in assets}
+                          - {SYSTEM_ASSET_ID})
         if unknown_assets:
             from ..errors import OxError
             raise OxError("notify_assets_unknown", ids=", ".join(sorted(unknown_assets)))
@@ -359,6 +367,11 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
         max_reports=max_reports,
         max_feedback_rows=max_feedback_rows,
         chronic_span_days=max(0.0, float(raw.get("chronic_span_days", 7.0))),
+        workspace_budget_mb=max(0, int(raw.get("workspace_budget_mb", 0))),
+        selfcheck_interval_s=max(0.0, float(raw.get("selfcheck_interval_s", 0.0))),
+        selfcheck_llm_success_min=min(1.0, max(
+            0.0, float(raw.get("selfcheck_llm_success_min", 0.5)))),
+        selfcheck_queue_max=max(1, int(raw.get("selfcheck_queue_max", 8))),
         hmi_pin=raw.get("hmi_pin", "none"),
         trusted_hosts=raw.get("trusted_hosts", []),
         hmi_host=raw.get("hmi_host", "0.0.0.0"),

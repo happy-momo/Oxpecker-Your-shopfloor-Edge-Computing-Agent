@@ -264,6 +264,17 @@ async def _cmd_serve(c: _Context, *, max_ticks: int | None = None) -> None:
     import datetime as _dt
     await sup.start()
 
+    # W2: headless serve shares the SAME self-monitor as the web loop — an
+    # unattended Docker box without the HMI is exactly who self-alerts exist
+    # for. No bus here (publish=None); alerts land in the system ledger and
+    # ride the webhook dispatcher.
+    import time as _time
+    from .core.selfmon import SelfMonitor, SYSTEM_ASSET_ID
+    last_tick = [_time.time()]
+    selfmon = SelfMonitor(
+        c.config, c.store, c.gateway, c.notifier,
+        tick_age=lambda: _time.time() - last_tick[0])
+
     async def _deliver(asset, snap):
         # P4: surface (rather than discard) a failed/empty window so the
         # operator sees why a report may be missing.
@@ -291,6 +302,7 @@ async def _cmd_serve(c: _Context, *, max_ticks: int | None = None) -> None:
     ticks = 0
     try:
         while max_ticks is None or ticks < max_ticks:
+            last_tick[0] = _time.time()  # scheduler liveness for the self-check
             # P2: sharded-parallel asset runs (max_shard_size via gather);
             # delivery (printing/alerts) rides the on_snapshot callback
             await sup.run_tick(on_snapshot=_deliver)
@@ -300,6 +312,12 @@ async def _cmd_serve(c: _Context, *, max_ticks: int | None = None) -> None:
                     await sup.run_due_jobs(asset, _dt.datetime.now(_dt.UTC))
                 except Exception:
                     pass
+            await selfmon.maybe_check()
+            # surface freshly landed self alerts on stdout too (headless UX
+            # parity with the machine-alert prints in _deliver)
+            for a in c.store.read_alerts(SYSTEM_ASSET_ID):
+                if not a.get("acked") and a.get("ts", 0) > last_tick[0]:
+                    print(f"[serve] SELF-ALERT: {a.get('headline') or a.get('reason')}")
             if max_ticks is not None and ticks >= max_ticks:
                 break
             await asyncio.sleep(c.config.monitor_interval_s)

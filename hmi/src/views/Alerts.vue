@@ -25,7 +25,7 @@ import {
 import { BellRing } from '@lucide/vue'
 import { useRuntime, type AlertRec } from '../stores/runtime'
 import { toast } from '../stores/toast'
-import { stateMeta } from '../theme/meta'
+import { stateMeta, selfMeta } from '../theme/meta'
 import { localizeConditionText } from '../copy'
 import ObsPanel from '../components/ObsPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -78,7 +78,13 @@ const severities = [
   { value: 'critical', labelKey: 'meta.state.critical' },
   { value: 'offline', labelKey: 'meta.state.offline' },
   { value: 'stale', labelKey: 'meta.state.stale' },
+  // agent self-alerts (W2): shown only when the system ledger has rows, so
+  // machine-only deployments keep the familiar four-chip bar
+  { value: 'self', labelKey: 'meta.self' },
 ]
+const visibleSeverities = computed(() =>
+  severities.filter((s) => s.value !== 'self'
+    || rt.alerts.some((a) => normSubject(a) === 'self')))
 
 const ACKED_OPTS = [
   { value: 'open', labelKey: 'alerts.open' },
@@ -106,7 +112,7 @@ const filterableAssets = computed(() =>
 
 /** severity count chips over the UNACKED set (mono numbers) */
 const counts = computed<Record<string, number>>(() => {
-  const out: Record<string, number> = { warn: 0, critical: 0, offline: 0, stale: 0 }
+  const out: Record<string, number> = { warn: 0, critical: 0, offline: 0, stale: 0, self: 0 }
   for (const a of rt.unackedAlerts) {
     const s = normSubject(a)
     if (s in out) out[s]++
@@ -122,10 +128,12 @@ function normSubject(a: AlertRec): string {
   return s === 'crit' ? 'critical' : s
 }
 function levelColor(a: AlertRec): string {
+  if (normSubject(a) === 'self') return selfMeta.color
   const m = stateMeta as Record<string, { color: string; labelKey: string }>
   return m[normSubject(a)]?.color || m[a.overall_level || '']?.color || m.unknown.color
 }
 function levelLabel(a: AlertRec): string {
+  if (normSubject(a) === 'self') return i18n.global.t(selfMeta.labelKey)
   const m = stateMeta as Record<string, { color: string; labelKey: string }>
   const key = m[normSubject(a)]?.labelKey
   return key ? i18n.global.t(key) : normSubject(a) || i18n.global.t('alerts.fallbackSubject')
@@ -139,6 +147,8 @@ const filtered = computed<AlertRec[]>(() =>
     .sort((a, b) => b.ts - a.ts))
 
 function assetName(id: string): string {
+  // the reserved system pseudo-asset renders a friendly operator label
+  if (id === '_system') return i18n.global.t('meta.selfAsset')
   return rt.assetById(id)?.name || id
 }
 function fmtTs(ts: number): string {
@@ -281,7 +291,7 @@ function closeTriage(): void {
     <div class="al-top">
       <div class="al-chips">
         <button
-          v-for="s in severities"
+          v-for="s in visibleSeverities"
           :key="s.value"
           type="button"
           class="al-chip"
@@ -327,6 +337,12 @@ function closeTriage(): void {
             </div>
             <SelectViewport class="al-pop-viewport">
               <SelectItem :value="ALL_ASSETS" class="al-pop-item">{{ $t("alerts.allAssets") }}</SelectItem>
+              <SelectItem
+                v-if="rt.alerts.some((a) => a.asset_id === '_system')"
+                value="_system" class="al-pop-item"
+              >
+                <SelectItemText>{{ $t('meta.selfAsset') }}</SelectItemText>
+              </SelectItem>
               <SelectItem
                 v-for="a in filterableAssets" :key="a.asset_id"
                 :value="a.asset_id" class="al-pop-item"
@@ -437,6 +453,7 @@ function closeTriage(): void {
             </td>
             <td class="al-act-col">
               <button
+                v-if="normSubject(row.original) !== 'self'"
                 type="button"
                 class="al-triage"
                 :aria-label="$t('triage.openAria', { headline: displayHeadline(row.original) })"

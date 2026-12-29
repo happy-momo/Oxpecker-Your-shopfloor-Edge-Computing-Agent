@@ -316,10 +316,15 @@ export const useRuntime = defineStore('runtime', {
     },
     async loadAlerts() {
       const cards = this.overviewCards
-      // parallel + include acked so the history survives a reload
-      const results = await Promise.allSettled(
-        cards.map((c) =>
-          api.get<AlertRec[]>(`/api/assets/${c.asset_id}/alerts?include_acked=true`)))
+      // parallel + include acked so the history survives a reload; the
+      // reserved _system ledger (agent self-alerts) rides a dedicated route
+      // because it is not a config asset — without it self-alerts would be
+      // invisible on the ops surface (W2)
+      const results = await Promise.allSettled([
+        ...cards.map((c) =>
+          api.get<AlertRec[]>(`/api/assets/${c.asset_id}/alerts?include_acked=true`)),
+        api.get<AlertRec[]>('/api/self/alerts?include_acked=true'),
+      ])
       const all: AlertRec[] = []
       let failed = 0
       for (const r of results) {
@@ -443,7 +448,11 @@ export const useRuntime = defineStore('runtime', {
       return this.history[assetId]
     },
     async acknowledge(asset_id: string, ts: number, note: string, operator: string) {
-      await api.post(`/api/assets/${asset_id}/alerts/${ts}/ack`, { ts, note, operator })
+      // _system self-alerts live behind a dedicated ack route (no config asset)
+      const url = asset_id === '_system'
+        ? `/api/self/alerts/${ts}/ack`
+        : `/api/assets/${asset_id}/alerts/${ts}/ack`
+      await api.post(url, { ts, note, operator })
       const a = this.alerts.find((x) => x.asset_id === asset_id && x.ts === ts)
       if (a) {
         a.acked = true
@@ -495,7 +504,12 @@ export const useRuntime = defineStore('runtime', {
     async acknowledgeMany(assetIds: string[], subject: string | null, note: string, operator: string): Promise<number> {
       let total = 0
       for (const id of assetIds) {
-        const r = await ackAllAsset(id, subject, note, operator)
+        // _system bulk-acks through the dedicated self route (subject is
+        // always 'self' server-side — agent incidents never mix into the
+        // machine sweep)
+        const r = id === '_system'
+          ? await api.post<{ acked?: number }>('/api/self/alerts/ack-all', { note, operator })
+          : await ackAllAsset(id, subject, note, operator)
         total += r?.acked ?? 0
       }
       this._mirrorBulkAck(assetIds, subject, note, operator)

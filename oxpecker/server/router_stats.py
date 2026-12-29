@@ -169,6 +169,98 @@ def _evaluation_stats(state: AppState) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------- #
+# triage-card quality baseline — does the advice actually help?
+# --------------------------------------------------------------------------- #
+def _iso_week(ts: float) -> str:
+    """ISO year-week bucket label (Monday-based, UTC) for a unix timestamp."""
+    y, w, _ = datetime.fromtimestamp(ts, tz=UTC).isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def _row_ts(row: dict[str, Any]) -> float | None:
+    """Epoch seconds from a runlog/feedback row's ISO timestamp; None if absent."""
+    raw = row.get("timestamp") or row.get("ts")
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def _triage_quality(triage_rows: list[dict[str, Any]],
+                    votes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate the triage outcome ledger + operator votes into one shape.
+
+    cards = ok + degraded (a degraded card still delivers deterministic facts);
+    refused = gated (the gate said no — honest refusal, not a model failure).
+    useful_rate counts ONLY explicit votes — silence is not consent.
+    """
+    outcomes = Counter(r.get("outcome") or "?" for r in triage_rows)
+    cards = outcomes.get("ok", 0) + outcomes.get("degraded", 0)
+    refused = outcomes.get("gated", 0)
+    useful = sum(1 for v in votes if v.get("verdict") == "useful")
+    not_useful = sum(1 for v in votes if v.get("verdict") == "not_useful")
+    total_votes = useful + not_useful
+    return {
+        "cards": cards,
+        "ok": outcomes.get("ok", 0),
+        "degraded": outcomes.get("degraded", 0),
+        "refused": refused,
+        "useful": useful,
+        "not_useful": not_useful,
+        "votes": total_votes,
+        "useful_rate": round(useful / total_votes, 3) if total_votes else None,
+    }
+
+
+def _triage_stats(state: AppState, per_asset_rows: dict[str, list[dict[str, Any]]],
+                  now: float) -> dict[str, Any]:
+    """Fleet triage quality: totals, per-asset, and an 8-ISO-week trend.
+
+    All inputs are ledgers already on disk (runlog kind="triage", feedback
+    kind="triage_vote") — no new state to persist, same discipline as the
+    provider stats above.
+    """
+    cutoff = now - 56 * 86400.0
+    per_asset: dict[str, Any] = {}
+    weeks: dict[str, dict[str, list]] = {}
+    all_triage: list[dict[str, Any]] = []
+    all_votes: list[dict[str, Any]] = []
+    for asset in state.config.assets:
+        rows = [r for r in per_asset_rows.get(asset.asset_id, [])
+                if r.get("kind") == "triage"]
+        votes = [v for v in state.store.read_feedback(asset.asset_id)
+                 if v.get("kind") == "triage_vote"]
+        all_triage.extend(rows)
+        all_votes.extend(votes)
+        if rows or votes:
+            per_asset[asset.asset_id] = _triage_quality(rows, votes)
+        for r in rows:
+            ts = _row_ts(r)
+            if ts is not None and ts >= cutoff:
+                b = weeks.setdefault(_iso_week(ts), {"triage": [], "votes": []})
+                b["triage"].append(r)
+        for v in votes:
+            ts = _row_ts(v)
+            if ts is not None and ts >= cutoff:
+                b = weeks.setdefault(_iso_week(ts), {"triage": [], "votes": []})
+                b["votes"].append(v)
+    weekly = [
+        {"week": week, **_triage_quality(b["triage"], b["votes"])}
+        for week, b in sorted(weeks.items())[-8:]
+    ]
+    return {
+        "totals": _triage_quality(all_triage, all_votes),
+        "per_asset": per_asset,
+        "weekly": weekly,
+    }
+
+
 def _collect_stats(state: AppState) -> dict[str, Any]:
     """Blocking aggregation — always call via asyncio.to_thread, never inline."""
     started = time.time()
@@ -177,6 +269,7 @@ def _collect_stats(state: AppState) -> dict[str, Any]:
     total_bytes = 0
     per_kind: Counter[str] = Counter()
     provider_rows: list[dict[str, Any]] = []
+    rows_by_asset: dict[str, list[dict[str, Any]]] = {}
     all_alerts: list[dict[str, Any]] = []
 
     for asset in state.config.assets:
@@ -189,6 +282,7 @@ def _collect_stats(state: AppState) -> dict[str, Any]:
         for r in runlog:
             per_kind[(r.get("kind") or "?") + ":" + (r.get("outcome") or "?")] += 1
         provider_rows.extend(runlog)
+        rows_by_asset[asset.asset_id] = runlog
         assets_out.append({
             "asset_id": asset.asset_id,
             "snapshot_count": snap_count,
@@ -224,12 +318,19 @@ def _collect_stats(state: AppState) -> dict[str, Any]:
             "mtta_s": _mtta_s(all_alerts),
         },
         "evaluation": _evaluation_stats(state),
+        "triage": _triage_stats(state, rows_by_asset, time.time()),
         "activity": dict(per_kind.most_common(20)),
         "storage": {
             "workspace_bytes": total_bytes,
             "workspace_mb": round(total_bytes / (1024 * 1024), 2),
             "disk_free_bytes": usage.free,
             "disk_total_bytes": usage.total,
+            # W2: budget knob mirrored here so the Settings storage panel can
+            # render usage-vs-budget without a second /api/config round-trip
+            "budget_mb": state.config.workspace_budget_mb,
+            # last sweep outcome (None = never swept / budget off)
+            "budget_sweep": getattr(
+                getattr(state, "self_monitor", None), "last_budget_result", None),
         },
         "elapsed_s": round(time.time() - started, 3),
     }

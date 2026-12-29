@@ -32,7 +32,9 @@ interface ChannelForm {
   headers: string
 }
 
-const SUBJECTS = ['warn', 'critical', 'offline', 'stale'] as const
+// 'self' = agent self-alerts (W2) — a channel opts in explicitly; the
+// machine-fault vocabulary stays untouched
+const SUBJECTS = ['warn', 'critical', 'offline', 'stale', 'self'] as const
 
 /* JSON sample shown as the template textarea's placeholder. NOT an i18n
    entry: vue-i18n parses every {…} in message strings as an interpolation
@@ -112,6 +114,8 @@ async function load(): Promise<void> {
         assetOptions.value = conf.assets.map((a) => ({ id: a.asset_id, name: a.name }))
       } catch { /* picker falls back to free scope (empty = all assets) */ }
     }
+    // the reserved self-monitor pseudo-asset is always subscribable (W2)
+    assetOptions.value.push({ id: '_system', name: t('meta.selfAsset') })
   }
 }
 

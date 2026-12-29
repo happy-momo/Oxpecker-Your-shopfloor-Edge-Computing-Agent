@@ -263,3 +263,59 @@ async def ack_all_fleet(request: Request, body: AckAllIn | None = None) -> Any:
                       reason=f"fleet-bulk n={n}",
                       elapsed_s=round(time.time() - started, 3))
     return ok(data={"acked": total})
+
+
+# ------------------------------------------------------- agent self alerts --
+# The system ledger (assets/_system/alerts.jsonl) is NOT a config asset, so
+# the /assets/{id} routes above intentionally refuse it. These dedicated
+# routes expose the SAME read/ack semantics without a config entry — and
+# never feed handling notes to the learner (agent trouble is not machine
+# maintenance knowledge).
+
+
+@router.get("/self/alerts")
+async def list_self_alerts(request: Request, include_acked: bool = False) -> Any:
+    state: AppState = await _state(request)
+    from ..core.selfmon import SYSTEM_ASSET_ID
+    from .alerts import list_alerts as _list
+    return ok(data=_list(state, SYSTEM_ASSET_ID, include_acked=include_acked))
+
+
+@router.post("/self/alerts/{ts}/ack")
+async def ack_self_alert(request: Request, ts: float, body: AckIn | None = None) -> Any:
+    state: AppState = await _state(request)
+    started = time.time()
+    note = (body.note.strip() if body and body.note else "")
+    operator = _ack_operator(body)
+    if not operator:
+        return _operator_required()
+    from ..core.selfmon import SYSTEM_ASSET_ID
+    from .alerts import acknowledge
+    ok_res = await acknowledge(state, SYSTEM_ASSET_ID, ts, note=note, operator=operator)
+    from ..core.runlog import log_run_event
+    log_run_event(state.store, SYSTEM_ASSET_ID, "ack", "ok" if ok_res else "no_data",
+                  actor=_actor(operator),
+                  reason=f"ts={ts}" + (f" note={note[:150]}" if note else ""),
+                  elapsed_s=round(time.time() - started, 3))
+    return ok(data={"acked": ok_res})
+
+
+@router.post("/self/alerts/ack-all")
+async def ack_all_self(request: Request, body: AckAllIn | None = None) -> Any:
+    """Bulk-ack self alerts (always subject=self — agent incidents only)."""
+    state: AppState = await _state(request)
+    started = time.time()
+    note = (body.note.strip() if body and body.note else "")
+    operator = _ack_operator(body)
+    if not operator:
+        return _operator_required()
+    from ..core.selfmon import SYSTEM_ASSET_ID
+    from .alerts import acknowledge_many
+    n = await acknowledge_many(state, SYSTEM_ASSET_ID, subject="self",
+                               note=note, operator=operator)
+    from ..core.runlog import log_run_event
+    log_run_event(state.store, SYSTEM_ASSET_ID, "ack", "ok" if n else "no_data",
+                  actor=_actor(operator),
+                  reason=f"bulk n={n}" + (f" note={note[:150]}" if note else ""),
+                  elapsed_s=round(time.time() - started, 3))
+    return ok(data={"acked": n})

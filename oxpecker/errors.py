@@ -274,6 +274,17 @@ _MSG: dict[str, str] = {
     "notify_secret_missing": "Notification channel has no webhook URL configured",
     "notify_assets_unknown": "Notification channel references unknown assets: {ids}",
 
+    # ---- workspace knowledge backup / restore (W3) -------------------------
+    "knowledge_format_invalid": "Not an Oxpecker knowledge backup bundle",
+    "knowledge_version_unsupported": "Unsupported knowledge backup version",
+    "knowledge_assets_empty": "Knowledge backup contains no assets",
+    "knowledge_asset_id_invalid": "Knowledge backup carries an invalid asset id: {ids}",
+    "knowledge_asset_unknown": "Knowledge backup references assets not in this configuration: {ids}",
+    "knowledge_asset_invalid": "Knowledge backup asset record is malformed: {ids}",
+    "knowledge_field_invalid": "Knowledge backup field is malformed or oversized: {ids}",
+    "knowledge_mode_invalid": "Restore mode must be replace or merge",
+    "knowledge_body_invalid": "Request body must be a knowledge backup JSON bundle",
+
     # ---- discovery / scan API ---------------------------------------------
     "disc_protocol_unsupported": "Unsupported protocol for scanning",
     "disc_scan_expired": "Scan session expired",

@@ -8,6 +8,7 @@ import ipaddress
 import json
 import math
 import re
+import time
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Any
@@ -898,6 +899,66 @@ async def download_asset_backup(request: Request, asset_id: str) -> Any:
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{asset_id}-backup.json"'},
     )
+
+
+@router.get("/workspace/knowledge.json")
+async def download_workspace_knowledge(request: Request) -> Any:
+    """W3: export the learned knowledge of EVERY configured asset.
+
+    Knowledge only (MEMORY/claims/conflicts/feedback/learn_state/ASSET.md) —
+    no credentials, no config, no regenerable snapshots. This is the file an
+    operator carries to replacement hardware.
+    """
+    state = await _state(request)
+    from ..core.knowledge_backup import export_workspace
+    started = time.time()
+    payload = await asyncio.to_thread(
+        export_workspace, state.store,
+        [a.asset_id for a in state.config.assets])
+    log_run_event(state.store, "_system", "knowledge_export", "ok",
+                  actor="hmi", reason=f"assets={len(payload['assets'])}",
+                  elapsed_s=round(time.time() - started, 3))
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition":
+                 'attachment; filename="oxpecker-knowledge.json"'},
+    )
+
+
+class KnowledgeRestoreInput(BaseModel):
+    # the exported bundle itself (plain JSON) + the restore mode
+    bundle: dict
+    mode: str = Field(default="replace", pattern="^(replace|merge)$")
+    operator: str = Field(default="", max_length=64)
+
+
+@router.post("/workspace/knowledge/restore")
+async def restore_workspace_knowledge(request: Request, body: KnowledgeRestoreInput) -> Any:
+    """W3: restore learned knowledge from an exported bundle.
+
+    replace = disaster recovery / version rollback (bundle wins);
+    merge = keep current knowledge, append unseen feedback rows only.
+    Whole-bundle validation runs BEFORE the first write.
+    """
+    state = await _state(request)
+    from ..core.knowledge_backup import restore_workspace
+    from .router_runlog import _actor
+    started = time.time()
+    async with state.configuration_lock:
+        try:
+            result = await asyncio.to_thread(
+                restore_workspace, state.store, body.bundle,
+                [a.asset_id for a in state.config.assets], mode=body.mode)
+        except OxError as exc:
+            return fail(str(exc), status=400, code=exc.code)
+        except (OSError, ValueError, TypeError) as exc:
+            return fail(str(exc), status=400, code="knowledge_body_invalid")
+        log_run_event(state.store, "_system", "knowledge_restore", "ok",
+                      actor=_actor(body.operator),
+                      reason=f"mode={body.mode} assets={len(result['restored'])}",
+                      elapsed_s=round(time.time() - started, 3))
+    return ok(data=result)
 
 
 @router.delete("/assets/{asset_id}/configuration")
