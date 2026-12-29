@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="pixel-loop.gif" alt="Oxpecker 车间信任闭环——CNC、窑炉、泵机、传送带分别通过 OPC UA、Modbus TCP、MQTT、REST 向同一个边缘 Agent 输送样本；确定性事实经过信任门禁，本地 LLM 负责解释，答案送达安灯旁的操作员，反馈汇入版本化知识账本，每一步都写入审计流水" width="960"/>
+<img src="pixel-loop.gif" alt="Oxpecker 车间信任闭环——CNC、窑炉、泵机、传送带分别通过 OPC UA、Modbus TCP、MQTT、REST 向同一个边缘 Agent 输送样本；确定性事实经过信任门禁，本地 LLM 负责解释，答案送达安灯旁的操作员，一键质量投票让 QUALITY 条生长，SELF 心跳灯与磁盘预算量规监控 agent 自身，反馈汇入版本化知识账本，BACKUP 出口坞把学到的知识送出盒子，每一步都写入审计流水" width="960"/>
 
 <img src="cover.png" alt="Oxpecker 封面——啄牛鸟立于犀牛背上，周围是工厂遥测世界：机械臂、传送带、仪表盘与六边形知识图谱" width="960"/>
 
@@ -12,11 +12,11 @@
 
 确定性测量 · 数据信任门禁 · 有据解读 · 逐资产知识沉淀 · 全链路审计
 
-[English](../README.md) · [快速开始](#快速开始) · [工作原理](#工作原理) · [操作手册](manual.md) · [部署](#部署) · [设计文档](../DESIGN.md)
+[English](../README.md) · [快速开始](#快速开始) · [10 分钟上手](quickstart.zh-CN.md) · [学习手册](learning-guide.zh-CN.md) · [工作原理](#工作原理) · [操作手册](manual.md) · [部署](#部署) · [设计文档](../DESIGN.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
-[![Tests](https://img.shields.io/badge/tests-687%20collected-2ea44f?style=flat-square)](../tests/)
+[![Tests](https://img.shields.io/badge/tests-861%20collected-2ea44f?style=flat-square)](../tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](../pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](../oxpecker/server/app.py)
@@ -77,6 +77,10 @@ docker run -p 8000:8000 ghcr.io/happy-momo/oxpecker:latest
 
 *截图来自预置数据的离线演示，数值为合成数据。英文界面截图见
 [English README](../README.md#quick-start)。*
+
+**第一次来？** [10 分钟快速上手](quickstart.zh-CN.md)带你走完演示产线——
+第一次投票、第一次自身告警、第一次知识导出。[学习手册](learning-guide.zh-CN.md)
+再把每个概念配上一个动手练习和一个验证点。
 
 ## 它解决什么问题
 
@@ -155,6 +159,9 @@ Oxpecker 与现有 SCADA/Grafana 体系互补：在已有遥测之上叠加解�
    改善了回答。
 6. **服务。** FastAPI REST + SSE 承载 Vue 3 浏览器 HMI（总览、资产详情、
    告警中心、审计日志、配置编辑，中英双语），外加面向脚本化和现场联调的 CLI。
+7. **监控自身。** 限速自检审计 agent 自己的心跳、LLM 队列与模型成功率；
+   工作区磁盘预算只抽稀最老快照、绝不动学到的知识。agent 事故以需单独
+   签名确认的自身告警呈现，与机器告警分开。
 
 数据不可信时门禁的行为：
 
@@ -273,6 +280,14 @@ workspace/assets/<asset_id>/
 
 **知识闭环** —— 逐资产 `MEMORY.md` 与保守冲突策略；操作员反馈和告警确认
 汇入学习；soft/strict 学习门禁；回顾评估对照历史快照给回答质量打分。
+全部学习成果可以打成一份**知识包**整包带走（设置页导出/恢复）：合并只
+追加新反馈，覆盖恢复是双重确认的灾难恢复——盒子坏了换硬件，知识不丢；
+快照与凭据按设计排除。
+
+**建议质量，可量化** —— 每张定位卡片落运行账本；工人一键投 有用/没用。
+`/api/stats` 与设置页“定位质量”从这些账本聚合诚实的数字：卡片命中率
+（含降级交付）、诚实拒答单列、有用率只计**显式投票**——沉默不是认可——
+全量、按资产、按 ISO 周（最近 8 周）。无新存储，无黑箱。
 
 **质量证据** —— `oxpecker benchmark` 离线重放冲压线仿真、经真实分析引擎
 产出双混淆矩阵（确定性引擎层零 LLM + 真实模型判断层）与逐故障检测延迟；
@@ -289,9 +304,12 @@ workspace/assets/<asset_id>/
 `hmi:<名字>`）；HMI 可配置告警 webhook 通道（通用 JSON POST，模板接入
 企微/钉钉/邮件网关，密钥入加密保险库，重试+审计+测试发送，无头模式同样
 推送）；报告/学习/评估的 cron 调度在 web、无头、CLI 三种形态下
-行为一致；按保留上限管控的存储适配无风扇工控机；Linux（Docker/systemd）与
-Windows（Docker/原生 venv）一键安装器；可选 `--with-llm` 连同 Ollama 部署
-并自动拉取配置的模型。
+行为一致；按保留上限管控的存储适配无风扇工控机，另有全局工作区**磁盘
+预算**只剪枝可再生快照；**自监控**把 agent 事故（调度停滞、队列积压、
+成功率坍塌、预算超支）发成不被全场确认清掉的自身告警；Linux
+（Docker/systemd）与 Windows（Docker/原生 venv）一键安装器；可选
+`--with-llm` 连同 Ollama 部署并自动拉取配置的模型；升级/回滚兼容性每次
+发版由自动化演练测试覆盖，部署指南附可直接照做的演练流程。
 
 ## 部署
 
@@ -302,7 +320,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.13.0
+  ghcr.io/happy-momo/oxpecker:0.14.0
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -326,6 +344,8 @@ curl -fsS http://localhost:8000/api/health
 | 指南 | 内容 |
 |---|---|
 | [文档索引](README.md) | 按任务组织的全部文档——从这里开始 |
+| [快速上手（10 分钟）](quickstart.zh-CN.md) · [English](quickstart.md) | 跑起演示，五站导览：投票 → 质量数字 → 自身告警 → 知识导出 |
+| [学习手册](learning-guide.zh-CN.md) · [English](learning-guide.md) | 六章，每个概念配动手练习与验证点 |
 | [操作手册](manual.md) | 核心概念、配置参考、CLI/API、工作区、日常运维 |
 | [接入第一台真实设备](tutorials/connect-your-first-device.zh-CN.md) | Modbus TCP 分步教程、点位发现、OPC UA 证书、上线清单 |
 | 连接器教程 | [OPC UA](tutorials/connect-opcua.zh-CN.md) · [MQTT](tutorials/connect-mqtt.zh-CN.md) · [REST/HTTP](tutorials/connect-rest.zh-CN.md) |

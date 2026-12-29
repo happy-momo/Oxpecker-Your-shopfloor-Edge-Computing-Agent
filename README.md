@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/pixel-loop.gif" alt="Oxpecker shopfloor trust loop — CNC, kiln, pump and conveyor stream samples over OPC UA, Modbus TCP, MQTT and REST into one edge agent; deterministic facts pass a trust gate, a local LLM explains, answers reach the operator beside an andon light, feedback grows a versioned memory ledger, and every step lands in the audit runlog" width="960"/>
+<img src="docs/pixel-loop.gif" alt="Oxpecker shopfloor trust loop — CNC, kiln, pump and conveyor stream samples over OPC UA, Modbus TCP, MQTT and REST into one edge agent; deterministic facts pass a trust gate, a local LLM explains, answers reach the operator beside an andon light, one-click quality votes grow the QUALITY bars, a SELF heartbeat and disk-budget gauge watch the agent itself, feedback grows a versioned memory ledger, a BACKUP dock ships the learned knowledge off-box, and every step lands in the audit runlog" width="960"/>
 
 
 <img src="docs/cover.png" alt="Oxpecker cover — the oxpecker perched on a rhino amid factory telemetry: robotic arms, conveyors, dashboards and a knowledge graph of hexagonal cells" width="960"/>
@@ -13,11 +13,11 @@
 
 Deterministic measurement · data-trust gates · grounded LLM interpretation · per-asset knowledge · full audit trail
 
-[中文说明](docs/README.zh-CN.md) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Manual](docs/manual.md) · [Deploy](#deployment) · [Design notes](DESIGN.md)
+[中文说明](docs/README.zh-CN.md) · [Quick start](#quick-start) · [10-min guide](docs/quickstart.md) · [Learning guide](docs/learning-guide.md) · [How it works](#how-it-works) · [Manual](docs/manual.md) · [Deploy](#deployment) · [Design notes](DESIGN.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent?style=flat-square&label=release&color=0E9C97)](https://github.com/happy-momo/Oxpecker-Your-shopfloor-Edge-Computing-Agent/releases)
-[![Tests](https://img.shields.io/badge/tests-687%20collected-2ea44f?style=flat-square)](tests/)
+[![Tests](https://img.shields.io/badge/tests-861%20collected-2ea44f?style=flat-square)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)](oxpecker/server/app.py)
@@ -90,6 +90,11 @@ and the audit log. The UI speaks English and 简体中文.
 
 *Screenshots come from the seeded offline demo; values are synthetic.
 Chinese UI screenshots are in the [中文说明](docs/README.zh-CN.md#快速开始).*
+
+**New here?** The [10-minute quick start](docs/quickstart.md) walks the demo
+line end to end — first vote, first self alert, first knowledge export. The
+[learning guide](docs/learning-guide.md) then pairs every concept with a
+hands-on exercise and a checkpoint.
 
 ## The problem it solves
 
@@ -185,6 +190,10 @@ connect → collect → analyze (numpy) → gate (trust decision) → interpret 
 6. **Serve.** FastAPI REST + SSE with a Vue 3 browser HMI (overview, asset
    detail, alert center, audit log, configuration editor, English/中文),
    plus a CLI for scripting and commissioning.
+7. **Watch itself.** A rate-limited self-check audits the agent's own
+   heartbeat, LLM queue, and model success rate; a workspace disk budget
+   thins the oldest snapshots but never learned knowledge. Agent incidents
+   surface as signed-ack self alerts, separate from machine alerts.
 
 What the gates do when data can't be trusted:
 
@@ -310,7 +319,18 @@ for failing providers.
 **Knowledge loop** — per-asset `MEMORY.md` with conservative conflict
 policy; operator feedback and alert acknowledgements feed learning;
 soft/strict learn gates; retrospective evaluation scores answer quality
-against historical snapshots.
+against historical snapshots. The whole learned corpus travels as one
+**knowledge bundle** (export/restore in Settings): merge appends unseen
+feedback, replace is double-confirmed disaster recovery — when a box dies,
+the knowledge moves to replacement hardware; snapshots and credentials are
+excluded by design.
+
+**Advice quality, quantified** — every triage card lands in a run ledger;
+workers vote 有用/没用 with one click. `/api/stats` and Settings → Triage
+quality aggregate honest numbers from those ledgers: card hit rate
+(degraded deliveries included), honest refusals listed separately, useful
+rate from **explicit votes only** — silence is never approval — totals,
+per-asset, and weekly for the last 8 ISO weeks. No new storage, no black box.
 
 **Quality evidence** — `oxpecker benchmark` replays the press-line simulator
 offline through the real analytics engine and scores confusion matrices for
@@ -333,9 +353,14 @@ HMI-configurable alert webhook channels (generic JSON POST — WeCom/DingTalk/
 mail gateways via templates, secrets in the encrypted vault, retries, audit,
 and test send; works headless too); cron-scheduled
 reports/learning/evaluation identical across web, headless, and CLI modes;
-retention-capped storage sized for fanless PCs; one-command installers for
-Linux (Docker/systemd) and Windows (Docker/native venv); optional `--with-llm`
-deploys Ollama and pulls the configured models.
+retention-capped storage sized for fanless PCs, plus a global workspace
+**disk budget** that prunes only regenerable snapshots; **self-monitoring**
+raises agent-incident alerts (scheduler stall, queue backlog, success-rate
+collapse, budget overrun) that survive fleet-wide acknowledge; one-command
+installers for Linux (Docker/systemd) and Windows (Docker/native venv);
+optional `--with-llm` deploys Ollama and pulls the configured models;
+upgrade/rollback compatibility is exercised by an automated rehearsal test
+on every release, with a copy-ready drill in the deployment guide.
 
 ## Deployment
 
@@ -346,7 +371,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.13.0
+  ghcr.io/happy-momo/oxpecker:0.14.0
 curl -fsS http://localhost:8000/api/health
 ```
 
@@ -372,6 +397,8 @@ checklists per protocol, TLS, upgrades, rollback.
 | Guide | Contents |
 |---|---|
 | [Documentation index](docs/README.md) | All guides organized by task — start here |
+| [Quick start (10 min)](docs/quickstart.md) · [中文](docs/quickstart.zh-CN.md) | Boot the demo, five-stop guided tour: vote → quality numbers → self alert → knowledge export |
+| [Learning guide](docs/learning-guide.md) · [中文](docs/learning-guide.zh-CN.md) | Six chapters, each concept paired with a hands-on exercise and a checkpoint |
 | [Operations manual](docs/manual.md) | Concepts, configuration reference, CLI/API, workspace layout, day-2 operations |
 | [Connect your first device](docs/tutorials/connect-your-first-device.md) | Modbus TCP walkthrough, point discovery, OPC UA certificates, go-live checklist |
 | Connector walkthroughs | [OPC UA](docs/tutorials/connect-opcua.md) · [MQTT](docs/tutorials/connect-mqtt.md) · [REST/HTTP](docs/tutorials/connect-rest.md) — each with a full Chinese edition |

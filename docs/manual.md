@@ -29,6 +29,8 @@ Static API reference 静态接口参考: [api-reference.md](api-reference.md) ·
 文档索引 [docs index](README.md)
 
 Related guides 相关指南:
+[Quick start 快速上手](quickstart.md) ·
+[Learning guide 学习手册](learning-guide.md) ·
 [Connect your first device 接入第一台设备](tutorials/connect-your-first-device.md) ·
 [LLM setup 模型接入](llm-setup.md) ·
 [Deployment 部署](../deploy/README.md) ·
@@ -225,6 +227,30 @@ cron 任务以后台任务派发：慢模型不会阻塞采集节拍。同一（
 `0` = unlimited (not recommended on edge disks). Pruning runs on each
 archived snapshot. 0 表示不限（边缘磁盘不建议）；剪枝随每次快照归档执行。
 
+### Self-monitoring and disk budget 自监控与磁盘预算
+
+| Key | Default | Meaning 说明 |
+|---|---|---|
+| `workspace_budget_mb` | `0` (off) | Global workspace disk budget; over budget the OLDEST snapshots are thinned round-robin (≥1 per asset kept). MEMORY/feedback/claims are never touched; knowledge-dominated overruns raise a critical self alert instead of deleting knowledge 工作区磁盘预算；超预算抽稀最老快照（每资产至少留 1），知识永不动，知识主导超支发 critical 自身告警 |
+| `selfcheck_interval_s` | `0.0` (off) | Self-check period, floor 30 s 自检周期，下限 30 秒 |
+| `selfcheck_llm_success_min` | `0.5` | Provider success-rate floor (minimum 5 audited samples) 模型成功率下限（最少 5 个审计样本） |
+| `selfcheck_queue_max` | `8` | Queued LLM waiters above this = saturated gateway 队列积压阈值 |
+
+Self-check discipline 自检纪律: a condition must hold for **2 consecutive
+checks** before firing (one slow tick is not an incident); recovery clears
+the streak; unacknowledged self alerts dedupe with a 30-min resend cooldown.
+Self alerts land in the `_system` pseudo-asset ledger (`subject="self"`),
+show in the alert center as “Oxpecker itself / Oxpecker 自身”, and are **not**
+cleared by fleet-wide acknowledge — they need their own signed ack. Machine
+webhook channels do not receive them unless explicitly subscribed to the
+`self` subject / `_system` asset. Budget measurement reads the disk (no
+cache), so pruning is never misjudged.
+
+连续 2 次命中才告警（一次慢 tick 不算事故）；恢复清零；未确认告警去重 +
+30 分钟重发冷却。自身告警落 `_system` 伪资产账本，告警中心显示为
+“Oxpecker 自身”，**不被全场确认清掉**——需单独签名确认。机器 webhook 通道
+默认不收，除非显式订阅 `self` 主题 / `_system` 资产。预算判定读盘不走缓存。
+
 ### HMI and security 界面与安全
 
 | Key | Default | Meaning 说明 |
@@ -384,7 +410,11 @@ Behavior guarantees 行为保证:
   deterministic verdict and the AI interpretation are visually separate.
   确定性判定与 AI 解读分开呈现。
 - **Alerts 告警** — filter, acknowledge with an optional handling note
-  (kept as operator feedback), bulk-ack. Every HMI and API acknowledgement
+  (kept as operator feedback), bulk-ack. **Self alerts** (agent incidents:
+  scheduler stall, queue backlog, success-rate collapse, budget overrun)
+  appear as “Oxpecker 自身” rows with a dedicated `self` chip and no triage
+  button; fleet-wide ack does not clear them. 自身告警（agent 事故）单独成行、
+  专属 self 芯片、无定位按钮；全场确认不清 agent 事故。Every HMI and API acknowledgement
   requires a non-blank **operator signature** (up to 64 characters,
   remembered per browser for the shift); the audit row records
   `hmi:<name>` and the note is prefixed 【name】. A blank signature is
@@ -396,14 +426,27 @@ Behavior guarantees 行为保证:
   【名字】前缀。空署名返回 HTTP 400 / `ack_operator_required`，且不会写入
   告警、反馈或审计。此为有意的接口契约变更；独立反馈接口的署名仍可选。
   署名是审计增强，不是身份认证（单席位 PIN 模型不变）。
+- **Triage card 快速定位卡片** — per alert (acked rows too): ranked likely
+  causes from the snapshot, past handling experience from the knowledge
+  ledger, and an interpretation; a one-click **有用 / 没用** vote at the
+  bottom (optional, signature optional). Only explicit votes count toward
+  the useful rate — silence is never approval. 每张告警可开“先看哪里”卡片；
+  底部一键投票可选，只有显式投票计入有用率——沉默不是认可。
 - **Q&A 问答** — answers cite the snapshot they were built from; refusals
   show the gate reason. 答案标注所据快照；拒绝显示门禁原因。
 - **Audit 审计** — the runlog with actor (cron/hmi/hmi:署名/system), outcome,
   elapsed time, token usage; CSV export. 含触发者、结果、耗时、token 用量，
   可导出 CSV。
 - **Settings 设置** — configuration editor, connection tests, credential
-  vault, **alert notification channels**, provider health, disk usage.
-  配置编辑、连接测试、凭据、告警通知通道、模型健康、磁盘。
+  vault, **alert notification channels**, provider health, disk usage;
+  **Triage quality 定位质量** (card hit rate / honest refusals / useful
+  rate — totals, per-asset, last 8 ISO weeks, from the on-disk triage ledger
+  and votes); **Knowledge backup & restore 知识备份与恢复** (PIN-gated
+  export + merge/replace restore, see [§7](#7-storage-and-retention-存储与保留));
+  runtime stats show the disk-budget gauge and self-check parameters.
+  配置编辑、连接测试、凭据、告警通知通道、模型健康、磁盘；定位质量三格
+  （命中率/诚实拒答/有用率，全量+按资产+最近 8 周）；知识备份与恢复面板
+  （需 PIN）；运行统计含预算量规与自检参数。
 
 ### API map 接口速览
 
@@ -416,10 +459,12 @@ versioned endpoint table lives in [api-reference.md](api-reference.md). PIN mode
 |---|---|
 | Health & fleet 健康与机群 | `GET /api/health` `/api/version` `/api/overview` `/api/config` `/api/stats` `/api/metrics` |
 | Assets 资产 | `GET /api/assets` `/api/assets/{id}` `/api/assets/{id}/latest-snapshot` `/api/assets/{id}/snapshots` |
-| Actions 动作 | `POST /api/assets/{id}/run-now` `/report` `/learn` `/ask` |
+| Actions 动作 | `POST /api/assets/{id}/run-now` `/report` `/learn` `/ask` `/triage` `/triage/vote` |
 | Knowledge 知识 | `GET /api/assets/{id}/knowledge` `/metadata` |
 | Reports 报告 | `GET /api/assets/{id}/reports[/{date}]` + `download.md/.json/.html` |
 | Audit 审计 | `GET /api/assets/{id}/runlog[.csv]` `/alerts` `/feedback` · `POST .../alerts/{ts}/ack` `.../alerts/ack-all` `.../feedback` |
+| Self-monitoring 自监控 | `GET /api/self/alerts` · `POST /api/self/alerts/{ts}/ack` `/api/self/alerts/ack-all` (own signature required) |
+| Knowledge bundle 知识包 | `GET /api/workspace/knowledge.json` (class C, PIN required) · `POST /api/workspace/knowledge/restore` |
 | Configuration 配置 | `GET /api/configuration` · `PUT /api/assets/{id}/configuration` · `PATCH /api/assets/{id}/metrics/{key}/thresholds` · `POST /api/connectors/test` · `PUT/DELETE /api/connector-credentials/{id}` |
 | Notifications 通知 | `GET/POST /api/notifications` · `PUT/DELETE /api/notifications/{id}` · `POST /api/notifications/{id}/test` (configuration-protected) |
 | Live 实时 | `GET /stream/telemetry` `/stream/alerts` `/stream/task/{token}` (SSE) |
@@ -536,7 +581,8 @@ row in the audit page.
 ## 6. Audit and knowledge 审计与知识
 
 **Runlog.** One append-only row per task: `kind` (run_once / monitor /
-deep_report / learn / qa / ack / feedback / eval / notify / notify_config),
+deep_report / learn / qa / triage / triage_vote / ack / feedback / eval /
+notify / notify_config / selfcheck / knowledge_export / knowledge_restore),
 `outcome` (ok / no_data /
 provider_failed / prompt_too_large / exception / gated / skipped), `reason`,
 `actor` (cron / hmi / hmi:署名 / system), `elapsed_s`, `tokens_in/out`.
@@ -571,6 +617,19 @@ ledger — the observable answer to "did learning actually help?"
 经 `eval_cron` 启用：抽样历史快照、模型作答、评审角色打分、归档评估台账——
 "学习到底有没有用"的可观测答案。
 
+**Triage quality baseline 定位质量基线.** `/api/stats` carries a `triage`
+aggregate — totals, per-asset, and per-ISO-week (last 8 weeks) — computed
+entirely from the on-disk triage run ledger and worker `triage_vote`
+feedback; no new storage. Honest denominators: hit rate = delivered cards
+(degraded included) ÷ all requests; refusals are honest behavior, listed
+separately; the useful rate counts **explicit votes only** (no votes → `—`,
+not 0%). Settings → 定位质量 renders the same numbers.
+
+`/api/stats` 的 `triage` 聚合——全量、按资产、按 ISO 周（最近 8 周）——全部
+来自已落盘的定位运行账本与工人投票，无新存储。口径诚实：命中率 = 交付
+卡片（含降级）÷ 全部请求；拒答是诚实行为单列；有用率只计显式投票（无票
+显示 — 而非 0%）。设置页“定位质量”渲染同一组数字。
+
 ## 7. Storage and retention 存储与保留
 
 ```text
@@ -587,6 +646,40 @@ replace the code/image; the workspace volume is untouched. Retention caps
 
 全部是普通文件。备份 = 工作区 + 配置 + 凭据密钥。升级 = 换代码/镜像，工作区
 卷不动。保留上限在写入时剪枝，磁盘占用收敛而非增长。
+
+**Knowledge bundle 知识包.** The workspace copy above is the full-fidelity
+backup; the knowledge bundle is the *portable* one: Settings → 知识备份与恢复
+(or `GET /api/workspace/knowledge.json`, class C — PIN required even for
+reads) exports every asset's MEMORY (both copies), claim/conflict ledgers,
+feedback, learn state, and ASSET.md as one JSON file
+(`format: oxpecker-knowledge-backup`). Snapshots, audit rows, and credentials
+are deliberately excluded — snapshots regenerate, credentials belong to your
+key-management process. Restore (`POST /api/workspace/knowledge/restore`)
+validates the WHOLE bundle before the first write (all-or-nothing; size,
+row-count, and asset-id traversal guards):
+
+- **merge** — keep current knowledge, append only unseen feedback rows
+  (deduplicated, idempotent; local MEMORY wins).
+- **replace** — disaster recovery / version rollback: the bundle wins;
+  double confirmation (operator signature + typing the confirmation word
+  “覆盖恢复”). Cross-version bundles are normalized on restore — an older
+  export restores cleanly onto a newer box (exercised by the upgrade/rollback
+  rehearsal test).
+
+工作区整体拷贝是全保真备份；知识包是*可携带*的那份：导出全部资产的
+MEMORY（双份）/经验与冲突账本/反馈/学习状态/ASSET.md，不含快照、审计、
+凭据。恢复先全量校验后落盘（all-or-nothing，尺寸/条数/资产 id 防穿越）：
+merge 仅追加去重后的新反馈（本地 MEMORY 优先）；replace 是灾难恢复/版本
+回滚，签名 + 确认词双重确认；旧版本包可恢复到新盒子（升级回滚演练测试
+覆盖）。
+
+**Disk budget 磁盘预算.** `workspace_budget_mb` (§2) caps the whole
+workspace: over budget, the oldest snapshots are thinned round-robin (at
+least one per asset survives); learned knowledge is never pruned — a
+knowledge-dominated overrun raises a critical self alert for a human
+instead. Settings → 运行统计 shows budget usage and how many snapshots were
+thinned. 预算超支抽稀最老快照（每资产留 1）；知识绝不剪枝——知识主导超支
+发 critical 自身告警交给人处理。设置页显示预算占用与已抽稀数。
 
 ## 8. Security 安全
 

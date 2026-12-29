@@ -22,6 +22,9 @@
    (OPC UA / Modbus TCP / MQTT / REST) to one edge agent. Deterministic facts
    pass a trust gate, a local LLM explains, answers reach the operator, and
    feedback grows a versioned memory ledger. Every step hits the audit runlog.
+   0.14: the agent also watches ITSELF (heartbeat beacon + budget gauge),
+   the operator votes on answers (quality bars count the baseline), and the
+   memory ledger ships a backup crate off-box — knowledge survives the box.
    Deterministic 8-second timeline: window.tick(t) renders any phase, so frames
    can be captured offline for the README GIF. Everything is a function of t. */
 
@@ -213,6 +216,14 @@ const leds = [];
 for(let i=0;i<4;i++) leds.push(vox(agent, -3.6+i*0.8, 5.75, -2.0, 0.35,0.35,0.35, C.green, 0.9));
 vox(agent, 3.6,5.85,-1.8, 0.5,0.5,0.5, C.steelDark);
 const beacon = vox(agent, 3.6,6.35,-1.8, 0.45,0.55,0.45, C.amber, 0.4);
+/* W2 — the agent watches itself: a heartbeat lamp pulses on the roof and a
+   disk-budget gauge on the front face fills; over budget it flips red and the
+   beacon fires a SELF alert (distinct from the machine andon). */
+const heart = vox(agent, -4.2,6.35,-1.8, 0.4,0.4,0.4, C.greenHi, 1.0);
+text("SELF", [-4.2,6.7,-1.8], -52, 16, 1, C.cyan);
+vox(agent, -3.55,3.85,2.9, 2.0,0.5,0.25, C.steelDark);          // gauge frame
+const budgetFill = vox(agent, -4.35,3.85,2.95, 0.3,0.32,0.2, C.green, 0.9);
+text("BUDGET", [-3.55,4.35,2.9], -14, 4, 1, C.white);
 
 /* ---------------- local inference rack behind the agent ---------------- */
 const rack = new THREE.Group(); world.add(rack);
@@ -230,6 +241,13 @@ for(const [lx,lz] of [[12.1,1.3],[14.9,1.3],[12.1,2.7],[14.9,2.7]])
   vox(human, lx,0.5,lz, 0.25,1.0,0.25, C.steelDark);
 vox(human, 13.5,2.0,1.4, 2.4,1.5,0.2, C.dark);
 const screen = vox(human, 13.5,2.0,1.52, 2.1,1.2,0.1, C.blue, 0.55);
+/* W1 — quality baseline: the operator votes on each answer; three tiny bars
+   on the screen count hit / refusal / useful. Silence is never counted. */
+const qBars = [];
+for(let i=0;i<3;i++)
+  qBars.push(vox(human, 12.95+i*0.55, 1.65, 1.62, 0.32, 0.2, 0.08,
+                 i===0?C.greenHi:(i===1?C.amber:C.cyan), 0.9));
+text("QUALITY", [13.5,2.9,1.5], 34, 4, 1, C.cyan);
 vox(human, 13.5,0.7,4.0, 1.3,0.25,1.3, C.steelDark);
 vox(human, 13.5,0.35,4.0, 0.3,0.7,0.3, C.steelDark);
 const torso = vox(human, 13.5,1.55,3.8, 1.15,1.5,0.8, C.shirt);
@@ -255,6 +273,11 @@ for(let i=0;i<8;i++){
   spines.push(s);
 }
 text("MEMORY", [-1.5,1.5,8.8], -58, -16, 2, C.greenHi);
+/* W3 — knowledge backup: a crate copies the ledger and ships off the front
+   edge. The box can die; the learned knowledge leaves on schedule. */
+vox(ledger, -6.4,0.35,10.6, 1.6,0.25,1.6, C.steelDark);          // export dock
+const dockLamp = vox(ledger, -6.4,0.62,10.6, 0.3,0.3,0.3, C.greenHi, 0.8);
+text("BACKUP", [-6.4,0.9,10.9], -44, -40, 1, C.greenHi);
 /* audit console: every action — refusals included — appends a line */
 vox(ledger, 7.0,0.8,8.8, 3.2,1.6,1.6, C.steelDark);
 const auditScreen = vox(ledger, 7.0,1.0,9.65, 2.6,1.0,0.15, C.dark);
@@ -290,6 +313,12 @@ const P_LLM   = path([[1.5,5.9,-1.5],[3.5,6.4,-5.0],[5.2,4.8,-7.6]]);
 const P_LLM_R = path([[5.2,4.8,-7.6],[3.5,6.4,-5.0],[1.5,5.9,-1.5]]);
 const P_AUD1  = path([[2.5,0.9,3.0],[5.0,0.9,6.0],[6.6,1.2,8.0]]);
 const P_AUD2  = path([[13.0,1.0,4.6],[10.0,0.9,7.0],[7.6,1.2,8.2]]);
+/* W1 vote: operator → ledger (amber, same lane as feedback, lands as data) */
+const P_VOTE  = path([[12.6,1.9,2.2],[8.0,1.6,6.4],[2.2,1.3,8.6]]);
+/* W2 self alert: agent roof beacon → audit console (the incident is logged) */
+const P_SELF  = path([[3.6,6.6,-1.6],[6.2,4.0,4.0],[7.0,1.8,8.2]]);
+/* W3 backup crate: memory ledger → export dock → off the front edge */
+const P_BKP   = path([[-1.5,1.6,9.0],[-4.2,1.2,10.2],[-6.4,0.9,10.6],[-9.5,0.7,12.4],[-12.5,0.6,13.6]]);
 
 function packet(hex, s){ return vox(world, 0,-10,0, s||0.55, s||0.55, s||0.55, hex, 1.0); }
 const pk = {
@@ -298,6 +327,7 @@ const pk = {
   fb1:packet(C.amber), fb2:packet(C.amber), gnd:packet(C.gold),
   llmQ:packet(C.purple,0.45), llmA:packet(C.purple,0.45),
   aud1:packet(C.white,0.3), aud2:packet(C.white,0.3), aud3:packet(C.white,0.3),
+  vote:packet(C.cyan,0.4), self:packet(C.red,0.45), bkp:packet(C.greenHi,0.7),
 };
 function drive(mesh, fn, u){
   if(u<0||u>1){ mesh.visible=false; return; }
@@ -330,6 +360,28 @@ window.tick = function(t){
   beacon.material = M(closed?C.red:C.amber, closed?1.0:0.35);
   andonR.material = M(C.red, closed?1.0:0.15);
   andonA.material = M(C.amber, closed?0.7:0.2);
+  /* W2 self-monitor: heartbeat lamp pulses twice per loop; the budget gauge
+     fills through the loop, flips red past 85%, fires ONE self alert, then a
+     prune sweep drops it back under budget (facts pruned, knowledge kept). */
+  const hb = ((t*4|0)%2)===0;
+  heart.material = M(C.greenHi, hb?1.0:0.25);
+  heart.scale.setScalar(hb?0.48:0.34);
+  const over = t>=0.80 && t<0.92;
+  const fill = over? 1.0 : (t<0.80? 0.25+t*0.72 : 0.45);
+  budgetFill.scale.x = 0.3+1.5*fill;
+  budgetFill.position.x = -4.35 + (1.5*fill)/2;
+  budgetFill.material = M(over?C.red:(fill>0.7?C.amber:C.green), 0.9);
+  if(over) beacon.material = M(C.red, ((t*16|0)%2)?1.2:0.5);
+  /* W1 quality bars: each delivered answer grows the hit bar; the vote at
+     t≈0.62 grows the useful bar. Refusal bar ticks once with the gate. */
+  const hits = Math.min(3, 1 + (t>0.5?1:0) + (t>0.84?1:0));
+  const refused = (t>=0.42)?1:0;
+  const useful = (t>=0.62)?1:0;
+  [hits,refused,useful].forEach((n,i)=>{
+    const h = 0.12 + n*0.18;
+    qBars[i].scale.y = h; qBars[i].position.y = 1.5 + h/2;
+  });
+  dockLamp.material = M(C.greenHi, (t>0.84)?1.0:0.35);
   /* explain dots type in sequence */
   dots.forEach((d,i)=>{ d.visible = ((t*9)%3|0)===i || t>0.7; });
   /* LEDs blink; inference rack flickers while a query is in flight */
@@ -368,6 +420,9 @@ window.tick = function(t){
   drive(pk.aud1, P_AUD1, win(t,0.22,0.34));
   drive(pk.aud2, P_AUD2, win(t,0.56,0.68));        // the refusal is logged too
   drive(pk.aud3, P_AUD1, win(t,0.86,0.98));
+  drive(pk.vote, P_VOTE, win(t,0.56,0.66));        // W1: the operator's vote lands as data
+  drive(pk.self, P_SELF, win(t,0.82,0.90));        // W2: the self alert is audited
+  drive(pk.bkp,  P_BKP,  win(t,0.86,1.00));        // W3: knowledge ships off-box
   renderer.autoClear = true;
   renderer.render(scene, camera);
   placeLabels();
@@ -379,8 +434,13 @@ window.tick = function(t){
 /* ---------------- live mode + interaction ---------------- */
 const qs = new URLSearchParams(location.search);
 if(qs.has("clean")) document.body.classList.add("clean");
+/* prefers-reduced-motion: hold a composed still (gate open, ledger grown,
+   backup dock lit) instead of looping — state stays legible, motion stops. */
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 if(qs.has("t")){                            // frozen frame for capture
   window.tick(parseFloat(qs.get("t")));
+}else if(reduceMotion){
+  window.tick(0.9);
 }else{
   const PERIOD = 8000;
   (function loop(now){ window.tick((now%PERIOD)/PERIOD); requestAnimationFrame(loop); })(0);

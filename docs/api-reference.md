@@ -1,13 +1,13 @@
 # API Reference · 接口参考
 
-Static endpoint reference for Oxpecker 0.13.x. The authoritative, always-current
+Static endpoint reference for Oxpecker 0.14.x. The authoritative, always-current
 reference is the running server's interactive docs at `/docs` (OpenAPI JSON at
 `/openapi.json`); this page exists for reading without a running instance.
-Endpoint set verified against `oxpecker/server/` routers at 0.13.0.
+Endpoint set verified against `oxpecker/server/` routers at 0.14.0.
 
-Oxpecker 0.13.x 静态接口参考。权威且始终最新的参考是运行实例的 `/docs`
+Oxpecker 0.14.x 静态接口参考。权威且始终最新的参考是运行实例的 `/docs`
 （OpenAPI JSON 在 `/openapi.json`）；本页用于无实例时的离线阅读。端点集合已按
-0.13.0 的 `oxpecker/server/` 路由逐一核对。
+0.14.0 的 `oxpecker/server/` 路由逐一核对。
 
 [Manual 操作手册](manual.md) · [Docs index 文档索引](README.md)
 
@@ -37,7 +37,7 @@ Oxpecker 0.13.x 静态接口参考。权威且始终最新的参考是运行实�
 | GET | `/api/health` | R | Liveness + scheduler heartbeat 存活与调度心跳 |
 | GET | `/api/version` | R | Version, demo flag, PIN state, asset count 版本与运行态摘要 |
 | GET | `/api/overview` | R | Fleet cards; `?history=N` embeds trend series 机群卡片；history 参数带趋势序列 |
-| GET | `/api/stats` | R | Fleet aggregates 机群统计 |
+| GET | `/api/stats` | R | Fleet aggregates; includes the `triage` quality baseline (totals / per-asset / last 8 ISO weeks) 机群统计；含定位质量基线（全量/按资产/最近 8 周） |
 | GET | `/api/config` | R | Redacted runtime config view 脱敏配置视图 |
 | GET | `/api/metrics` | R | Runtime observability counters 运行时观测计数 |
 
@@ -63,6 +63,15 @@ Oxpecker 0.13.x 静态接口参考。权威且始终最新的参考是运行实�
 | POST | `/api/assets/{id}/report` | W | Deep report (async task token) 深度报告（异步任务） |
 | POST | `/api/assets/{id}/learn` | W | Learning pass 学习一轮 |
 | POST | `/api/assets/{id}/ask` | W | Q&A against snapshot + knowledge 问答 |
+| POST | `/api/assets/{id}/triage` | W | Triage card: ranked causes + past experience + interpretation; read-gated, interactive priority lane 快速定位卡片；读门禁拦截，交互优先通道 |
+| POST | `/api/assets/{id}/triage/vote` | W | One-click `useful`/`not_useful` vote (signature optional) 一键有用/没用投票（署名可选） |
+
+Triage bodies 定位请求体: `{"alert_ts": <float|null>, "lang": "zh"|"en"}`
+anchors the card on one alert episode (null = latest snapshot); votes take
+`{"verdict": "useful"|"not_useful", "alert_ts": <float|null>, "operator": ""}`.
+Votes land as `kind="triage_vote"` feedback rows — counted by the quality
+baseline, excluded from the learning handling ledger. 投票落
+`triage_vote` 反馈行——计入质量基线，不进学习处置账本。
 
 ## Reports 报告
 
@@ -100,6 +109,25 @@ contract change, not a backwards-compatible optional field.
 署名要求是有意的契约变更，不再兼容省略署名。批量接口可额外传 `subject` 过滤；
 单资产接口与全场接口的请求体分别为 `{"operator":"姓名","note":"","subject":null}`。
 
+## Self-monitoring 自监控
+
+Agent incidents (scheduler stall, LLM queue backlog, success-rate collapse,
+disk-budget overrun) live in the `_system` pseudo-asset ledger with
+`subject="self"`. The per-asset routes above intentionally refuse `_system`;
+these dedicated routes expose the same read/ack semantics. Fleet-wide
+`/api/alerts/ack-all` does NOT clear them. Handling notes on self alerts are
+never fed to the learner.
+
+agent 事故（调度停滞、队列积压、成功率坍塌、预算超支）落 `_system` 伪资产
+账本（subject=self）。上方逐资产路由有意拒绝 `_system`；以下专用路由提供
+相同的读/确认语义。全场确认不清自身告警；自身告警的备注不进学习闭环。
+
+| Method | Path | Class | Purpose 用途 |
+|---|---|---|---|
+| GET | `/api/self/alerts` | R | Self-alert ledger (`?include_acked=true` for history) 自身告警账本 |
+| POST | `/api/self/alerts/{ts}/ack` | W | Acknowledge one (required `operator`, optional `note`) 确认单条（署名必填） |
+| POST | `/api/self/alerts/ack-all` | W | Bulk-ack self alerts only (required `operator`) 仅自身告警全确认（署名必填） |
+
 ## Configuration & credentials 配置与凭据
 
 | Method | Path | Class | Purpose 用途 |
@@ -112,6 +140,30 @@ contract change, not a backwards-compatible optional field.
 | POST | `/api/connectors/test` | C | Live connection test, nothing saved 在线连接测试不落盘 |
 | PUT | `/api/connector-credentials/{id}` | C | Upsert vault credential (Fernet-encrypted) 写入凭据保险库 |
 | DELETE | `/api/connector-credentials/{id}` | C | Delete credential (409 while bound) 删除凭据（被引用时 409） |
+
+## Knowledge backup & restore 知识备份与恢复
+
+The knowledge bundle is the product's accumulated asset — export is class
+**C** (no PIN → refused, not even reads, no loopback exception); restore is
+a state-changing write (**W**) plus in-body double confirmation for
+`replace`.
+
+知识包是产品积累的资产——导出为配置类（无 PIN 一律拒绝，本机也不例外）；
+恢复是写类，replace 模式另需请求体内双重确认。
+
+| Method | Path | Class | Purpose 用途 |
+|---|---|---|---|
+| GET | `/api/workspace/knowledge.json` | C | Export every asset's MEMORY/claims/conflicts/feedback/learn_state/ASSET.md as one bundle; no snapshots, no credentials 导出全部资产知识包；不含快照与凭据 |
+| POST | `/api/workspace/knowledge/restore` | W | Restore a bundle: `{"bundle": {...}, "mode": "replace"\|"merge", "operator": "姓名"}` |
+
+Restore discipline 恢复纪律: the WHOLE bundle is validated before the first
+write (all-or-nothing; size / row-count / asset-id traversal guards).
+`merge` appends only unseen feedback rows (idempotent; local MEMORY wins);
+`replace` is disaster recovery / version rollback — the HMI additionally
+requires typing the confirmation word “覆盖恢复” next to the operator
+signature. Both leave a `_system` runlog row (`knowledge_export` /
+`knowledge_restore`). 先全量校验后落盘；merge 仅追加去重反馈（本地 MEMORY
+优先）；replace 为灾难恢复/回滚，HMI 需签名 + 确认词；均留 `_system` 审计行。
 
 ## Point discovery 点位发现
 

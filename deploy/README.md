@@ -151,7 +151,7 @@ docker run -d --name oxpecker --restart unless-stopped \
   -p 8000:8000 \
   -v ./config.json:/app/config.json \
   -v ./data:/data \
-  ghcr.io/happy-momo/oxpecker:0.13.0
+  ghcr.io/happy-momo/oxpecker:0.14.0
 ```
 
 With no config bind-mount the image boots its built-in eight-asset press-line
@@ -269,6 +269,54 @@ journalctl -u oxpecker -f          # follow the logs
   config.json and leave a runlog audit line; if something goes wrong, restore
   manually following the runlog's `threshold_edit` records.
 
+### 4.1 Rehearse it before you need it
+
+The upgrade/rollback path is exercised by an automated rehearsal test on
+every release (old-format workspace → upgrade normalization, idempotent →
+knowledge export → mixed-version bundle restore → unified on-disk format).
+Rehearse the same drill on YOUR box once, on the demo config, before the
+first real upgrade:
+
+1. **Export the knowledge bundle** — Settings → Knowledge backup & restore →
+   Export (PIN required). This one JSON file carries every asset's learned
+   MEMORY, claim ledgers, and operator feedback; snapshots and credentials
+   are excluded by design. Keep it off-box.
+2. **Snapshot the full state** — copy the workspace volume (`deploy/data/`
+   or `/var/lib/oxpecker`), `config.json`, and the credential key. This is
+   the full-fidelity rollback point; the bundle above is the portable one.
+3. **Upgrade** — flip the image tag / `git pull` as above; the workspace is
+   untouched and old-format files are normalized on first write.
+4. **Roll back if needed** — point the tag back and `up -d`. If knowledge
+   written by the newer version needs to go back too, restore the bundle in
+   **replace** mode (operator signature + confirmation word, double
+   confirmation). Restore validates the whole bundle before the first write
+   (all-or-nothing); older bundles restore cleanly onto newer versions.
+
+Details: [manual §7 Storage](../docs/manual.md#7-storage-and-retention-存储与保留).
+
+### 4.2 Disk budget and self-monitoring (recommended on edge disks)
+
+Two config keys turn the agent into its own watchdog (full reference in the
+[manual](../docs/manual.md#2-configuration-reference-配置参考)):
+
+```jsonc
+"workspace_budget_mb": 2048,      // cap the whole workspace; 0 = off
+"selfcheck_interval_s": 60        // self-check period (floor 30 s); 0 = off
+```
+
+- Over budget, the OLDEST snapshots are thinned round-robin (at least one
+  per asset survives). Learned knowledge is **never** pruned — if knowledge
+  alone exceeds the budget, a critical self alert asks a human instead.
+- Self alerts (scheduler stall, LLM queue backlog, success-rate collapse,
+  budget overrun) appear in the alert center as “Oxpecker itself”, survive
+  fleet-wide acknowledge, and need their own signed ack. To push them to
+  your ops chat, subscribe a notification channel to the `self` subject /
+  `_system` asset explicitly — machine channels stay quiet about agent
+  incidents by default.
+- Sizing hint: set the budget to what the disk can actually spare and let
+  the prune keep it there; the Settings budget gauge shows current usage,
+  and the per-asset retention caps (manual §2) still apply underneath.
+
 ## 5. Verification checklist (5 minutes before go-live)
 
 1. `curl http://<host>:8000/api/health` → `status` is not `error`, the
@@ -282,6 +330,10 @@ journalctl -u oxpecker -f          # follow the logs
    shows a `qa` row.
 5. Settings page → the runtime-observability card shows model success rate /
    MTTA / disk usage.
+6. Settings → Knowledge backup & restore → export the bundle once and store
+   it off-box — the rehearsal in §4.1 starts here.
+7. If `selfcheck_interval_s` is enabled: Settings → runtime stats shows the
+   self-check parameters and (with a budget set) the disk-budget gauge.
 
 ## 6. Real-source commissioning (per protocol used in the deployment)
 

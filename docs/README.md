@@ -16,6 +16,8 @@ organized by what you are trying to do. 按"你要做什么"组织的全部文�
 
 | Doc | What you get |
 |---|---|
+| [Quick start (10 min)](quickstart.md) · [中文](quickstart.zh-CN.md) | Boot the demo (Docker / installer / checkout), five-stop guided tour: first vote → quality numbers → self alert → knowledge export |
+| [Learning guide](learning-guide.md) · [中文](learning-guide.zh-CN.md) | Six chapters from facts to resilience — every concept paired with a hands-on exercise and a checkpoint |
 | [Connect your first device](tutorials/connect-your-first-device.md) · [中文](tutorials/connect-your-first-device.zh-CN.md) | Demo → live Modbus TCP device, point discovery, go-live checklist |
 | [Deployment guide](../deploy/README.md) · [中文](../deploy/README.zh-CN.md) | One-command installers, Docker/systemd/Windows, TLS, commissioning |
 | [LLM setup](llm-setup.md) | Local Ollama and online API providers, copy-ready configs |
@@ -43,8 +45,9 @@ organized by what you are trying to do. 按"你要做什么"组织的全部文�
 | Doc | What you get |
 |---|---|
 | [Troubleshooting](troubleshooting.md) | Symptom → cause → fix: connectors, providers, proxies, Windows |
-| [Manual §5 Daily operations](manual.md#5-daily-operations-日常运维) | HMI workflows, alert acknowledgement, notifications, commissioning checklist |
-| [Manual §7 Storage](manual.md#7-storage-and-retention-存储与保留) | Workspace layout, retention caps, backup |
+| [Manual §5 Daily operations](manual.md#5-daily-operations-日常运维) | HMI workflows, alert acknowledgement, triage votes, self alerts, notifications, commissioning checklist |
+| [Manual §7 Storage](manual.md#7-storage-and-retention-存储与保留) | Workspace layout, retention caps, disk budget, knowledge backup/restore |
+| [Deployment §4 Upgrades & rollback](../deploy/README.md#4-upgrade--rollback) | Upgrade drill, knowledge-bundle rollback, disk-budget sizing |
 
 ## Evidence & design · 实测与设计
 
