@@ -347,3 +347,85 @@ def test_qa_regression_unaffected_by_triage_params(tmp_path: Path):
     assert r.json()["data"]["content"] == "qa answer"
     # plain QA keeps its own system prompt (no triage contract leak)
     assert "TRIAGE CARD" not in stub.prompts[0]
+
+
+# --------------------------------------------------------------------------- #
+# chronic retrieval: TIME SPAN + row cap + filename stamp parsing
+# --------------------------------------------------------------------------- #
+def test_stamp_epoch_parses_base_and_collision_names():
+    from oxpecker.qa.triage import _stamp_epoch
+    base = _stamp_epoch("2026-12-29T12-00-00+00-00.json")
+    coll = _stamp_epoch("2026-12-29T12-00-00+00-00-120001123456.json")
+    assert base is not None and base == coll   # collision suffix ignored
+    assert _stamp_epoch("garbage.json") is None
+
+
+def test_chronic_files_span_filter_and_cap():
+    from oxpecker.qa.triage import _chronic_files
+    now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=UTC).timestamp()
+
+    def f(age_days: float) -> Path:
+        stamp = datetime.fromtimestamp(now - age_days * 86400, UTC)
+        return Path(stamp.strftime("%Y-%m-%dT%H-%M-%S+00-00") + ".json")
+
+    files = [f(0), f(1), f(6.9), f(7.1), f(30)]   # newest-first
+    kept = _chronic_files(files, span_days=7.0, cap=500, now=now)
+    assert kept == files[:3]                       # 7.1d/30d filtered by NAME
+    capped = _chronic_files(files, span_days=7.0, cap=2, now=now)
+    assert capped == files[:2]                     # cap keeps the NEWEST rows
+    off = _chronic_files(files, span_days=0.0, cap=500, now=now)
+    assert off == files                            # 0 = span filter off
+    odd = Path("legacy-name.json")
+    assert odd in _chronic_files([odd, f(30)], span_days=7.0, cap=500, now=now)
+
+
+def test_triage_chronic_spans_days_not_row_count(tmp_path: Path):
+    """System criterion: at a DENSE cadence the card's drift still spans DAYS.
+
+    6 days of 2-minute windows (4320 rows — well past the read cap): the old
+    48-row retrieval saw ~1.6 hours ("multi-day drift" was minutes); the
+    span retrieval + even thinning must keep the multi-day span, and the
+    hourly aggregation must bound the fitted points.
+    """
+    stub = StubGateway()
+    c = _make_client(tmp_path, stub)
+    ws = tmp_path / "ws"
+    now = datetime.now(UTC)
+    n, step = 4320, 120                            # 6 days @ 2 min
+    for i in range(n):
+        end = now - timedelta(seconds=step * (n - 1 - i))
+        mean = 50.0 + 21.0 * i / (n - 1)           # 50 → 71, crosses warn late
+        level = "warn" if mean > 68 else "info"
+        _seed_snapshot(ws, mean=round(mean, 3), level=level, end=end)
+    r = c.post("/api/assets/pump1/triage", json={"lang": "zh"}).json()
+    assert r["ok"] is True, r
+    chronic = r["data"]["chronic"]
+    assert chronic["span_days"] >= 5.5             # DAYS, not 0.02
+    assert chronic["window_count"] <= 500          # read cap honored
+    d = next(x for x in chronic["drifts"] if x["metric"] == "temp")
+    assert d["direction"] == "rising"
+    assert d["span_days"] >= 5.5
+    assert d["windows"] <= 160                     # hourly aggregation bound
+
+
+def test_triage_chronic_span_config_bounds_lookback(tmp_path: Path):
+    """chronic_span_days is a real config knob: a 1-day span drops old rows."""
+    stub = StubGateway()
+    cfg_path = _write_config(tmp_path)
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["chronic_span_days"] = 1
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    c = TestClient(create_app(cfg_path, gateway=stub))
+    ws = tmp_path / "ws"
+    now = datetime.now(UTC)
+    for days in (5, 3):                            # outside the 1-day span
+        _seed_snapshot(ws, mean=50.0, level="info", end=now - timedelta(days=days))
+    for hours in (5, 4, 3, 2):                     # inside
+        _seed_snapshot(ws, mean=69.0 + hours * 0.1, level="warn",
+                       end=now - timedelta(hours=hours))
+    _seed_snapshot(ws, mean=71.0, level="warn")
+    r = c.post("/api/assets/pump1/triage", json={}).json()
+    assert r["ok"] is True, r
+    chronic = r["data"]["chronic"]
+    assert chronic["window_count"] == 5            # 2 old rows filtered by name
+    assert chronic["span_days"] < 1

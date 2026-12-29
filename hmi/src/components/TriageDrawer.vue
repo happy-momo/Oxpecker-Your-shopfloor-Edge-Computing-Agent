@@ -23,7 +23,7 @@ import { fmtTs, fmtIso } from '../utils/fmt'
 import { loadOperator } from '../utils/operator'
 import { createRequestSequence } from '../utils/requestSequence'
 import {
-  candidateBandEdges, driftsForCandidates, intervalTrendKey, recurrenceFor,
+  candidateBandEdges, driftChip, driftsForCandidates, intervalTrendKey, recurrenceFor,
   recoveryFor, triageLevelLabelKey, triageSubjectColor, triageSubjectLabelKey,
 } from '../utils/triage'
 import { localizeConditionText } from '../copy'
@@ -188,8 +188,7 @@ const displayHeadline = computed(() => localizeConditionText(props.headline || '
                 {{ $t(intervalKey) }}
               </span>
               <span v-for="d in drifts" :key="d.metric" class="td-chip mono">
-                {{ $t(d.direction === 'rising' ? 'triage.driftRising' : 'triage.driftFalling',
-                      { metric: d.metric, first: d.first, last: d.last, days: d.span_days }) }}
+                {{ $t(driftChip(d).key, driftChip(d).params) }}
               </span>
             </div>
 

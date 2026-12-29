@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { TriageCandidate, TriageChronic } from '../api'
+import type { TriageCandidate, TriageChronic, TriageDrift } from '../api'
 import {
-  candidateBandEdges, driftsForCandidates, intervalTrendKey, recurrenceFor,
+  candidateBandEdges, driftChip, driftsForCandidates, intervalTrendKey, recurrenceFor,
   recoveryFor, triageLevelLabelKey, triageSubjectColor, triageSubjectKey,
   triageSubjectLabelKey,
 } from './triage'
@@ -122,5 +122,35 @@ describe('driftsForCandidates', () => {
   it('handles null chronic and data-link candidates', () => {
     expect(driftsForCandidates(null, [candidate()])).toEqual([])
     expect(driftsForCandidates(c, [candidate({ metric: null })])).toEqual([])
+  })
+})
+
+describe('driftChip', () => {
+  function drift(over: Partial<TriageDrift> = {}): TriageDrift {
+    return {
+      metric: 'temp', unit: 'degC', direction: 'rising', windows: 5,
+      first: 50, last: 62, change: 12, r2: 0.99, span_days: 4,
+      ...over,
+    }
+  }
+  it('multi-day spans keep the days wording', () => {
+    expect(driftChip(drift())).toEqual({
+      key: 'triage.driftRising',
+      params: { metric: 'temp', first: 50, last: 62, days: 4 },
+    })
+    expect(driftChip(drift({ direction: 'falling', span_days: 1 })).key)
+      .toBe('triage.driftFalling')
+  })
+  it('sub-day spans switch to hours — never claim days the data lacks', () => {
+    expect(driftChip(drift({ span_days: 0.25 }))).toEqual({
+      key: 'triage.driftRisingHours',
+      params: { metric: 'temp', first: 50, last: 62, hours: 6 },
+    })
+    expect(driftChip(drift({ direction: 'falling', span_days: 0.5 })).key)
+      .toBe('triage.driftFallingHours')
+  })
+  it('tiny spans floor at 1 hour instead of showing 0', () => {
+    const chip = driftChip(drift({ span_days: 0.01 }))
+    expect(chip.params.hours).toBe(1)
   })
 })

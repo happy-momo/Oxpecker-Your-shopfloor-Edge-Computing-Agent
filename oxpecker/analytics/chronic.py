@@ -88,13 +88,36 @@ def _recurrences(alerts: list[dict[str, Any]], now: float) -> list[dict[str, Any
     return out
 
 
-def _drifts(snapshots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _bucket_series(pts: list[tuple[float, float, str]],
+                   bucket_s: float) -> list[tuple[float, float, str]]:
+    """Time-bucket aggregate for the drift fit: mean per bucket, x at the
+    bucket's mean epoch. Bounds the fitted series when snapshots arrive at a
+    dense cadence (a week of 30 s windows is 20k rows — the fit only needs
+    the hourly shape). Unit carries from the bucket's newest point.
+    """
+    buckets: dict[int, list[tuple[float, float, str]]] = {}
+    for x, y, unit in pts:
+        buckets.setdefault(int(x // bucket_s), []).append((x, y, unit))
+    out: list[tuple[float, float, str]] = []
+    for _b, rows in sorted(buckets.items()):
+        out.append((sum(r[0] for r in rows) / len(rows),
+                    sum(r[1] for r in rows) / len(rows),
+                    rows[-1][2]))
+    return out
+
+
+def _drifts(snapshots: list[dict[str, Any]],
+            bucket_s: float | None = None) -> list[dict[str, Any]]:
     """Per-metric cross-window mean drift, significance-gated (B4 discipline).
 
-    Only materials with >=4 windows, r2 >= 0.5 and a fitted change at least
+    Only materials with >=4 points, r2 >= 0.5 and a fitted change at least
     as large as the series' own std get a direction word — a weak fit is
     noise, not a fact. Weak/short series produce NO entry (the card shows
     signal, not every possible slope).
+
+    ``bucket_s``: optional time-bucket aggregation (seconds). With it, the
+    fit runs on bucket means — ``windows`` then counts AGGREGATED POINTS,
+    not raw windows; None (default) fits the raw series exactly as before.
     """
     series: dict[str, list[tuple[float, float, str]]] = {}
     for idx, s in enumerate(snapshots):
@@ -106,6 +129,8 @@ def _drifts(snapshots: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 series.setdefault(key, []).append((x, float(mean), str(m.get("unit") or "")))
     out: list[dict[str, Any]] = []
     for key, pts in series.items():
+        if bucket_s and bucket_s > 0:
+            pts = _bucket_series(pts, bucket_s)
         if len(pts) < _DRIFT_MIN_WINDOWS:
             continue
         xs = np.asarray([p[0] for p in pts], dtype=np.float64)
@@ -212,13 +237,18 @@ def _recoveries(snapshots: list[dict[str, Any]],
 
 
 def chronic_facts(snapshots: list[dict[str, Any]], alerts: list[dict[str, Any]],
-                  *, now: float) -> dict[str, Any]:
+                  *, now: float,
+                  bucket_s: float | None = None) -> dict[str, Any]:
     """Cross-window chronic facts for the triage card (deterministic).
 
     ``snapshots``: archived analytics snapshot dicts, OLDEST-FIRST (same
     convention as build_trend_block). ``alerts``: alert ledger rows
     (acked included — recurrence is about history, not the open set).
     ``now``: epoch seconds, supplied by the caller (no clock here).
+    ``bucket_s``: optional drift-fit aggregation bucket (seconds). Only the
+    drift fit aggregates — recoveries keep raw-window precision (they scan
+    the neighbourhood of the last few alerts) and recurrences read alert
+    stamps only. None (default) reproduces the raw-window behavior exactly.
     Empty inputs yield empty fact arrays — never a fact without evidence.
     """
     snapshots = [s for s in snapshots if isinstance(s, dict)]
@@ -229,6 +259,6 @@ def chronic_facts(snapshots: list[dict[str, Any]], alerts: list[dict[str, Any]],
         "window_count": len(snapshots),
         "span_days": span_days,
         "recurrences": _recurrences(alerts, now),
-        "drifts": _drifts(snapshots),
+        "drifts": _drifts(snapshots, bucket_s),
         "recoveries": _recoveries(snapshots, alerts),
     }

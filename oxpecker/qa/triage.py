@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from nanobot import RuntimeContextBlock
@@ -32,9 +33,55 @@ from ..llm.context import ContextBuilder
 from ..llm.gateway import LLMResult
 from .engine import QAEngine
 
-# recent windows scanned for chronic facts — 48 covers multi-day drift at the
-# demo cadence while staying inside the store's snapshot-list cache discipline
-_CHRONIC_WINDOW_LIMIT = 48
+# Chronic-fact retrieval: a TIME SPAN, not a row count — "multi-day drift"
+# must mean days at ANY sampling cadence (48 rows of 30 s windows span mere
+# minutes). The window set is bounded twice: the configured span (days) and
+# a hard row cap (disk-read budget). Snapshot filenames start with the UTC
+# window-end stamp (save_snapshot), so the span filter runs on NAMES before
+# any file is opened — same list-cache discipline, no store change.
+_CHRONIC_WINDOW_CAP = 500
+_CHRONIC_BUCKET_S = 3600.0
+# below this many raw windows the fit stays raw — aggregation only exists to
+# bound DENSE series, and must never change a small-history card's numbers
+_DRIFT_AGG_MIN_WINDOWS = 96
+# when the row cap binds, thin OLDER windows evenly across the span (newest
+# quarter stays dense for recovery precision) — otherwise a dense cadence
+# would fill the cap with recent minutes and silently shrink the "multi-day"
+# span back to hours, the exact defect the span retrieval exists to fix
+_CHRONIC_RECENT_SHARE = 4
+
+
+def _stamp_epoch(name: str) -> float | None:
+    """Snapshot filename → window-end epoch. First 19 chars are the UTC
+    stamp; same-second collision suffixes sort after it and are ignored."""
+    try:
+        return datetime.strptime(name[:19], "%Y-%m-%dT%H-%M-%S").replace(
+            tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def _chronic_files(files: list[Path], *, span_days: float, cap: int,
+                   now: float) -> list[Path]:
+    """Newest-first snapshot files inside the span, capped (pure function).
+
+    Files with unparseable stamps are kept — the card must not silently lose
+    evidence over a naming quirk. When the cap binds, the newest quarter is
+    kept dense and the older rows are thinned evenly so the surviving set
+    still spans the full lookback (the drift fit aggregates them anyway).
+    """
+    if span_days > 0:
+        cutoff = now - span_days * 86400.0
+        files = [f for f in files
+                 if (e := _stamp_epoch(f.name)) is None or e >= cutoff]
+    if len(files) <= cap:
+        return files
+    recent = cap // _CHRONIC_RECENT_SHARE
+    head, tail = files[:recent], files[recent:]
+    budget = cap - recent
+    stride = len(tail) / budget
+    picked = [tail[int(i * stride)] for i in range(budget)]
+    return head + picked
 
 _TRIAGE_SYSTEM = """You are an industrial equipment advisor producing a TRIAGE CARD:
 help a shopfloor worker locate the problem FAST. This is understanding and
@@ -261,12 +308,23 @@ class TriageService:
         metric_keys = [str(c["metric"]) for c in candidates if c.get("metric")]
 
         windows: list[dict[str, Any]] = []
-        for f in self.store.list_snapshots(asset.asset_id, limit=_CHRONIC_WINDOW_LIMIT):
+        files = _chronic_files(
+            # list the WHOLE archive — max_snapshots is a retention knob, not
+            # a read bound; using it here silently capped the lookback at the
+            # newest N rows and shrank the span back to hours (the defect)
+            self.store.list_snapshots(asset.asset_id, limit=100000),
+            span_days=self.config.chronic_span_days,
+            cap=_CHRONIC_WINDOW_CAP, now=time.time())
+        for f in files:
             s = self.store.read_persisted_snapshot(asset.asset_id, f.name)
             if isinstance(s, dict):
                 windows.append(s)
         windows.reverse()  # oldest-first, same convention as build_trend_block
-        chronic = chronic_facts(windows, alerts, now=time.time())
+        # dense cadences aggregate to hourly buckets for the drift fit (the
+        # injected fact block stays bounded); recoveries keep raw windows.
+        bucket = (_CHRONIC_BUCKET_S
+                  if len(windows) > _DRIFT_AGG_MIN_WINDOWS else None)
+        chronic = chronic_facts(windows, alerts, now=time.time(), bucket_s=bucket)
         experience = experience_notes(
             alerts, self.store.read_feedback(asset.asset_id),
             subject=subject, metric_keys=metric_keys)

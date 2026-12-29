@@ -329,6 +329,8 @@
     "intervalSteady": "Intervals steady",
     "driftRising": "{metric} rising {first}→{last} over {days}d",
     "driftFalling": "{metric} falling {first}→{last} over {days}d",
+    "driftRisingHours": "{metric} rising {first}→{last} over {hours}h",
+    "driftFallingHours": "{metric} falling {first}→{last} over {hours}h",
     "selfEvidence": "Data self-evidence",
     "recovered": "After the last {subject} alert the metric fell back within {n} windows",
     "notRecovered": "The metric has not fallen back since the last similar alert",

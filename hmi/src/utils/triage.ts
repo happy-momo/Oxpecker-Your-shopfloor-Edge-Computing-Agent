@@ -2,7 +2,7 @@
 // The backend owns every fact; this module only maps machine vocabulary onto
 // i18n keys / colors and picks which band edges a candidate row should cite.
 import { stateMeta, type AssetState } from '../theme/meta'
-import type { TriageCandidate, TriageChronic, TriageRecurrence } from '../api'
+import type { TriageCandidate, TriageChronic, TriageDrift, TriageRecurrence } from '../api'
 
 /** alert subject / metric level → stateMeta key ('crit' → 'critical'). */
 export function triageSubjectKey(subject: string): string {
@@ -74,4 +74,18 @@ export function driftsForCandidates(chronic: TriageChronic | null, candidates: T
   if (!chronic) return []
   const keys = new Set(candidates.map((c) => c.metric).filter(Boolean))
   return chronic.drifts.filter((d) => keys.has(d.metric))
+}
+
+/**
+ * The drift chip's i18n key + params. A span under one day reads in HOURS —
+ * "多日上升（0.02 天）" would claim days the data does not cover (the backend
+ * now retrieves by time span, but dense cadences still produce sub-day drifts).
+ */
+export function driftChip(d: TriageDrift): { key: string; params: Record<string, string | number> } {
+  const dir = d.direction === 'rising' ? 'Rising' : 'Falling'
+  const base = { metric: d.metric, first: d.first, last: d.last }
+  if (d.span_days < 1) {
+    return { key: `triage.drift${dir}Hours`, params: { ...base, hours: Math.max(1, Math.round(d.span_days * 24)) } }
+  }
+  return { key: `triage.drift${dir}`, params: { ...base, days: d.span_days } }
 }

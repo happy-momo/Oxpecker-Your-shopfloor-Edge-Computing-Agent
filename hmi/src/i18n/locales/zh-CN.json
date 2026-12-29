@@ -329,6 +329,8 @@
     "intervalSteady": "间隔基本稳定",
     "driftRising": "{metric} 多日上升 {first}→{last}（{days} 天）",
     "driftFalling": "{metric} 多日下降 {first}→{last}（{days} 天）",
+    "driftRisingHours": "{metric} 上升 {first}→{last}（{hours} 小时）",
+    "driftFallingHours": "{metric} 下降 {first}→{last}（{hours} 小时）",
     "selfEvidence": "数据自证",
     "recovered": "上次{subject}告警后 {n} 个窗口指标回落",
     "notRecovered": "上次同类告警后指标尚未回落",

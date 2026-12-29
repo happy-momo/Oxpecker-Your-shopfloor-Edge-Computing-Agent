@@ -276,3 +276,84 @@ def test_z_suffix_window_stamps_parse():
     s["window_end"] = datetime.fromtimestamp(NOW, UTC).isoformat().replace("+00:00", "Z")
     facts = chronic_facts([s, _snap(NOW + DAY)], [], now=NOW + DAY)
     assert facts["span_days"] == 1.0
+
+
+# --------------------------------------------------------------------------- #
+# time-bucket aggregation (bucket_s): the drift fit survives dense cadences
+# --------------------------------------------------------------------------- #
+def _dense_snaps(n: int, step_s: float, start_mean: float, slope_per_s: float,
+                 *, zigzag: float = 0.0) -> list[dict]:
+    """n windows at step_s cadence ending at NOW, linear climb (+ zigzag)."""
+    out = []
+    for i in range(n):
+        end = NOW - (n - 1 - i) * step_s
+        mean = start_mean + slope_per_s * (i * step_s)
+        if zigzag:
+            mean += zigzag * (1 if i % 2 else -1)
+        out.append(_snap(end, metrics={"temp": (round(mean, 4), "info")}))
+    return out
+
+
+def test_bucket_none_reproduces_raw_behavior():
+    snaps = _climb_snaps([50.0, 53.0, 56.0, 59.0, 62.0])
+    assert (chronic_facts(snaps, [], now=NOW, bucket_s=None)
+            == chronic_facts(snaps, [], now=NOW))
+
+
+def test_bucket_aggregates_dense_windows_to_hourly_points():
+    # 30 s cadence over 6 hours: 720 raw windows → 7 hourly buckets
+    snaps = _dense_snaps(720, 30.0, 50.0, 12.0 / (719 * 30.0))
+    facts = chronic_facts(snaps, [], now=NOW, bucket_s=3600.0)
+    assert facts["window_count"] == 720            # raw count stays honest
+    d = facts["drifts"][0]
+    assert d["windows"] == 7                        # fit runs on bucket means
+    assert d["direction"] == "rising"
+    assert d["r2"] >= 0.5
+    # change spans the BUCKET-MEAN x range (edge buckets average inward by
+    # ~half a bucket each side) — one bucket of slope is the honest tolerance
+    assert abs(d["change"] - 12.0) <= 12.0 / 6.0 + 0.1
+    assert facts["span_days"] == round(719 * 30.0 / DAY, 2)
+
+
+def test_bucket_verdict_matches_raw_on_clean_climb():
+    # same data, raw vs aggregated: direction and rough magnitude agree —
+    # aggregation bounds the fit, it must not invent or erase the drift
+    snaps = _dense_snaps(240, 60.0, 50.0, 12.0 / (239 * 60.0))
+    raw = chronic_facts(snaps, [], now=NOW)["drifts"][0]
+    agg = chronic_facts(snaps, [], now=NOW, bucket_s=3600.0)["drifts"][0]
+    assert raw["direction"] == agg["direction"] == "rising"
+    # tolerance: one bucket's worth of slope on each edge (see above)
+    assert abs(raw["change"] - agg["change"]) <= 2.0 * (12.0 / 4.0) * 0.5 + 0.1
+    # 4 h of minute data straddles 5 wall-clock hour buckets (partial edges)
+    assert agg["windows"] == 5 and raw["windows"] == 240
+
+
+def test_bucket_fewer_than_four_buckets_no_claim():
+    # 2 hours of dense data → 3 wall-clock buckets < 4: no drift claim
+    # (same >=4-point discipline, now counted on aggregated points)
+    snaps = _dense_snaps(240, 30.0, 50.0, 12.0 / (239 * 30.0))
+    facts = chronic_facts(snaps, [], now=NOW, bucket_s=3600.0)
+    assert facts["drifts"] == []
+
+
+def test_bucket_noise_still_withheld():
+    # zig-zag noise inside buckets survives aggregation as bucket-mean noise
+    snaps = _dense_snaps(720, 30.0, 50.0, 0.0, zigzag=6.0)
+    facts = chronic_facts(snaps, [], now=NOW, bucket_s=3600.0)
+    assert facts["drifts"] == []
+
+
+def test_bucket_recoveries_keep_raw_window_precision():
+    # recovery episode INSIDE one hour: raw windows see the fall-back, the
+    # hourly drift aggregation must not blur it (recoveries stay raw)
+    snaps = [
+        _snap(NOW - 1800, metrics={"temp": (75.0, "warn")}, level="warn"),
+        _snap(NOW - 1200, metrics={"temp": (74.0, "warn")}, level="warn"),
+        _snap(NOW - 600, metrics={"temp": (55.0, "info")}),
+    ]
+    alerts = [_alert(NOW - 1800, window_end=NOW - 1800)]
+    facts = chronic_facts(snaps, alerts, now=NOW, bucket_s=3600.0)
+    rec = facts["recoveries"][0]
+    assert rec["recovered"] is True
+    assert rec["recovery_windows"] == 2
+    assert rec["recovery_s"] == 1200.0

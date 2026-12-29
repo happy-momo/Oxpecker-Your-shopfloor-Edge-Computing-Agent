@@ -121,7 +121,7 @@ _KNOWN_TOP_KEYS = frozenset({
     "learn_trace_tol_abs", "learn_trace_tol_rel",
     "memory_index", "memory_conflict_policy", "memory_decay_s",
     "runlog_enabled", "max_snapshots", "max_runlog_rows", "max_reports",
-    "max_feedback_rows",
+    "max_feedback_rows", "chronic_span_days",
     "hmi_pin", "trusted_hosts", "hmi_host", "hmi_port",
     "hmi_ssl_certfile", "hmi_ssl_keyfile", "demo",
 })
@@ -358,6 +358,7 @@ def load_config(path: str | Path) -> AdviserConfig:  # noqa: C901 — flat parsi
         max_runlog_rows=max_runlog_rows,
         max_reports=max_reports,
         max_feedback_rows=max_feedback_rows,
+        chronic_span_days=max(0.0, float(raw.get("chronic_span_days", 7.0))),
         hmi_pin=raw.get("hmi_pin", "none"),
         trusted_hosts=raw.get("trusted_hosts", []),
         hmi_host=raw.get("hmi_host", "0.0.0.0"),

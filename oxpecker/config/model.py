@@ -430,6 +430,12 @@ class AdviserConfig:
     max_reports: int = 90
     # M-1 (0.8.8): operator feedback ledger cap (rows per asset).
     max_feedback_rows: int = 2000
+    # Triage chronic facts look back this many DAYS of archived snapshots
+    # ("multi-day drift" must mean days at any sampling cadence — a row-count
+    # window silently shrinks to minutes when collection gets dense). 7 aligns
+    # with the card's 本周 recurrence wording. A hard row cap inside the triage
+    # builder bounds the disk reads; 0 = span filter off (cap only).
+    chronic_span_days: float = 7.0
 
     # ---- HMI (human-machine interface) settings ----------------------------
     # Shared access PIN for the single-user B/S web UI. "none" (default) = LAN
